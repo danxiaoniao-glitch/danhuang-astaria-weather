@@ -31,7 +31,7 @@
 | **样式层**（`src/ui/styles/`） | `src/ui/styles/uiStyles.js` | 39 | 样式汇总入口 `buildCombinedUiStylesheet()` / `ensureUiStyles()`（按序拼合基础、地图 HUD、图鉴书壳、制作台、浮窗、手账样式，注入 `#__astaria_weather_css__`） |
 | | `src/ui/styles/baseAndCommonStyles.js` | 213 | 通用原子类（`.aw-chip-row`、`.aw-chip`、`.aw-tag-pill`、四套主题 CSS 变量） |
 | | `src/ui/styles/mapHudStyles.js` | 747 | 地图视口、大区气泡徽标、左下星历与 5 槽现象条、地点详情抽屉及版本提示栏（含 `.aw-ver-hint--action`）样式 |
-| | `src/ui/styles/codexStyles.js` | 1602 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、两行紧凑筛选栏、委托倾向与纸卷左黄铜竖线排版、暗线书卷遮罩（`.aw-book-mask-block`）、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
+| | `src/ui/styles/codexStyles.js` | 1680 | R3.5 翻开典籍双端 Grid 外壳、书口阶梯耳签、手机顶栏书签与抽屉、两行紧凑筛选栏、委托详情书卷分隔对齐（复用 `.aw-lore-meta` / `.aw-lore-sec` 低对比柔和虚线与羊皮卷双线、`.aw-comm-mat-item` 柔化左黄铜细线与点状细隔线及 `<details>/<summary>` 宿主隔离）、暗线书卷遮罩（`.aw-book-mask-block`）、七槽详情卡、总控筒子页、古铜滚动条与酒馆暗色宿主隔离 |
 | | `src/ui/styles/masterFrequencyStyles.js` | 61 | `getAwMasterFrequencyCss`：总控滑块、折页、焦点及触屏行距，随图鉴纸卷令牌换肤 |
 | | `src/ui/styles/studioStyles.js` | 312 | 通用制作台样式表：`.aw-dev-shell`、对称双页 `.aw-dev-wrap`、表单控件与实时预览卡 |
 | | `src/ui/styles/textFloatStyles.js` / `memoStyles.js` | 345 / 286 | 正文浮窗与手账样式 |

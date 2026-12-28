@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-279aed55';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-dev-00781d3d';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -34279,17 +34279,11 @@ function getAwCodexCss() {
       .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
       [data-aw-codex-domain="commission"] :is(.aw-codex-resize-edge--e, .aw-codex-resize-edge--ne, .aw-codex-resize-edge--se) { right: 0; }
       [data-aw-comm-status] :is(.aw-codex-detail-head, .aw-codex-detail-chips) { margin-inline: 0; padding-inline: 0; }
-      [data-aw-comm-status] .aw-lore-sec { background: transparent; border: 0; border-left: 2px solid var(--aw-book-brass); border-radius: 0; overflow-wrap: anywhere; line-height: 1.7; }
-      [data-aw-comm-status] summary { cursor: pointer; font-weight: 600; font-family: "Noto Serif SC", "Microsoft YaHei", serif; }
       .aw-comm-tendency-bar { display: flex; align-items: center; gap: 3px; width: 100%; min-width: 0; flex-wrap: nowrap; }
       .aw-comm-tendency-btn { display: inline-flex; align-items: center; gap: 2px; padding: 2px 5px; font-size: calc(11px * var(--aw-font-scale, 1)); flex: 0 1 auto; min-width: 0; white-space: nowrap; }
       .aw-comm-view-select { margin-left: auto; max-width: 82px; min-width: 0; padding: 2px 4px; font-size: calc(11px * var(--aw-font-scale, 1)); }
-      .aw-comm-pending-pill { border-color: var(--aw-book-brass); color: var(--aw-book-ink); font-weight: 600; }
+      .aw-comm-pending-pill { border-color: color-mix(in srgb, var(--aw-book-brass, #9a7438) 45%, transparent); color: var(--aw-book-brass, #9a7438); font-weight: 600; }
       .aw-comm-pending-pill--warn { border-style: dashed; }
-      .aw-comm-refresh-alert { margin: 0 0 8px; padding: 5px 10px; border-left: 2px solid var(--aw-book-brass); border-bottom: 1px dotted var(--aw-book-line); font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.65; color: var(--aw-book-ink); display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
-      .aw-comm-paper-meta { display: grid; gap: 4px; padding: 4px 0 6px 10px; border-left: 2px solid var(--aw-book-brass); border-bottom: 1px dotted var(--aw-book-line); font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; overflow-wrap: anywhere; }
-      .aw-comm-occult-note { margin-top: 6px; padding: 5px 10px; border-left: 2px solid var(--aw-book-brass); border-top: 1px dotted var(--aw-book-line); font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; overflow-wrap: anywhere; }
-      .aw-comm-mat-origin { margin-top: 3px; padding-top: 3px; border-top: 1px dotted var(--aw-book-line); font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); line-height: 1.6; overflow-wrap: anywhere; }
       .aw-codex-detail-head {
         position: sticky; top: -14px; z-index: 15;
         margin: -6px -4px 0; padding: 8px 4px 6px;
@@ -34632,6 +34626,90 @@ function getAwCodexCss() {
         padding: 8px 10px; border-radius: 6px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
+      #__aw_codex_modal__ [data-aw-comm-status] details {
+        margin-inline: 0; box-shadow: none;
+      }
+      #__aw_codex_modal__ [data-aw-comm-status] .aw-lore-sec {
+        background: transparent;
+        border-color: color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        overflow-wrap: anywhere; line-height: 1.7;
+      }
+      #__aw_codex_modal__ .aw-codex-reader--minimal [data-aw-comm-status] :is(.aw-lore-sec, .aw-lore-meta) {
+        background: none; border: 0; padding-inline: 0;
+      }
+      #__aw_codex_modal__ .aw-comm-refresh-alert {
+        margin: 8px 0 0; padding: 6px 9px; border-radius: 7px;
+        border: 1px dashed color-mix(in srgb, var(--aw-book-brass, #9a7438) 34%, transparent);
+        background: color-mix(in srgb, var(--aw-book-brass, #9a7438) 7%, transparent);
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.62; color: var(--aw-book-ink);
+        display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-paper-meta {
+        font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.65; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-paper-meta b {
+        color: var(--theme-text-secondary, var(--aw-book-muted, #6f5d47)); font-weight: 600;
+      }
+      #__aw_codex_modal__ [data-aw-comm-status] summary {
+        list-style: none; cursor: pointer; user-select: none;
+        display: flex; align-items: center; gap: 6px;
+        margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none;
+      }
+      #__aw_codex_modal__ [data-aw-comm-status] summary::-webkit-details-marker { display: none; }
+      #__aw_codex_modal__ [data-aw-comm-status] summary::marker { content: ''; }
+      #__aw_codex_modal__ [data-aw-comm-status] summary::after {
+        content: '▾'; margin-left: auto; flex: 0 0 auto;
+        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1;
+        color: var(--aw-book-brass, #9a7438); opacity: 0.72;
+        transition: transform 150ms ease;
+      }
+      #__aw_codex_modal__ [data-aw-comm-status] details[open] > summary::after { transform: rotate(180deg); }
+      #__aw_codex_modal__ .aw-comm-fold:not([open]) > .aw-comm-fold-body,
+      #__aw_codex_modal__ .aw-comm-mat-item:not([open]) > .aw-comm-mat-body { display: none; }
+      #__aw_codex_modal__ .aw-comm-fold-sum,
+      #__aw_codex_modal__ .aw-comm-sec-h {
+        font-family: "Noto Serif SC", "Microsoft YaHei", serif;
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); font-weight: 800; letter-spacing: 0.04em;
+        color: var(--theme-primary-bg, var(--aw-book-brass, #9a7438));
+      }
+      #__aw_codex_modal__ .aw-comm-fold[open] > .aw-comm-fold-sum,
+      #__aw_codex_modal__ .aw-comm-sec-h {
+        margin-bottom: 6px; padding-bottom: 4px;
+        border-bottom: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 24%, transparent);
+      }
+      #__aw_codex_modal__ .aw-comm-extra-req { margin-top: 5px; }
+      #__aw_codex_modal__ .aw-comm-occult-note {
+        margin-top: 7px; padding: 6px 9px; border-radius: 6px;
+        background: color-mix(in srgb, var(--aw-book-brass, #9a7438) 7%, transparent);
+        border: 1px dashed color-mix(in srgb, var(--aw-book-brass, #9a7438) 24%, transparent);
+        border-left: 2px solid color-mix(in srgb, var(--aw-book-brass, #9a7438) 56%, transparent);
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.66; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-occult-note > b {
+        color: var(--theme-primary-bg, var(--aw-book-brass, #9a7438)); font-weight: 700;
+      }
+      #__aw_codex_modal__ .aw-comm-mats-list { display: flex; flex-direction: column; gap: 7px; }
+      #__aw_codex_modal__ .aw-comm-mat-item {
+        padding: 2px 0 7px 10px; border-radius: 0;
+        border: 0;
+        border-left: 2px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 48%, transparent);
+        border-bottom: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+        background: transparent; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-mat-item:last-child { border-bottom: 0; padding-bottom: 2px; }
+      #__aw_codex_modal__ .aw-comm-mat-sum {
+        font-size: calc(12px * var(--aw-font-scale, 1)); font-weight: 700; line-height: 1.45;
+        color: var(--theme-text-secondary, var(--aw-book-muted, #6f5d47));
+      }
+      #__aw_codex_modal__ .aw-comm-mat-sum > .aw-icon-svg { color: var(--aw-book-brass, #9a7438); flex: 0 0 auto; }
+      #__aw_codex_modal__ .aw-comm-mat-name { min-width: 0; }
+      #__aw_codex_modal__ .aw-comm-mat-body { margin-top: 4px; font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; }
+      #__aw_codex_modal__ .aw-comm-mat-origin {
+        margin-top: 4px; padding-top: 3px;
+        border-top: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 22%, transparent);
+        font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); line-height: 1.58; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-mat-actions { margin-top: 5px; display: flex; align-items: center; }
       .aw-codex-img-box {
         margin-top: 8px;
         display: flex;
@@ -36445,7 +36523,7 @@ function getAwMemoBookCss() {
 
 // ---- ui/styles/uiStyles.js ----
 // Stylesheet registry aggregator for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
-const STYLE_VER = '1.6.6-codex-tabs' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = '1.6.7-comm-paper' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function buildCombinedUiStylesheet() {
   return [
@@ -62910,12 +62988,12 @@ function commissionPageMaterials(item, api) {
     const row = rows.find(r => (r.kind === 'plant' || r.kind === 'material') && (r.name === name || r.entry?.aliases?.includes(name)));
     const definition = (row?.commissionPublic && row.commissionDefinition) || (row?.unlocked && row.brief);
     const jump = definition && !String(row.entryId).startsWith('commission_drop:') && api.pool?.isDomainEnabled?.(row.kind) !== false;
-    const link = jump ? `<button type="button" class="aw-chip" data-aw-comm-jump="${esc(row.name)}" data-kind="${row.kind}">查阅图鉴</button>` : '';
+    const link = jump ? `<div class="aw-comm-mat-actions"><button type="button" class="aw-chip" data-aw-comm-jump="${esc(row.name)}" data-kind="${row.kind}">查阅图鉴</button></div>` : '';
     const originLine = originHint ? `<div class="aw-comm-mat-origin" data-aw-comm-mat-origin="1">渠道提示：${esc(originHint)}</div>` : '';
     const fallbackText = row ? '???' : '常规生活辅料，可于当地工坊或市集筹措。';
     const safeOriginLine = (!row || definition) ? originLine : '';
-    return `<details open class="aw-lore-sec" data-aw-comm-mat><summary>${renderUiIcon(row?.kind === 'plant' ? 'plant_sprout' : 'material_crystal', 13)} ${esc(name)}${qty ? ` × ${esc(qty)}` : ''}</summary>`
-      + `<div class="aw-lore-para">${esc(definition || fallbackText)}${safeOriginLine}</div>${link}</details>`;
+    return `<details open class="aw-comm-mat-item" data-aw-comm-mat><summary class="aw-comm-mat-sum">${renderUiIcon(row?.kind === 'plant' ? 'plant_sprout' : 'material_crystal', 13)}<span class="aw-comm-mat-name">${esc(name)}${qty ? ` × ${esc(qty)}` : ''}</span></summary>`
+      + `<div class="aw-comm-mat-body"><div class="aw-lore-txt">${esc(definition || fallbackText)}</div>${safeOriginLine}${link}</div></details>`;
   }).join('');
 }
 
@@ -62952,7 +63030,7 @@ function commissionPageArticle({ board, selected: item, empty }, _state, ctx) {
 
   const reasonText = String(item.reason || item.summary || '').trim();
   const extraReqText = (item.summary && item.reason && item.summary.trim() !== item.reason.trim())
-    ? `<div class="aw-lore-para">${esc(item.summary)}</div>`
+    ? `<div class="aw-lore-txt aw-comm-extra-req">${esc(item.summary)}</div>`
     : '';
   const occultHtml = (item.occult && board?.occultEnabled && item.occultTrait)
     ? `<div class="aw-comm-occult-note" data-aw-comm-occult-trait="1"><b>神秘学定性约束：</b>${esc(item.occultTrait)}</div>`
@@ -62969,9 +63047,9 @@ function commissionPageArticle({ board, selected: item, empty }, _state, ctx) {
     tagPillsHtml: pills,
     extraChipHtml: actions,
     rootAttrs: `data-aw-comm-status="${esc(item.status)}"`,
-    summaryHtml: `${alertHtml}${metaLines ? `<div class="aw-comm-paper-meta">${metaLines}</div>` : ''}`,
-    dossierHtml: `<details open class="aw-lore-sec" data-aw-comm-detail><summary>委托缘由与要求</summary><div class="aw-lore-para">${esc(reasonText)}</div>${extraReqText}${occultHtml}${overallOriginHtml}</details>`
-      + ((item.materials && item.materials.length) ? `<div class="aw-lore-lbl">需求素材与渠道</div>${commissionPageMaterials(item, api)}` : ''),
+    summaryHtml: `${alertHtml}${metaLines ? `<div class="aw-lore-meta aw-comm-paper-meta">${metaLines}</div>` : ''}`,
+    dossierHtml: `<details open class="aw-lore-sec aw-comm-fold" data-aw-comm-detail><summary class="aw-comm-fold-sum"><span>委托缘由与要求</span></summary><div class="aw-comm-fold-body"><div class="aw-lore-txt">${esc(reasonText)}</div>${extraReqText}${occultHtml}${overallOriginHtml}</div></details>`
+      + ((item.materials && item.materials.length) ? `<section class="aw-lore-sec aw-comm-mats-sec"><div class="aw-comm-sec-h">需求素材与渠道</div><div class="aw-comm-mats-list">${commissionPageMaterials(item, api)}</div></section>` : ''),
     afterMount(reader) {
       const accept = reader.querySelector('[data-aw-comm-accept]');
       const abandon = reader.querySelector('[data-aw-comm-abandon]');

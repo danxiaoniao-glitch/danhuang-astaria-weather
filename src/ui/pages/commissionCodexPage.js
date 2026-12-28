@@ -92,12 +92,12 @@ function commissionPageMaterials(item, api) {
     const row = rows.find(r => (r.kind === 'plant' || r.kind === 'material') && (r.name === name || r.entry?.aliases?.includes(name)));
     const definition = (row?.commissionPublic && row.commissionDefinition) || (row?.unlocked && row.brief);
     const jump = definition && !String(row.entryId).startsWith('commission_drop:') && api.pool?.isDomainEnabled?.(row.kind) !== false;
-    const link = jump ? `<button type="button" class="aw-chip" data-aw-comm-jump="${esc(row.name)}" data-kind="${row.kind}">查阅图鉴</button>` : '';
+    const link = jump ? `<div class="aw-comm-mat-actions"><button type="button" class="aw-chip" data-aw-comm-jump="${esc(row.name)}" data-kind="${row.kind}">查阅图鉴</button></div>` : '';
     const originLine = originHint ? `<div class="aw-comm-mat-origin" data-aw-comm-mat-origin="1">渠道提示：${esc(originHint)}</div>` : '';
     const fallbackText = row ? '???' : '常规生活辅料，可于当地工坊或市集筹措。';
     const safeOriginLine = (!row || definition) ? originLine : '';
-    return `<details open class="aw-lore-sec" data-aw-comm-mat><summary>${renderUiIcon(row?.kind === 'plant' ? 'plant_sprout' : 'material_crystal', 13)} ${esc(name)}${qty ? ` × ${esc(qty)}` : ''}</summary>`
-      + `<div class="aw-lore-para">${esc(definition || fallbackText)}${safeOriginLine}</div>${link}</details>`;
+    return `<details open class="aw-comm-mat-item" data-aw-comm-mat><summary class="aw-comm-mat-sum">${renderUiIcon(row?.kind === 'plant' ? 'plant_sprout' : 'material_crystal', 13)}<span class="aw-comm-mat-name">${esc(name)}${qty ? ` × ${esc(qty)}` : ''}</span></summary>`
+      + `<div class="aw-comm-mat-body"><div class="aw-lore-txt">${esc(definition || fallbackText)}</div>${safeOriginLine}${link}</div></details>`;
   }).join('');
 }
 
@@ -134,7 +134,7 @@ function commissionPageArticle({ board, selected: item, empty }, _state, ctx) {
 
   const reasonText = String(item.reason || item.summary || '').trim();
   const extraReqText = (item.summary && item.reason && item.summary.trim() !== item.reason.trim())
-    ? `<div class="aw-lore-para">${esc(item.summary)}</div>`
+    ? `<div class="aw-lore-txt aw-comm-extra-req">${esc(item.summary)}</div>`
     : '';
   const occultHtml = (item.occult && board?.occultEnabled && item.occultTrait)
     ? `<div class="aw-comm-occult-note" data-aw-comm-occult-trait="1"><b>神秘学定性约束：</b>${esc(item.occultTrait)}</div>`
@@ -151,9 +151,9 @@ function commissionPageArticle({ board, selected: item, empty }, _state, ctx) {
     tagPillsHtml: pills,
     extraChipHtml: actions,
     rootAttrs: `data-aw-comm-status="${esc(item.status)}"`,
-    summaryHtml: `${alertHtml}${metaLines ? `<div class="aw-comm-paper-meta">${metaLines}</div>` : ''}`,
-    dossierHtml: `<details open class="aw-lore-sec" data-aw-comm-detail><summary>委托缘由与要求</summary><div class="aw-lore-para">${esc(reasonText)}</div>${extraReqText}${occultHtml}${overallOriginHtml}</details>`
-      + ((item.materials && item.materials.length) ? `<div class="aw-lore-lbl">需求素材与渠道</div>${commissionPageMaterials(item, api)}` : ''),
+    summaryHtml: `${alertHtml}${metaLines ? `<div class="aw-lore-meta aw-comm-paper-meta">${metaLines}</div>` : ''}`,
+    dossierHtml: `<details open class="aw-lore-sec aw-comm-fold" data-aw-comm-detail><summary class="aw-comm-fold-sum"><span>委托缘由与要求</span></summary><div class="aw-comm-fold-body"><div class="aw-lore-txt">${esc(reasonText)}</div>${extraReqText}${occultHtml}${overallOriginHtml}</div></details>`
+      + ((item.materials && item.materials.length) ? `<section class="aw-lore-sec aw-comm-mats-sec"><div class="aw-comm-sec-h">需求素材与渠道</div><div class="aw-comm-mats-list">${commissionPageMaterials(item, api)}</div></section>` : ''),
     afterMount(reader) {
       const accept = reader.querySelector('[data-aw-comm-accept]');
       const abandon = reader.querySelector('[data-aw-comm-abandon]');

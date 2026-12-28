@@ -291,3 +291,41 @@ test('Streaming <commission_offer> detection and surgical local DOM stripping pr
   assert.equal(stripCommissionOfferDomResiduals(mesText, { isNodeSkipped: skip }), false);
   assert.strictEqual(thRender.childNodes[0], iframe);
 });
+
+test('Commission detail styling aligns with codex paper sections and prevents parchment double-black currentColor borders', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const css = getAwCodexCss();
+  assert.doesNotMatch(
+    css,
+    /\[data-aw-comm-status\]\s+\.aw-lore-sec\s*\{[^}]*border:\s*0/,
+    'must never reset .aw-lore-sec border shorthand to 0 (which resets top/right/bottom border-color to dark ink currentColor under .aw-codex-reader--parchment)'
+  );
+  const parchmentIdx = css.indexOf('.aw-codex-reader--parchment .aw-lore-sec');
+  const commSecIdx = css.indexOf('#__aw_codex_modal__ [data-aw-comm-status] .aw-lore-sec');
+  assert.ok(parchmentIdx > 0 && commSecIdx > parchmentIdx, 'commission .aw-lore-sec border-color guard follows parchment double-border rule');
+  assert.match(css, /#__aw_codex_modal__\s+\[data-aw-comm-status\]\s+summary::-webkit-details-marker\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(css, /#__aw_codex_modal__\s+\.aw-comm-mat-item\s*\{[\s\S]*?border-left:\s*2px solid color-mix\(in srgb,\s*var\(--aw-book-brass/);
+
+  const page = createCommissionCodexPage();
+  const item = {
+    id: 'c1', status: 'available', grade: 'B', trade: 'alchemy', tradeLabel: '炼金',
+    occult: true, occultTrait: '保留破晓定性', title: '安神饮', publisher: '艾琳',
+    reason: '调理神思', materials: ['露蜜'], materialSpecs: [{ name: '露蜜', qty: '2', originHint: '树海北部采集' }],
+    reward: '200银币', pickup: '前台面交'
+  };
+  const board = { enabled: true, occultEnabled: true, maxCount: 3, availableItems: [item], acceptedItems: [], abandonedItems: [] };
+  const api = {
+    commission: { getState: () => board },
+    codex: { getDisclosureIndex: () => ({ rows: [{ kind: 'material', name: '露蜜', commissionPublic: true, commissionDefinition: '晨间微光甘露。', entryId: 'mat:lumi' }] }) },
+    pool: { isDomainEnabled: () => true }
+  };
+  const ctx = { opts: { api } };
+  const data = page.resolveContext(ctx, {});
+  const article = page.units.article(data, {}, ctx);
+  assert.match(article.summaryHtml, /class="aw-lore-meta aw-comm-paper-meta"/);
+  assert.match(article.dossierHtml, /class="aw-lore-sec aw-comm-fold"\s+data-aw-comm-detail/);
+  assert.match(article.dossierHtml, /class="aw-lore-sec aw-comm-mats-sec"/);
+  assert.match(article.dossierHtml, /class="aw-comm-mat-item"\s+data-aw-comm-mat/);
+  assert.match(article.dossierHtml, /data-aw-comm-occult-trait="1"/);
+});
+

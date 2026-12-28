@@ -426,17 +426,11 @@ function getAwCodexCss() {
       .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
       [data-aw-codex-domain="commission"] :is(.aw-codex-resize-edge--e, .aw-codex-resize-edge--ne, .aw-codex-resize-edge--se) { right: 0; }
       [data-aw-comm-status] :is(.aw-codex-detail-head, .aw-codex-detail-chips) { margin-inline: 0; padding-inline: 0; }
-      [data-aw-comm-status] .aw-lore-sec { background: transparent; border: 0; border-left: 2px solid var(--aw-book-brass); border-radius: 0; overflow-wrap: anywhere; line-height: 1.7; }
-      [data-aw-comm-status] summary { cursor: pointer; font-weight: 600; font-family: "Noto Serif SC", "Microsoft YaHei", serif; }
       .aw-comm-tendency-bar { display: flex; align-items: center; gap: 3px; width: 100%; min-width: 0; flex-wrap: nowrap; }
       .aw-comm-tendency-btn { display: inline-flex; align-items: center; gap: 2px; padding: 2px 5px; font-size: calc(11px * var(--aw-font-scale, 1)); flex: 0 1 auto; min-width: 0; white-space: nowrap; }
       .aw-comm-view-select { margin-left: auto; max-width: 82px; min-width: 0; padding: 2px 4px; font-size: calc(11px * var(--aw-font-scale, 1)); }
-      .aw-comm-pending-pill { border-color: var(--aw-book-brass); color: var(--aw-book-ink); font-weight: 600; }
+      .aw-comm-pending-pill { border-color: color-mix(in srgb, var(--aw-book-brass, #9a7438) 45%, transparent); color: var(--aw-book-brass, #9a7438); font-weight: 600; }
       .aw-comm-pending-pill--warn { border-style: dashed; }
-      .aw-comm-refresh-alert { margin: 0 0 8px; padding: 5px 10px; border-left: 2px solid var(--aw-book-brass); border-bottom: 1px dotted var(--aw-book-line); font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.65; color: var(--aw-book-ink); display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
-      .aw-comm-paper-meta { display: grid; gap: 4px; padding: 4px 0 6px 10px; border-left: 2px solid var(--aw-book-brass); border-bottom: 1px dotted var(--aw-book-line); font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; overflow-wrap: anywhere; }
-      .aw-comm-occult-note { margin-top: 6px; padding: 5px 10px; border-left: 2px solid var(--aw-book-brass); border-top: 1px dotted var(--aw-book-line); font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; overflow-wrap: anywhere; }
-      .aw-comm-mat-origin { margin-top: 3px; padding-top: 3px; border-top: 1px dotted var(--aw-book-line); font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); line-height: 1.6; overflow-wrap: anywhere; }
       .aw-codex-detail-head {
         position: sticky; top: -14px; z-index: 15;
         margin: -6px -4px 0; padding: 8px 4px 6px;
@@ -779,6 +773,90 @@ function getAwCodexCss() {
         padding: 8px 10px; border-radius: 6px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
+      #__aw_codex_modal__ [data-aw-comm-status] details {
+        margin-inline: 0; box-shadow: none;
+      }
+      #__aw_codex_modal__ [data-aw-comm-status] .aw-lore-sec {
+        background: transparent;
+        border-color: color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        overflow-wrap: anywhere; line-height: 1.7;
+      }
+      #__aw_codex_modal__ .aw-codex-reader--minimal [data-aw-comm-status] :is(.aw-lore-sec, .aw-lore-meta) {
+        background: none; border: 0; padding-inline: 0;
+      }
+      #__aw_codex_modal__ .aw-comm-refresh-alert {
+        margin: 8px 0 0; padding: 6px 9px; border-radius: 7px;
+        border: 1px dashed color-mix(in srgb, var(--aw-book-brass, #9a7438) 34%, transparent);
+        background: color-mix(in srgb, var(--aw-book-brass, #9a7438) 7%, transparent);
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.62; color: var(--aw-book-ink);
+        display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-paper-meta {
+        font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.65; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-paper-meta b {
+        color: var(--theme-text-secondary, var(--aw-book-muted, #6f5d47)); font-weight: 600;
+      }
+      #__aw_codex_modal__ [data-aw-comm-status] summary {
+        list-style: none; cursor: pointer; user-select: none;
+        display: flex; align-items: center; gap: 6px;
+        margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none;
+      }
+      #__aw_codex_modal__ [data-aw-comm-status] summary::-webkit-details-marker { display: none; }
+      #__aw_codex_modal__ [data-aw-comm-status] summary::marker { content: ''; }
+      #__aw_codex_modal__ [data-aw-comm-status] summary::after {
+        content: '▾'; margin-left: auto; flex: 0 0 auto;
+        font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1;
+        color: var(--aw-book-brass, #9a7438); opacity: 0.72;
+        transition: transform 150ms ease;
+      }
+      #__aw_codex_modal__ [data-aw-comm-status] details[open] > summary::after { transform: rotate(180deg); }
+      #__aw_codex_modal__ .aw-comm-fold:not([open]) > .aw-comm-fold-body,
+      #__aw_codex_modal__ .aw-comm-mat-item:not([open]) > .aw-comm-mat-body { display: none; }
+      #__aw_codex_modal__ .aw-comm-fold-sum,
+      #__aw_codex_modal__ .aw-comm-sec-h {
+        font-family: "Noto Serif SC", "Microsoft YaHei", serif;
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); font-weight: 800; letter-spacing: 0.04em;
+        color: var(--theme-primary-bg, var(--aw-book-brass, #9a7438));
+      }
+      #__aw_codex_modal__ .aw-comm-fold[open] > .aw-comm-fold-sum,
+      #__aw_codex_modal__ .aw-comm-sec-h {
+        margin-bottom: 6px; padding-bottom: 4px;
+        border-bottom: 1px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 24%, transparent);
+      }
+      #__aw_codex_modal__ .aw-comm-extra-req { margin-top: 5px; }
+      #__aw_codex_modal__ .aw-comm-occult-note {
+        margin-top: 7px; padding: 6px 9px; border-radius: 6px;
+        background: color-mix(in srgb, var(--aw-book-brass, #9a7438) 7%, transparent);
+        border: 1px dashed color-mix(in srgb, var(--aw-book-brass, #9a7438) 24%, transparent);
+        border-left: 2px solid color-mix(in srgb, var(--aw-book-brass, #9a7438) 56%, transparent);
+        font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.66; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-occult-note > b {
+        color: var(--theme-primary-bg, var(--aw-book-brass, #9a7438)); font-weight: 700;
+      }
+      #__aw_codex_modal__ .aw-comm-mats-list { display: flex; flex-direction: column; gap: 7px; }
+      #__aw_codex_modal__ .aw-comm-mat-item {
+        padding: 2px 0 7px 10px; border-radius: 0;
+        border: 0;
+        border-left: 2px solid color-mix(in srgb, var(--aw-book-brass, #8b7355) 48%, transparent);
+        border-bottom: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 26%, transparent);
+        background: transparent; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-mat-item:last-child { border-bottom: 0; padding-bottom: 2px; }
+      #__aw_codex_modal__ .aw-comm-mat-sum {
+        font-size: calc(12px * var(--aw-font-scale, 1)); font-weight: 700; line-height: 1.45;
+        color: var(--theme-text-secondary, var(--aw-book-muted, #6f5d47));
+      }
+      #__aw_codex_modal__ .aw-comm-mat-sum > .aw-icon-svg { color: var(--aw-book-brass, #9a7438); flex: 0 0 auto; }
+      #__aw_codex_modal__ .aw-comm-mat-name { min-width: 0; }
+      #__aw_codex_modal__ .aw-comm-mat-body { margin-top: 4px; font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; }
+      #__aw_codex_modal__ .aw-comm-mat-origin {
+        margin-top: 4px; padding-top: 3px;
+        border-top: 1px dotted color-mix(in srgb, var(--theme-card-border, #8b7355) 22%, transparent);
+        font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); line-height: 1.58; overflow-wrap: anywhere;
+      }
+      #__aw_codex_modal__ .aw-comm-mat-actions { margin-top: 5px; display: flex; align-items: center; }
       .aw-codex-img-box {
         margin-top: 8px;
         display: flex;
