@@ -16,12 +16,12 @@ function getAwMasterFrequencyCss() {
     ${S} .aw-mf-note, ${S} .aw-mf-track .aw-mf-line > span { color: var(--aw-book-muted); }
     ${S} .aw-mf-status:empty { display: none; }
     ${S} .aw-mf-status { font-weight: 600; }
-    ${S} [data-aw-master-card="advanced"] details > summary, ${S} .aw-mf-commission > summary {
+    ${S} [data-aw-master-card="advanced"] details > summary {
       cursor: pointer; user-select: none; padding-block: 4px; color: var(--aw-book-ink);
       font: 600 calc(12px * var(--aw-font-scale, 1))/1.55 "Noto Serif SC", "Microsoft YaHei", serif;
       opacity: 1; overflow-wrap: anywhere;
     }
-    ${S} [data-aw-master-card="advanced"] details > summary::marker, ${S} .aw-mf-commission > summary::marker { color: var(--aw-book-brass); }
+    ${S} [data-aw-master-card="advanced"] details > summary::marker { color: var(--aw-book-brass); }
     ${S} .aw-mf-fold > summary:hover { text-decoration: underline; text-underline-offset: 3px; }
     ${S} .aw-mf-fold:not([open]) > .aw-mf-paper { display: none; }
     ${S} .aw-mf-paper {
@@ -31,7 +31,7 @@ function getAwMasterFrequencyCss() {
     ${S} .aw-mf-track, ${S} .aw-mf-material, ${S} .aw-mf-quota-fields {
       border-top: 1px dotted var(--aw-book-line); margin-top: 5px; padding-top: 5px;
     }
-    ${S} .aw-mf-track strong, ${S} .aw-mf-commission strong {
+    ${S} .aw-mf-track strong {
       font: 700 calc(12px * var(--aw-font-scale, 1))/1.7 "Noto Serif SC", "Microsoft YaHei", serif;
     }
     ${S} [data-aw-frequency-reset] { margin-top: 6px; }
@@ -51,8 +51,7 @@ function getAwMasterFrequencyCss() {
     }
     ${S} .aw-mf-quota-fields { display: grid; gap: 4px; margin-bottom: 6px; }
     ${S} .aw-mf-quota-fields input.aw-master-input { min-width: 0; max-width: 40%; }
-    ${S} .aw-mf-commission { margin: 0 10px; border-bottom: 1px dotted var(--aw-book-line); padding-bottom: 4px; }
-    ${S} .aw-mf-commission .aw-mf-paper { font-size: calc(12px * var(--aw-font-scale, 1)); }
+
     @media (pointer: coarse) {
       ${S} .aw-mf-range input[type="range"], ${S} .aw-mf-buttons .aw-chip { min-height: 32px; }
     }

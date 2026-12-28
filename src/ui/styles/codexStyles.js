@@ -426,8 +426,17 @@ function getAwCodexCss() {
       .aw-codex-detail-card { position: relative; display: flex; flex-direction: column; }
       [data-aw-codex-domain="commission"] :is(.aw-codex-resize-edge--e, .aw-codex-resize-edge--ne, .aw-codex-resize-edge--se) { right: 0; }
       [data-aw-comm-status] :is(.aw-codex-detail-head, .aw-codex-detail-chips) { margin-inline: 0; padding-inline: 0; }
-      [data-aw-comm-status] .aw-lore-sec { background: transparent; border: 0; border-left: 2px solid var(--aw-book-brass); border-radius: 0; overflow-wrap: anywhere; }
-      [data-aw-comm-status] summary { cursor: pointer; font-weight: 600; }
+      [data-aw-comm-status] .aw-lore-sec { background: transparent; border: 0; border-left: 2px solid var(--aw-book-brass); border-radius: 0; overflow-wrap: anywhere; line-height: 1.7; }
+      [data-aw-comm-status] summary { cursor: pointer; font-weight: 600; font-family: "Noto Serif SC", "Microsoft YaHei", serif; }
+      .aw-comm-tendency-bar { display: flex; align-items: center; gap: 3px; width: 100%; min-width: 0; flex-wrap: nowrap; }
+      .aw-comm-tendency-btn { display: inline-flex; align-items: center; gap: 2px; padding: 2px 5px; font-size: calc(11px * var(--aw-font-scale, 1)); flex: 0 1 auto; min-width: 0; white-space: nowrap; }
+      .aw-comm-view-select { margin-left: auto; max-width: 82px; min-width: 0; padding: 2px 4px; font-size: calc(11px * var(--aw-font-scale, 1)); }
+      .aw-comm-pending-pill { border-color: var(--aw-book-brass); color: var(--aw-book-ink); font-weight: 600; }
+      .aw-comm-pending-pill--warn { border-style: dashed; }
+      .aw-comm-refresh-alert { margin: 0 0 8px; padding: 5px 10px; border-left: 2px solid var(--aw-book-brass); border-bottom: 1px dotted var(--aw-book-line); font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.65; color: var(--aw-book-ink); display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+      .aw-comm-paper-meta { display: grid; gap: 4px; padding: 4px 0 6px 10px; border-left: 2px solid var(--aw-book-brass); border-bottom: 1px dotted var(--aw-book-line); font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; overflow-wrap: anywhere; }
+      .aw-comm-occult-note { margin-top: 6px; padding: 5px 10px; border-left: 2px solid var(--aw-book-brass); border-top: 1px dotted var(--aw-book-line); font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.68; overflow-wrap: anywhere; }
+      .aw-comm-mat-origin { margin-top: 3px; padding-top: 3px; border-top: 1px dotted var(--aw-book-line); font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); line-height: 1.6; overflow-wrap: anywhere; }
       .aw-codex-detail-head {
         position: sticky; top: -14px; z-index: 15;
         margin: -6px -4px 0; padding: 8px 4px 6px;

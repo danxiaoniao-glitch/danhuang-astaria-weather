@@ -175,7 +175,7 @@ function createInitialUiState(defaultBracket) {
     materialPeekFields: new Set(), materialManualUnlocked: {}, materialManualLights: {}, materialRevokedManual: {},
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
-    commissionEnabled: true, commissionMax: 3,
+    commissionEnabled: true, commissionMax: 3, commissionTrades: ['forging', 'alchemy', 'cooking', 'tailoring'],
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
     covenantSigned: false, covenantSignedVersion: '', wakeQuotaStatusMsg: '', wakeQuotaStatusErr: false,
     modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
@@ -334,6 +334,10 @@ function loadUiPrefs(host, UI, helpers) {
     }
     if (Number.isFinite(o.textFloatFontSize)) UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round(o.textFloatFontSize)));
     if (Number.isFinite(o.commissionMax)) UI.commissionMax = Math.max(1, Math.min(6, Math.round(o.commissionMax)));
+    if (Array.isArray(o.commissionTrades)) {
+      const validTrades = ['forging', 'alchemy', 'cooking', 'tailoring'].filter(t => o.commissionTrades.includes(t));
+      if (validTrades.length) UI.commissionTrades = validTrades;
+    }
     if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
     if (typeof o.weatherBracket === 'string' && o.weatherBracket.trim() && helpers && typeof helpers.parseBracketPair === 'function') {
       UI.weatherBracket = helpers.parseBracketPair(o.weatherBracket).raw;
@@ -363,8 +367,8 @@ function saveUiPrefs(host, UI) {
     // SharedPrefsStore 与布局共用此键；拖窗、换肤时保留由 store 独立管理的正文偏好。
     let disclosure = {};
     try {
-      const { disclosureCardsEnabled, disclosureCardsMax, commissionEnabled, commissionMax } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
-      disclosure = { disclosureCardsEnabled, disclosureCardsMax, commissionEnabled, commissionMax };
+      const { disclosureCardsEnabled, disclosureCardsMax, commissionEnabled, commissionMax, commissionTrades } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
+      disclosure = { disclosureCardsEnabled, disclosureCardsMax, commissionEnabled, commissionMax, commissionTrades };
     } catch { /* 损坏的旧布局不阻止写入 */ }
     st.setItem(PREFS_KEY, JSON.stringify({
       ...disclosure,

@@ -64,14 +64,31 @@ function createCreatureCodexPage(ctx) {
   function creatureMonsterProbability(entry, row, state, api, presentation) {
     const pres = presentation || creatureMonsterPresentation(entry, api);
     if (pres && pres.poolSource && Object.prototype.hasOwnProperty.call(pres, 'probFrac')) {
-      return pres.probFrac === null ? 0 : (Number.isFinite(Number(pres.probFrac)) ? Number(pres.probFrac) : 0);
+      return pres.probFrac === null ? null : (Number.isFinite(Number(pres.probFrac)) ? Number(pres.probFrac) : 0);
     }
     const admission = (pres && pres.admission) || entry.admission || null;
-    if (creatureMonsterCodexOnly(admission)) return 0;
-    const companion = creatureMonsterCompanionRow(entry, state, admission);
-    if (companion && Number.isFinite(Number(companion.probability))) return Number(companion.probability);
-    if (row && Number.isFinite(Number(row.probability))) return Number(row.probability);
-    return 0;
+    if (creatureMonsterCodexOnly(admission)) return null;
+    if (admission && admission.channel === 'companion') {
+      const companion = creatureMonsterCompanionRow(entry, state, admission);
+      if (!companion || companion.radarProbabilityKnown === false) return null;
+      return Number.isFinite(Number(companion.probability)) ? Number(companion.probability) : 0;
+    }
+    if (!row) return state && Array.isArray(state.rows) && state.rows.length > 0 ? 0 : null;
+    if (Object.prototype.hasOwnProperty.call(row, 'radarProbability')) {
+      return row.radarProbability === null ? null : (Number.isFinite(Number(row.radarProbability)) ? Number(row.radarProbability) : 0);
+    }
+    return Number.isFinite(Number(row.probability)) ? Number(row.probability) : null;
+  }
+  function creatureMonsterZeroReasonShort(presentation, row) {
+    const raw = String((presentation && presentation.radarProbabilityReason) || (row && (row.radarProbabilityReason || row.poolBlock)) || '').trim();
+    if (!raw) return '';
+    if (/场景冷却/.test(raw)) return '冷却中';
+    if (/近观优先/.test(raw)) return '近观优先';
+    if (/频率或名额为零/.test(raw)) return '池已关闭';
+    if (/必现候选/.test(raw)) return '必现占槽';
+    if (/场景待确认/.test(raw)) return '场景待确认';
+    if (/手动屏蔽|已暂退|暂退/.test(raw)) return '已暂退';
+    return '';
   }
   const CREATURE_COMPANION_REASON_CN = {
     muted: '手动屏蔽',
@@ -163,6 +180,7 @@ function createCreatureCodexPage(ctx) {
     const rawProbability = hasDtoProbability ? presentation.probFrac : (row && (row.radarProbability ?? row.probability));
     const probability = rawProbability === null || rawProbability === undefined ? null : Number(rawProbability);
     const probPct = Number.isFinite(probability) ? formatEncounterPercent(probability) : '—';
+    const radarZeroShort = probability === 0 ? creatureMonsterZeroReasonShort(presentation, row) : '';
     let formula = radar && radar.formula;
     if (!formula) {
       if (presentation && presentation.poolSource === 'codex_only') formula = 'P = —（仅图鉴，不随机刷新）';
@@ -208,7 +226,7 @@ function createCreatureCodexPage(ctx) {
       toggle: {
         attr: 'data-aw-creature-radar-toggle="1"',
         expanded: Boolean(open),
-        labelHtml: `<b>◎ 生物雷达</b> · ${esc(geoText || regionName)} · 本项 ${esc(probPct)}`,
+        labelHtml: `<b>◎ 生物雷达</b> · ${esc(geoText || regionName)} · 本项 ${esc(probPct)}${radarZeroShort ? `（${esc(radarZeroShort)}）` : ''}`,
         hintText: open ? '收起雷达 ▾' : '展开三维演算 ▸'
       },
       dimensions: [
@@ -574,7 +592,8 @@ function createCreatureCodexPage(ctx) {
           const poolSource = creatureMonsterPoolSource(entry, api, presentation);
           const codexOnly = poolSource === 'codex_only' || creatureMonsterCodexOnly(admission);
           const companion = poolSource === 'companion';
-          const probFrac = creatureMonsterProbability(entry, row, state, api, presentation);
+          const rawProbFrac = creatureMonsterProbability(entry, row, state, api, presentation);
+          const probFrac = Number.isFinite(rawProbFrac) ? rawProbFrac : 0;
           const activeHere = presentation && presentation.poolSource && typeof presentation.activeHere === 'boolean' ? presentation.activeHere : Boolean(companion
             ? creatureMonsterCompanionRow(entry, state, admission)?.eligible
             : row && (row.eligibleHere || row.weight > 0));
@@ -687,13 +706,22 @@ function createCreatureCodexPage(ctx) {
       const poolSource = creatureMonsterPoolSource(entry, api, presentation);
       const isCompanionRow = poolSource === 'companion';
       const isCodexOnlyRow = poolSource === 'codex_only' || creatureMonsterCodexOnly(monsterAdm);
-      const monsterProb = creatureMonsterProbability(entry, rows.get(entry.codexId), state, api, presentation);
+      const monsterRow = rows.get(entry.codexId);
+      const monsterProb = creatureMonsterProbability(entry, monsterRow, state, api, presentation);
       const monsterPending = isCompanionRow && presentation?.companionReason === 'not_evaluated';
+      const zeroReasonShort = monsterProb === 0 && !isCompanionRow ? creatureMonsterZeroReasonShort(presentation, monsterRow) : '';
       const rawBadgeText = String(monsterAdm?.badgeText || '').trim();
       const safeCodexOnlyBadge = (!rawBadgeText || /^[A-Za-z0-9_:-]+$/.test(rawBadgeText)) ? '仅图鉴 · 不随机刷新' : rawBadgeText;
+      const monsterProbText = monsterPending
+        ? '本区概率待演算'
+        : monsterProb === null
+          ? '本区概率 —'
+          : zeroReasonShort
+            ? `本区概率 0% · ${zeroReasonShort}`
+            : `本区概率 ${formatEncounterPercent(monsterProb)}`;
       const monsterBadgeHtml = isCodexOnlyRow
         ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(safeCodexOnlyBadge)}</span>`
-        : `<span class="aw-tag-pill" data-aw-admission-channel="${isCompanionRow ? 'companion' : 'wild'}">${monsterPending ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(monsterProb))}`}</span>`;
+        : `<span class="aw-tag-pill" data-aw-admission-channel="${isCompanionRow ? 'companion' : 'wild'}">${esc(monsterProbText)}</span>`;
       return {
         id: cItem.pickKey,
         entryId: cItem.itemId,
@@ -830,6 +858,9 @@ function createCreatureCodexPage(ctx) {
       const isCodexOnlySel = selectedPoolSource === 'codex_only' || creatureMonsterCodexOnly(selectedMonsterAdm);
       const compProbSel = creatureMonsterProbability(selected, row, state, api, selectedMonsterPres);
       const companionPendingSel = isCompanionSel && selectedMonsterPres?.companionReason === 'not_evaluated';
+      const wildZeroShortSel = !isCodexOnlySel && !isCompanionSel && compProbSel === 0
+        ? creatureMonsterZeroReasonShort(selectedMonsterPres, row)
+        : '';
       creatureCueActive = isCodexCueActive(opts, 'creature', selected.codexId, 'monster');
       const cueBtnHtml = `<button type="button" class="aw-chip ${creatureCueActive ? 'aw-chip--on' : ''}" data-aw-creature-cue="1" data-aw-codex-share-story="1"${pureChassis ? ' disabled' : ''}>${creatureCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
       const normSelectedRarity = selected.rarityLabel
@@ -838,7 +869,7 @@ function createCreatureCodexPage(ctx) {
       const admissionChannelPill = isCodexOnlySel
         ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
         : (isCompanionSel
-          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">${companionPendingSel ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</span>`
+          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">${companionPendingSel ? '本区概率待演算' : compProbSel === null ? '本区概率 —' : `本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</span>`
           : '');
       const tagPillsHtml = `<span class="aw-tag-pill">${esc((!concealed || isFullPeekedNow) ? (selected.classification || selected.category) : idInfo.macroCategory)}</span>`
         + `<span class="aw-tag-pill">${esc(tierLabel(selected))}</span>`
@@ -856,8 +887,10 @@ function createCreatureCodexPage(ctx) {
       const monsterSummaryBodyHtml = isCodexOnlySel
         ? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>${radarHostHtml}`
         : (isCompanionSel
-          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">${esc(creatureMonsterCompanionStatus(selectedMonsterPres, creatureMonsterCompanionRow(selected, state, selectedMonsterAdm)))} · ${companionPendingSel ? '本区概率待演算' : `本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</div>${radarHostHtml}`
-          : radarHostHtml);
+          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">${esc(creatureMonsterCompanionStatus(selectedMonsterPres, creatureMonsterCompanionRow(selected, state, selectedMonsterAdm)))} · ${companionPendingSel ? '本区概率待演算' : compProbSel === null ? '本区概率 —' : `本区概率 ${esc(formatEncounterPercent(compProbSel))}`}</div>${radarHostHtml}`
+          : (wildZeroShortSel
+            ? `<div class="aw-creature-pool-summary" data-aw-wild-zero-reason="1">本区概率 0%（${esc(wildZeroShortSel)}：${esc((selectedMonsterPres && selectedMonsterPres.radarProbabilityReason) || (row && row.radarProbabilityReason) || wildZeroShortSel)}）</div>${radarHostHtml}`
+            : radarHostHtml));
       detailHtml = renderCodexDetailCard({
         titleHtml,
         editBtnHtml,

@@ -249,7 +249,8 @@ function createMasterControlCodexPage(ctx) {
       ['plant', '植物', domainEnabled('plant')],
       ['phenology', '现象', domainEnabled('phenology')],
       ['material', '材料', domainEnabled('material')],
-      ['book', '书籍', domainEnabled('book')]
+      ['book', '书籍', domainEnabled('book')],
+      ['commission', '委托', Boolean(commissionEnabled)]
     ];
     const moduleState = {
       weather: domainToggleDefs[0][2],
@@ -257,7 +258,8 @@ function createMasterControlCodexPage(ctx) {
       plant: domainToggleDefs[2][2],
       phenology: domainToggleDefs[3][2],
       material: domainToggleDefs[4][2],
-      book: domainToggleDefs[5][2]
+      book: domainToggleDefs[5][2],
+      commission: domainToggleDefs[6][2]
     };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
@@ -280,15 +282,19 @@ function createMasterControlCodexPage(ctx) {
       snapshot: store.getSnapshot?.() || UI.snapshot,
       canReset: typeof store.resetTriggerFrequencyConfig === 'function' });
 
-    const canToggleDomain = id => typeof opts.api?.pool?.setDomainEnabled === 'function'
-      || (id === 'creature' && typeof opts.setCreatureEnabled === 'function');
+    const canToggleDomain = id => id === 'commission'
+      ? Boolean(typeof opts.api?.commission?.setEnabled === 'function' || typeof opts.api?.store?.patchPrefs === 'function' || typeof opts.onModulePrefsChanged === 'function' || typeof c.savePrefs === 'function')
+      : (typeof opts.api?.pool?.setDomainEnabled === 'function' || (id === 'creature' && typeof opts.setCreatureEnabled === 'function'));
     const domainButtonsHtml = domainToggleDefs.map(([id, label, on]) => {
       const enabled = on === true;
       const available = on != null && canToggleDomain(id);
       const tip = id === 'weather'
         ? (enabled ? '点击关闭天象扩展（保留基础天气预报，仅关闭特殊天象与偶遇注入）' : '点击恢复天象扩展与右侧书签')
-        : (enabled ? `点击关闭「${label}」并隐藏右侧书签与快捷入口` : `点击恢复「${label}」并重新显示右侧书签`);
-      return `<button type="button" class="aw-chip ${enabled ? 'aw-chip--on' : ''}" data-aw-domain-toggle="${id}" data-aw-mod="${id}" aria-pressed="${enabled ? 'true' : 'false'}" ${available ? `title="${esc(tip)}"` : 'disabled title="当前后端接口不可用"'}>${esc(label)}</button>`;
+        : id === 'commission'
+          ? (enabled ? '点击关闭「工坊生产委托」并隐藏右侧书签与委托刷新注入' : '点击开启「工坊生产委托」并恢复右侧委托页签')
+          : (enabled ? `点击关闭「${label}」并隐藏右侧书签与快捷入口` : `点击恢复「${label}」并重新显示右侧书签`);
+      const extraAttr = id === 'commission' ? ' data-aw-commission-toggle="1"' : '';
+      return `<button type="button" class="aw-chip ${enabled ? 'aw-chip--on' : ''}" data-aw-domain-toggle="${id}"${extraAttr} data-aw-mod="${id}" aria-pressed="${enabled ? 'true' : 'false'}" ${available ? `title="${esc(tip)}"` : 'disabled title="当前后端接口不可用"'}>${esc(label)}</button>`;
     }).join('');
     const closedDomainLabels = domainToggleDefs.filter(([, , on]) => on === false).map(([, label]) => label);
     const domainToggleHint = moduleState.weather === false
@@ -310,6 +316,10 @@ function createMasterControlCodexPage(ctx) {
         <span class="aw-mod-name">图鉴启用</span>
         <span style="display:inline-flex;gap:4px;flex-wrap:wrap" data-aw-domain-toggle-group="1">${domainButtonsHtml}</span>
         <span class="aw-mod-desc" data-aw-domain-toggle-status="1">${esc(domainStatusSummary)}</span>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" data-aw-commission-master-row="1">
+        <span class="aw-mod-desc">工坊生产委托：开启后显示「委托」书签页，按需随轮生成委托并临时公开需求素材定义。</span>
+        ${renderCommissionLimit(commissionMax)}
       </div>
       <div class="aw-mod-desc" data-aw-domain-toggle-hint="1">${esc(domainToggleHint)}</div>
     </div>`;
@@ -333,13 +343,6 @@ function createMasterControlCodexPage(ctx) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">神秘学系统</span><span class="aw-mod-desc">控制神秘学专属条目与相关叙事；宿主世界书同步结果以实际方法回传为准。</span></span>
         <button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" data-aw-commission-master-row="1">
-        <span class="aw-mod-info"><span class="aw-mod-name">工坊生产委托</span><span class="aw-mod-desc">显示「委托」页，允许正文生成委托并临时公开所需素材的核心定义。</span></span>
-        <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">
-          ${renderCommissionLimit(commissionMax)}
-          <button type="button" class="aw-mod-toggle ${commissionEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-commission-toggle="1" aria-pressed="${commissionEnabled ? 'true' : 'false'}">${commissionEnabled ? '已开启' : '已关闭'}</button>
-        </span>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。</span></span>
@@ -511,7 +514,7 @@ function createMasterControlCodexPage(ctx) {
       ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
       : (verState.remoteError ? '离线/本地' : '未检查');
 
-    advancedHtml += '</section>' + controls.commissionHtml;
+    advancedHtml += '</section>';
     const verAdvOpen = Boolean(UI.verAdvancedOpen);
     let versionHtml = `<section class="aw-master-card" data-aw-master-card="version"><h3>版本与热更</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -602,20 +605,7 @@ function createMasterControlCodexPage(ctx) {
     const nextWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
     if (nextWbEl && prevScrollTop > 0) nextWbEl.scrollTop = prevScrollTop;
 
-    const commToggleBtn = mp.querySelector('[data-aw-commission-toggle]');
-    if (commToggleBtn) {
-      commToggleBtn.onclick = async ev => {
-        ev.stopPropagation();
-        const nextOn = !uiResolveCommissionEnabled(opts.api, opts, UI);
-        UI.commissionEnabled = nextOn;
-        savePrefs();
-        if (typeof opts.api?.commission?.setEnabled === 'function') await opts.api.commission.setEnabled(nextOn);
-        else await patchSharedPrefs({ commissionEnabled: nextOn });
-        if (!isActive(shell)) return;
-        renderAll(true);
-        renderMaster(true);
-      };
-    }
+
     bindCommissionLimit(mp, async next => {
       UI.commissionMax = next;
       savePrefs();
@@ -1401,6 +1391,26 @@ function createMasterControlCodexPage(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
+        if (k === 'commission') {
+          btn.disabled = true;
+          const nextOn = !uiResolveCommissionEnabled(opts.api, opts, UI);
+          UI.commissionEnabled = nextOn;
+          savePrefs();
+          const setCommP = typeof opts.api?.commission?.setEnabled === 'function'
+            ? opts.api.commission.setEnabled(nextOn)
+            : patchSharedPrefs({ commissionEnabled: nextOn });
+          Promise.resolve(setCommP).then(() => {
+            if (!isActiveContinuation()) return;
+            if (c.pageRegistry && typeof c.pageRegistry.syncActiveShell === 'function') {
+              c.pageRegistry.syncActiveShell(false);
+            }
+            renderAll(true);
+            renderMaster(true);
+          }).catch(() => {}).finally(() => {
+            if (isActiveContinuation()) btn.disabled = false;
+          });
+          return;
+        }
         if (k === 'weather' || k === 'creature' || k === 'plant' || k === 'phenology' || k === 'material' || k === 'book') {
           btn.disabled = true;
           const domain = k;

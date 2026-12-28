@@ -82,7 +82,7 @@ function masterFrequencyQuota(UI, quota) {
 }
 
 function renderMasterFrequency(model) {
-  const { UI, frequency, prefs, quota, pureChassis, canReset } = model;
+  const { UI, frequency, prefs, quota, canReset } = model;
   const enabled = prefs.disclosureCardsEnabled !== false;
   const tracks = masterFrequencyTracks(model);
   const presetNames = { restrained: '0.5× 克制', balanced: '1× 均衡', rich: '1.35× 丰富', dense: '1.8× 密集' };
@@ -90,8 +90,6 @@ function renderMasterFrequency(model) {
     const on = frequency.preset === id;
     return `<button type="button" class="aw-chip${on ? ' aw-chip--on' : ''}" data-aw-frequency="${id}" aria-pressed="${on}">${label}</button>`;
   }).join('');
-  const commissionState = pureChassis ? '纯底盘模式下暂停'
-    : frequency.greenLightFreqMult === 0 ? '已关闭关键词联动，提示暂停' : '根据本轮世界书自动判断';
   return {
     disclosureHtml: `<div class="aw-mod-row aw-mf-display" data-aw-disclosure-settings="1">
       <div class="aw-mf-line"><span class="aw-mod-name">正文卡片</span>
@@ -107,10 +105,7 @@ function renderMasterFrequency(model) {
         ${tracks}<div class="aw-mf-note">总量、分域和伴生上限在下方配额中调整。</div>
         ${canReset ? '<button type="button" class="aw-chip" data-aw-frequency-reset="1">还原倍率与随机上限</button>' : ''}</div></details>` : ''}
       <div class="aw-mf-status" data-aw-frequency-status role="status">${esc(UI.masterFrequencyError || '')}</div>`,
-    quotaHtml: masterFrequencyQuota(UI, quota),
-    commissionHtml: `<details class="aw-mf-fold aw-mf-commission" data-aw-master-card="commission" data-aw-master-fold="commission">
-      <summary>委托辅助</summary><div class="aw-mf-paper"><strong>${commissionState}</strong>
-      <div>如果本轮世界书中出现了合适的角色，系统会顺带提醒 AI，可以让这位角色来发布委托。发不发、委托什么，都由剧情决定。</div></div></details>`
+    quotaHtml: masterFrequencyQuota(UI, quota)
   };
 }
 
