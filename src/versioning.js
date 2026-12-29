@@ -12,7 +12,7 @@ const {
   extractBridgeSlotVarKey
 } = require('./catalog/worldbookTitleCatalog');
 
-const SCRIPT_VERSION = '2.2.4';
+const SCRIPT_VERSION = '2.2.5';
 const WORLDBOOK_VERSION = '2.2.4';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';

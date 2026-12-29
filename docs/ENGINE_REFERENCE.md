@@ -1,8 +1,8 @@
 # 阿斯塔利亚引擎参考手册
 
-文档版本：2.2.4
-适用发布基线：脚本 `2.2.4`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
-版本单一事实源：`src/versioning.js:8-10`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步，bundle 头、build token、loader 与 `version.json` 均由同一信源派生。
+文档版本：2.2.5
+适用发布基线：脚本 `2.2.5`，以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源（品牌「阿斯塔利亚 · 世界」）
+版本单一事实源：`src/versioning.js:15-17`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步，bundle 头、build token、loader 与 `version.json` 均由同一信源派生。
 适用对象：所有参与后端设计、域扩展、规则编译、注入审计与验收的工程师与模型。
 
 ---
@@ -296,7 +296,7 @@
 
 词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
 
-当前 `v2.2.4` 实际对外暴露 **9 个顶层命名空间**：
+当前 `v2.2.5` 实际对外暴露 **9 个顶层命名空间**：
 1. `store`（`turnRuntimeActions.js:328`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
    - 总控 `masterFrequencyUnit.js` 读取 `getTriggerFrequencySummary()` 的 `config / caps / quota / passiveCooldownTurns / lastEvaluation`，按 `frequency / snapshot / wakeQuota` 更新。天象分区概率来自 `getSnapshot().currentRegion.candidates`，魔物门槛为百分数，植物与现象为 0–1，待机不伪造概率。7 个倍率与 8 个随机上限使用 `setTriggerFrequencyConfig`，关键词联动（内部 VGL）总量、分域及伴生沿用 `setWakeQuotaConfig` 的显式保存。
    - `patchPrefs` 仅改 `disclosureCardsEnabled / disclosureCardsMax`（默认开启、每轮 2 张，范围 1–6）时只刷新正文。四类卡共享逐楼 DOM 显示上限，不影响实际投递、图鉴披露、书架回放或回滚。正文书架和展卷仅消费当楼 `item.imageUrl`，主题与加载失败占位由 UI 处理，不向账本增加字段。
