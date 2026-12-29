@@ -358,11 +358,11 @@ function saveUiPrefs(host, UI) {
   try {
     const st = getUiStorage(host);
     if (!st) return;
-    // SharedPrefsStore 与布局共用此键；拖窗、换肤时保留由 store 独立管理的正文偏好。
+    // SharedPrefsStore 与布局共用此键；拖窗、换肤时保留由 store 独立管理的正文与扩展页偏好。
     let disclosure = {};
     try {
-      const { disclosureCardsEnabled, disclosureCardsMax } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
-      disclosure = { disclosureCardsEnabled, disclosureCardsMax };
+      const { disclosureCardsEnabled, disclosureCardsMax, disabledCustomPages } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
+      disclosure = { disclosureCardsEnabled, disclosureCardsMax, disabledCustomPages };
     } catch { /* 损坏的旧布局不阻止写入 */ }
     st.setItem(PREFS_KEY, JSON.stringify({
       ...disclosure,

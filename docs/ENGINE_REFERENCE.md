@@ -40,9 +40,9 @@
 
 ---
 
-## 2. 全量后端模块清单（共 61 个源文件，按构建分层归类）
+## 2. 全量后端模块清单（共 63 个源文件，按构建分层归类）
 
-> **全仓文件盘点核对**：`src/` 共 **143** 个 `.js` 文件 = **61** 个后端文件（9 个 `src/catalog/*.js` + 52 个非 UI 后端 `src/*.js`）+ **82** 个前端文件（79 个正式包模块 + 3 个开发版专属套索模块）。行数按物理行计，末行无换行符也计一行。`build.js` 按拓扑顺序平铺拼装，玩家版 140 个模块，开发版 143 个模块。
+> **全仓文件盘点核对**：`src/` 共 **146** 个 `.js` 文件 = **63** 个后端文件（9 个 `src/catalog/*.js` + 54 个非 UI 后端 `src/*.js`）+ **83** 个前端文件（80 个正式包模块 + 3 个开发版专属套索模块）。行数按物理行计，末行无换行符也计一行。`build.js` 按拓扑顺序平铺拼装，玩家版 143 个模块，开发版 146 个模块。
 
 ### 2.1 SSOT 静态目录层（`src/catalog/`，9 文件）
 | 文件路径 | 行数 | 核心职责与导出 |
@@ -94,7 +94,7 @@
 | `src/engine.js` | 1302 | 气候与天象主引擎：`computeWorldWeather`（含 `previousLocation` 与 `recentWeatherFloors` 驱动的零硬编码通用 `geoScope` `transitionGuarantee` 转区必现与 `uniqueWindowFloors` 窗口去重）、`buildRegionSpecialPlan`（实抽与候选公示单轨同源）、`executeWeatherPlan`、`evaluateRegionSpecial`、灾厄 `L1/L2/L3` fallback delta、`createWeatherDomain` |
 | `src/injectionRegistry.js` | 514 | 提示词注入槽位注册中心：`createInjectionRegistry`、`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`（兼容 `LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`）、`ensureBridgeWorldbookSlots`（未进卡/无激活阿斯塔利亚主书/空 `scannedRows` 时直接返回 `mode: 'pending'` 零建书零挂全局；检测到新版主世界书内置 6 条 EJS 合并槽位时在进卡/冷启动/刷新检测中直接静默自动解绑全局旧同步书并返回 `mode: 'merged'` 零改写主书，仅在解绑抛错、缺失 API 或非全局槽位残留时记录 `lingeringBridgeBooks + unbindError`；旧版世界书默认不动，返回 `missing_merged_slots` 或 `legacy_standalone`）、编程接口 `bindStandaloneBridgeBook` 与手动重试解绑 `unbindLegacyBridgeBooks`、`registerSummarySlot`、`renderAll` |
 
-### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（23 文件）
+### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（25 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/entryDiagnostics.js` | 65 | `entryCatalogDiagnostics` 扫描全目录或单份制作台草稿，按域查重号、失效引用 |
@@ -117,7 +117,8 @@
 | `src/turnEnvironmentService.js` | 356 | `createTurnEnvironmentService`：目录刷新与 `getScannedRows` 扫描行复用、`refreshWorldbookMeta` 内存态免重扫更新世界书兼容与同步状态、严格协议锚点识别 `isQuestAssistantProtocolEntry`、有效地理与地标增删改、`computeForMessage`（提取上一有效生成楼层 `previousLocation` 与最近 120 楼 `recentWeatherFloors` 透传天象引擎）及时序解析 |
 | `src/turnRuntimeActions.js` | 425 | `createTurnRuntimeActions`：楼层快照查询、偏好和神秘学开关写入、运行时操作与 CDN 控制 |
 | `src/codexPresentationService.js` | 646 | `createCodexPresentationService`：池策略、手账、披露投影（野生魔物无评估行 `probFrac` 返回 `null` 并透传 `radarProbabilityReason`）、`getDomainCodex` 与条目详情查询 |
-| `src/turnRuntimeOperations.js` | 1438 | `createTurnRuntimeOperations`：装配运行时服务、串行同步（`coldStart: true` 跳过 `syncOccultWorldbooks` 与旧同步书槽位改写，但对新版合并主世界书照常执行旧全局同步书静默自动解绑与重扫）、0 楼开局及 `timeProvisional` 待机态纯背包图鉴按需同步（`allowInventoryCollect` + `exactCatalogNames` + 待机无命中 0 变量写入 + `STATE.creature` 账本水合）、`cdn.checkUpdates(true)` 联动刷新本地世界书检测、`astariaApi.injection.bindStandaloneBridgeBook` / `unbindLegacyBridgeBooks` 接口、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`、`changeChat` 重置 `bridgeResult` 与 `publishBreakdown`、提交后通知与审计发布 |
+| `src/publicSceneSummary.js` | 188 | `createPublicSceneSummary`：当前环境与当楼有效披露的交集，只读投影，不生成投递。 |
+| `src/turnRuntimeOperations.js` | 1455 | `createTurnRuntimeOperations`：装配运行时服务、串行同步（`coldStart: true` 跳过 `syncOccultWorldbooks` 与旧同步书槽位改写，但对新版合并主世界书照常执行旧全局同步书静默自动解绑与重扫）、0 楼开局及 `timeProvisional` 待机态纯背包图鉴按需同步（`allowInventoryCollect` + `exactCatalogNames` + 待机无命中 0 变量写入 + `STATE.creature` 账本水合）、`cdn.checkUpdates(true)` 联动刷新本地世界书检测、`astariaApi.injection.bindStandaloneBridgeBook` / `unbindLegacyBridgeBooks` 接口、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`、`changeChat` 重置 `bridgeResult` 与 `publishBreakdown`、提交后通知与审计发布 |
 | `src/turnCoordinator.js` | 658 | `createTurnCoordinator` 负责域 DAG 求值、结构化拆分 `creatureEcologyBody` 与 `questAssistantBody` 投递、`composeQuestAssistantRumor` 同源合成、账本归约（含 `allowInventoryCollect` 下 `material / book` 纯背包采集放行）与提示投影；`createAstariaApi` 构建冻结门面，`createTurnRuntime` 保留组合入口 |
 | `src/main.js` | 587 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:108-109`）、`cleanupTopMountedUiNodes`（含 `__aw_reload_notice__` 清理）、`init()` 冷启动 `syncLatest(true, { coldStart: true })`（零改写主世界书/零自动建书，检测到新版合并主世界书时静默移除残留旧全局同步书）、`waitEnv` 只读启动检查、`activate()`、`stage.register` 握手 |
 
@@ -281,6 +282,13 @@
 
 ## 4. 对外 `astariaApi` 门面与前后端边界
 
+**扩展 SDK：当前公开现场与生命周期**
+
+- `api.environment.getPublicSceneSummary()` 同步返回深冻 `{ ready, floor, occultEnabled, location, weather, phenology, disasters, publicInScene }`。`location` 只含 `regionId/regionName/subRegionId/subRegionName/landmark/gateMode/isOutdoor/isMaritime`，`weather` 只含 `baseLabel/specialName/localSurpriseName`；缺失为 null 或 false。`phenology.activeNames` 只取当楼记录命中的现象；`disasters` 仅含当地生效灾厄 `{name, stage}`。无已提交当前快照、时间待定、楼层失效或已卸载时 `ready:false`、现场清空；纯底座不投影扩展域。
+- `publicInScene.creatures/plants/materials/shelfBooks` 只列现场命中且已收录或允许公开的 `{id,name}`，生物另有布尔 `imageUnmasked`。按有效楼层重放账本；远景不等于解锁，图像与基础收录分开。候选、仅唤醒、仅排队、他区灾厄、隐藏档案、图链、正文及注入指令均不是返回字段。区别于按地区抽样的 `getRegionalResourceDigest`。
+- `TOP` 在 SDK 就绪时派发 `astaria:ready`，`detail:{api,ui}`；迟到的消费者仍使用 `sdk.onReady` 或 `sdk.ready`。`prepareTurnFloor` 暂存回滚，聊天事务成功且视图更新后才发布独立 `rollback` 主题，并向 TOP 派发 `astaria:floor-rollback`，`detail:{cutoffFloor}`。`api.store.subscribe(['rollback'], listener)` 仍传冻结主题数组；从 `api.store.getLastRollbackCutoff()` 读取截止楼，初始/切聊为 null，空档可为 -1。扩展只保留 `floor <= cutoffFloor` 的自有记录。
+- `store.patchPrefs({disabledCustomPages: string[]})` 只管附属页签显隐，不重演回合或改变域开关。共享 UI 偏好键 `__astaria_weather_prefs__` 内默认为空数组，去重并随布局保存保留。详见前端手册 §3.2。
+
 **区域资源摘要 v1（只读、非投递）**：`astariaApi.pool.getRegionalResourceDigest(opts = {})` 由 `src/codexPresentationService.js` 挂载，`src/regionalResourceDigest.js` 组合共享核，`src/turnCoordinator.js:createAstariaApi` 封装。同步返回深冻结 `{ready, schemaVersion:1, context, materials, plants, creatures, books}`。纯底座、未初始化、临时时间或宿主已脱离时 `ready:false`，`context:null`，四域为空；已就绪的空池是合法结果。无聊天变量写入、无抽样回执、无冷却/额度消耗，不读取或修改 `stat_data`。
 
 - `locationRaw` 覆盖时重新 `resolveLocation` 并重建环境，不继承旧城地标或必现；`month` 为 1..12。`context` 只含 `regionId/subRegionId/regionName/subRegionName/settlementName/gateMode/month/occultEnabled`；`extractSettlementEntityFromPath` 过滤方位城区，按有效子区词表识别无后缀聚落。`occultMode:false` 可进一步收紧，传 true 不能覆盖有效开关。
@@ -340,14 +348,14 @@
 - 仓库根目录保留 **3 件正式镜像**（`astaria-weather.bundle.js`、`阿斯塔利亚 · 世界.json`、`version.json`），清理根目录多余的开发版/云端加载器副本，并以 `cmp -s` 校验三对文件逐字节一致。
 
 ### 5.2 四套核心测试入口
-`tests/` 共 106 个文件（100 个 `*.test.js`，另有 6 个入口、浏览器脚本与夹具）。固定 v2.1.4 数量和条目内容的用例从 Git 读取 `c29ff3d` 原书，委托与街道回归直接读取工作区世界书。官方转换器不在默认位置时以 `AW_PACK_CONVERTER` 指定 HTML 实件，确保零跳过。
+`tests/` 共 109 个文件（103 个 `*.test.js`，另有 6 个入口、浏览器脚本与夹具）。固定 v2.1.4 数量和条目内容的用例从 Git 读取 `c29ff3d` 原书，委托与街道回归直接读取工作区世界书。官方转换器不在默认位置时以 `AW_PACK_CONVERTER` 指定 HTML 实件，确保零跳过。
 ```bash
 node --test tests/*.test.js
 node tests/run_tests.js
 node tests/ui_units_registry.test.js
 node tests/creature-fragment-prompts.js
 ```
-（注：`package.json` 的 `npm test` 串行运行后三套，提交前须一并跑通 `node --test tests/*.test.js` 覆盖全部 100 个 `*.test.js` 模块级与回归契约测试，含全仓零死导出门禁。）
+（注：`package.json` 的 `npm test` 串行运行后三套，提交前须一并跑通 `node --test tests/*.test.js` 覆盖全部 103 个 `*.test.js` 模块级与回归契约测试，含全仓零死导出门禁。）
 
 ### 5.3 读路径缓存与快照复用（回归见 `tests/perf_map_weather_opt.test.js`）
 - **`STATE.lastSnapshot` 是深度冻结 DTO**：`runSyncLatest` 以 `domainFrozenDto(turn.snap)` 落库，因此 `api.store.getSnapshot()` 经 `wrapMethods` 的二次 `domainFrozenDto` 时命中 `DOMAIN_FROZEN_DTO_SET` 零拷贝返回同一对象，不再每次深拷贝整份大陆快照。

@@ -14,6 +14,7 @@ const { createTurnExtensionService } = require('./turnExtensionService');
 const { createTurnEnvironmentService } = require('./turnEnvironmentService');
 const { createTurnRuntimeActions } = require('./turnRuntimeActions');
 const { createCodexPresentationService } = require('./codexPresentationService');
+const { createPublicSceneSummary } = require('./publicSceneSummary');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, evaluateUpdateState, compareSemVer } = require('./versioning');
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 const { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent,
@@ -44,6 +45,13 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   const { getLatestMessageId, readStatData,
     readChatSlice, readChatContext = readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory, clearChatCache } = readers;
   let firstInvalidFloor = null;
+  let lastRollbackCutoff = null;
+  function publishCommittedRollback(cutoff) {
+    if (cutoff == null) return;
+    lastRollbackCutoff = cutoff;
+    publishApi(['rollback']);
+    options.onFloorRollback?.(cutoff);
+  }
   let clearShareOnSync = false;
   let clearBookShopOnSync = false;
   let occultHostSynced = false;
@@ -168,7 +176,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     // Both methods return only the deep-frozen cached DTO (or a row from it).
     frozenResultMethods: [disclosureIndex, findDisclosureRow],
     namespaces: {
-      store,
+      store: { ...store, getLastRollbackCutoff: () => lastRollbackCutoff },
       domains: {
         triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
         register: registerExtension, unregister: unregisterExtension, flushExtensions, getExtensionStatus,
@@ -185,7 +193,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         refreshCatalogs: force => syncLatest(Boolean(force))
       },
       ...presentation.namespaces,
-      environment: { ...environment.environmentMethods(operations), ...presentation.views },
+      environment: { ...environment.environmentMethods(operations), ...presentation.views,
+        getPublicSceneSummary: createPublicSceneSummary(options, {
+          readVars: () => chatVars.getSnapshot?.() || varsNow(), effectiveMaxFloor, getInvalidFloor: () => firstInvalidFloor,
+          isSnapshotCurrent: floor => STATE.creatureFloorStamp?.id !== floor || isUnchangedLatestFloor(floor),
+          occultEnabled, pureChassis: () => loadPureChassisMode(h)
+        }) },
       debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary, getScanWarnings: environment.getScanWarnings },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         bindStandaloneBridgeBook: bindStandaloneBridgeBookRuntime,
@@ -998,12 +1011,13 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         || Object.values(vars.astaria_weather_codex?.unlocked || {}).some(row => Array.isArray(row?.storyFloors) && row.storyFloors.some(f => f > cutoff));
       if (staleHistory) invalidateCreatureFloor(cutoff + 1);
     }
-    if (firstInvalidFloor != null) {
+    const rollbackCutoff = firstInvalidFloor == null ? null : firstInvalidFloor - 1;
+    if (rollbackCutoff != null) {
       const vars = h.getVariables({ type: 'chat' });
       if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
         h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1, STATE.creature.entries) }, { type: 'chat' });
       }
-      pools.rollbackAfterFloor(chatVars, firstInvalidFloor - 1, { creatureEntries: STATE.creature.entries || [], replayCreature: replayCreatureJournal });
+      pools.rollbackAfterFloor(chatVars, rollbackCutoff, { creatureEntries: STATE.creature.entries || [], replayCreature: replayCreatureJournal });
     }
     if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
     const statData=readStatData(msgId);
@@ -1011,7 +1025,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     const timing = resolveTurnTiming(msgId, statData);
     // Stage both the reservation transition and the near journals before evaluating this turn's prompts.
     advancePendingNear(Number.isSafeInteger(msgId) ? msgId : -1, message, timing.timeProvisional !== true);
-    return { msgId, message, stamp, statData, timing };
+    return { msgId, message, stamp, statData, timing, rollbackCutoff };
   }
 
   function stageTurnMemo({ turnCtx, collect, completedAssistant, message, snap, deliveredEntries, msgId }) {
@@ -1121,7 +1135,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   function stageTurn(syncOpts) {
     let nextPhenology;
     const skipCodex = Boolean(syncOpts?.skipCodex);
-    const { msgId, message, stamp, statData, timing } = prepareTurnFloor();
+    const { msgId, message, stamp, statData, timing, rollbackCutoff } = prepareTurnFloor();
     const completedAssistant = hostIsCompletedAssistant(message);
     const isUserTurn = Boolean(hostIsUserMessage(message) && hostIsCompletedChatMessage(message));
     const invItems = Array.isArray(statData?.inventoryItems) ? statData.inventoryItems : [];
@@ -1148,7 +1162,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       const standbyHasJournal = patched
         || Array.isArray(vars?.[CREATURE_JOURNAL_KEY])
         || Boolean(pools.journalKeys?.().some(k => Array.isArray(vars?.[k]) && vars[k].length));
-      return { standbySnap, stamp, floor: msgId, standbyHasJournal };
+      return { standbySnap, stamp, floor: msgId, standbyHasJournal, rollbackCutoff };
     }
     const aiTexts = readRecentAssistantMessages(msgId, 1);
     const collect = !skipCodex && completedAssistant && hasPlayerStartedStory(msgId);
@@ -1281,7 +1295,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (!saved) throw new Error('Could not stage the weather snapshot');
     const glow = stageTurnMemo({ turnCtx, collect, completedAssistant, message, snap, deliveredEntries, msgId });
     // The bridge fills this projection in afterAstariaChatCommit, after stageTurn returns.
-    return { snap, stamp, reduced, breakdown, auditReport, preSendStamp, floor: msgId, glow,
+    return { snap, stamp, reduced, breakdown, auditReport, preSendStamp, floor: msgId, glow, rollbackCutoff,
       get nextPhenology() { return nextPhenology; } };
   }
 
@@ -1354,6 +1368,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
           promptText: '', creatureEcologyRaw: '', questAssistantRaw: '', questAssistantActive: false, questAssistantSignature: '', questAssistantMeta: null };
         STATE.phenology = null;
         injection.publishBreakdown({ slots: [], totalTokens: 0 });
+        publishCommittedRollback(turn.rollbackCutoff);
         const bridgeSync = await syncBridgeState();
         if (!bridgeSync) return STATE.lastSnapshot;
         const standbyTopics = ['snapshot', 'catalog', 'pool', 'codex', 'bookShop', 'tokenBudget', 'pendingNear'];
@@ -1374,6 +1389,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         clearCreatureProjection({ clearCatalog: !domains.getDescriptor?.('creature') });
       }
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
+      publishCommittedRollback(turn.rollbackCutoff);
       if (turn.auditReport) {
         lastTurnDebugReport = turn.auditReport;
         turnDebugRevision = turn.auditReport.revision;
@@ -1412,6 +1428,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       runtimeReadCache = null;
       presentation.invalidateDisclosure();
       firstInvalidFloor = null;
+      lastRollbackCutoff = null;
       clearShareOnSync = false;
       clearBookShopOnSync = false;
       lastTurnDebugReport = null;

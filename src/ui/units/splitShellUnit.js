@@ -261,21 +261,24 @@ function splitShellRefreshMobileBar(shell) {
   shell._awMobileSelectedIndex = selectedIndex;
 }
 
-function splitShellSync(codexModal, shell, ctx) {
+function splitShellSync(codexModal, shell, ctx, tabsOnly = false) {
   shell._ctx = ctx || shell._ctx || {};
   const activeCtx = shell._ctx;
-  if (codexModal) {
-    syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host);
-    const rawScale = Number(activeCtx.UI && activeCtx.UI.fontScale);
-    const fontScale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.85, Math.min(1.25, rawScale)) : 1;
-    codexModal.style?.setProperty?.('--aw-font-scale', String(fontScale));
-  }
   const pages = splitShellResolvePages(activeCtx);
   const activeDomain = (activeCtx.activeDomain)
     || (activeCtx.UI && activeCtx.UI.codexDomain)
     || (pages[0] && pages[0].id)
     || 'weather';
   const locked = splitShellIsConfirmLocked(activeCtx);
+  if (tabsOnly) return splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked);
+  const activePage = pages.find(p => p.id === activeDomain);
+  if (codexModal) {
+    activeCtx.pageRegistry?.syncPageStyles?.(codexModal.ownerDocument);
+    syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host, activePage || null);
+    const rawScale = Number(activeCtx.UI && activeCtx.UI.fontScale);
+    const fontScale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.85, Math.min(1.25, rawScale)) : 1;
+    if (!activePage?.themeTokens?.['--aw-font-scale']) codexModal.style?.setProperty?.('--aw-font-scale', String(fontScale));
+  }
 
   if (codexModal && typeof codexModal.setAttribute === 'function') {
     codexModal.setAttribute('data-aw-codex-domain', activeDomain);
@@ -288,19 +291,34 @@ function splitShellSync(codexModal, shell, ctx) {
     else codexModal.setAttribute('data-aw-mobile-drawer', UI.codexMobileDrawerOpen ? 'open' : 'closed');
   }
 
+  splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked);
+  if (typeof shell.refreshMobileBar === 'function') shell.refreshMobileBar();
+  const style = shell.bodyDiv?.style;
+  if (activePage?.workbenchCols === '1fr' || activePage?.id === 'master') {
+    style?.setProperty?.('--aw-workbench-cols', '1fr');
+  } else if (Array.isArray(activePage?.splitRatio) && activePage.splitRatio.length === 2) {
+    style?.setProperty?.('--aw-workbench-cols', `${activePage.splitRatio[0]}fr ${activePage.splitRatio[1]}fr`);
+  } else style?.removeProperty?.('--aw-workbench-cols');
+}
+
+function splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked) {
   const domainTabs = shell.domainTabs;
   if (domainTabs) {
     const showTabs = pages.length > 1 || Boolean(activeCtx.forceShowTabs);
     if (showTabs) {
+      const dots = new Set(pages.filter(p => typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx)).map(p => p.id));
+      const tabsSig = JSON.stringify(pages.map(p => [p.id, p.label || p.title || p.id, Boolean(p.alignEnd), dots.has(p.id)]));
+      if (domainTabs._awTabsSig === tabsSig && domainTabs._awActive === activeDomain && domainTabs._awLocked === locked && domainTabs.style.display !== 'none') return;
+      domainTabs._awActive = activeDomain;
+      domainTabs._awLocked = locked;
       domainTabs.style.display = '';
-      if (typeof domainTabs.setAttribute === 'function') {
-        domainTabs.setAttribute('aria-label', '图鉴主区');
-      }
-      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}:${p.alignEnd ? 1 : 0}:${typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx) ? 1 : 0}`).join('|');
+      domainTabs.setAttribute?.('aria-label', '图鉴主区');
+      const focused = domainTabs.ownerDocument?.activeElement;
+      const focusId = domainTabs.contains?.(focused) && focused?.getAttribute?.('data-aw-cx-domain');
       if (domainTabs._awTabsSig !== tabsSig) {
         domainTabs._awTabsSig = tabsSig;
         domainTabs.innerHTML = pages.map(p => {
-          const redDot = typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx)
+          const redDot = dots.has(p.id)
             ? '<span class="aw-red-dot" data-aw-red-dot="1"></span>' : '';
           return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}">${esc(p.label || p.title || p.id)}${redDot}</button>`;
         }).join('\n');
@@ -332,25 +350,10 @@ function splitShellSync(codexModal, shell, ctx) {
           button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
         }
         button.disabled = locked;
+        if (focusId === domain && button !== focused) button.focus?.({ preventScroll: true });
       });
-    } else {
+    } else if (domainTabs.style.display !== 'none') {
       domainTabs.style.display = 'none';
-    }
-  }
-
-  if (typeof shell.refreshMobileBar === 'function') shell.refreshMobileBar();
-
-  const bodyDiv = shell.bodyDiv;
-  if (bodyDiv && bodyDiv.style) {
-    const activePage = pages.find(p => p.id === activeDomain);
-    if (activePage && (activePage.workbenchCols === '1fr' || activePage.id === 'master')) {
-      if (typeof bodyDiv.style.setProperty === 'function') bodyDiv.style.setProperty('--aw-workbench-cols', '1fr');
-    } else if (activePage && Array.isArray(activePage.splitRatio) && activePage.splitRatio.length === 2) {
-      if (typeof bodyDiv.style.setProperty === 'function') {
-        bodyDiv.style.setProperty('--aw-workbench-cols', `${activePage.splitRatio[0]}fr ${activePage.splitRatio[1]}fr`);
-      }
-    } else if (typeof bodyDiv.style.removeProperty === 'function') {
-      bodyDiv.style.removeProperty('--aw-workbench-cols');
     }
   }
 }
@@ -722,7 +725,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     resizeEdges,
     composing: false,
     isComposing: () => composing,
-    syncTabs: nextCtx => splitShellSync(codexModal, shell, nextCtx || shell._ctx),
+    syncTabs: (nextCtx, tabsOnly) => splitShellSync(codexModal, shell, nextCtx || shell._ctx, tabsOnly),
     refreshMobileBar: () => splitShellRefreshMobileBar(shell),
     _ctx: liveCtx
   };
@@ -891,13 +894,17 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     UI.codexCovenantOpen = false;
   }
   const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
+  const domainId = headerCfg.domainId || UI.codexDomain || 'weather';
+  const localBrowse = domainId !== 'weather' && headerCfg.browseToggle && typeof headerCfg.browseToggle.onToggle !== 'function'
+    ? c.pageRegistry?.getPageState?.(domainId) : null;
+  const browseToggle = localBrowse ? { ...headerCfg.browseToggle, pressed: Boolean(localBrowse.browseAll) } : headerCfg.browseToggle;
   const hereToggleCfg = headerCfg.hereToggle === false
     ? null
     : (headerCfg.hereToggle || (headerCfg.browseToggle ? { pressed: Boolean(UI.codexHereOnly) } : null));
   const herePressedState = Boolean(hereToggleCfg && (hereToggleCfg.pressed !== undefined ? hereToggleCfg.pressed : UI.codexHereOnly));
   const effectiveKey = headerCfg.headKey != null
     ? (useShared
-      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(headerCfg.browseToggle && headerCfg.browseToggle.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(browseToggle?.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
       : String(headerCfg.headKey))
     : null;
 
@@ -944,7 +951,6 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">字号</span><span class="aw-codex-pop-btns">${fscaleChips}</span></div>
         </div>`
       : '';
-    const browseToggle = headerCfg.browseToggle || null;
     const browseToggleHtml = browseToggle
       ? `<button type="button" class="aw-chip ${browseToggle.pressed ? 'aw-chip--on' : ''}" data-aw-cx="toggle-browse-all" ${browseToggle.dataAttribute || ''} aria-pressed="${browseToggle.pressed ? 'true' : 'false'}" title="${esc(browseToggle.title || '开启全览后完整查阅全部资料，不写入聊天变量或故事正文')}">全览</button>`
       : '';
@@ -996,7 +1002,11 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
         if (isLocked()) return;
         if (typeof headerCfg.browseToggle.onToggle === 'function') headerCfg.browseToggle.onToggle(ev, togBrowse);
         else {
-          UI.codexBrowseAll = !UI.codexBrowseAll;
+          if (domainId === 'weather') UI.codexBrowseAll = !UI.codexBrowseAll;
+          else if (localBrowse) {
+            localBrowse.browseAll = !localBrowse.browseAll;
+            localBrowse._ephemeralBrowseAll = true;
+          }
           triggerRender(true);
         }
       };

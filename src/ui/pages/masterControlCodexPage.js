@@ -229,6 +229,9 @@ function createMasterControlCodexPage(ctx) {
     const frequency = summary?.config || readFrequencyConfig(store, opts);
     const wakeQuota = summary?.quota || readWakeQuotaConfig(store);
     const prefs = store.getPrefs?.() || {};
+    const customPages = (c.pageRegistry?.getAllPages?.() || []).filter(page => page.isBuiltin === false);
+    const disabledPages = new Set(prefs.disabledCustomPages || []);
+    const customSig = JSON.stringify(customPages.map(p => [p.id, p.label || p.title, disabledPages.has(p.id)]));
     const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen,
       frequency, summary?.lastEvaluation, prefs.disclosureCardsEnabled, prefs.disclosureCardsMax]);
     const debugLogEnabled = readDebugLogEnabled(store, opts);
@@ -262,7 +265,7 @@ function createMasterControlCodexPage(ctx) {
     const wbRep = verState.wbReport || opts.wbReport || {};
     const wbUpdateHint = verState.worldbookUpdateHint || wbRep.legacyUpgradeHint || '';
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.bridgeState || ''}|${wbRep.installedWorldbookLabel}|${wbRep.duplicateBridgeWarning || ''}|${verState.hasWorldbookUpdate ? 1 : 0}|${wbUpdateHint}|${verState.latestWorldbook ? verState.latestWorldbook.raw : ''}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.fontScale || 1}|${UI.codexW || 0}x${UI.codexH || 0}|${Boolean(UI.codexMaximized)}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.weather}|${moduleState.creature}|${moduleState.plant}|${moduleState.phenology}|${moduleState.material}|${moduleState.book}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}|${customSig}`;
 
     const hasMasterDom = Boolean(mp.querySelector && mp.querySelector('.aw-master-workbench'));
     const activeEl = ownerDoc && ownerDoc.activeElement;
@@ -309,6 +312,13 @@ function createMasterControlCodexPage(ctx) {
       </div>
       <div class="aw-mod-desc" data-aw-domain-toggle-hint="1">${esc(domainToggleHint)}</div>
     </div>`;
+    if (customPages.length) {
+      const buttons = customPages.map(page => {
+        const on = !disabledPages.has(page.id);
+        return `<button type="button" class="aw-chip ${on ? 'aw-chip--on' : ''}" data-aw-custom-page="${esc(page.id)}" aria-pressed="${on}">${esc(page.label || page.title || page.id)}</button>`;
+      }).join(' ');
+      modulesHtml += `<div class="aw-mod-row"><span class="aw-mod-name">附属扩展页签</span><span>${buttons}</span></div>`;
+    }
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
         ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:calc(11px * var(--aw-font-scale, 1));color:var(--theme-text-secondary,#5c4935)">
@@ -1362,6 +1372,16 @@ function createMasterControlCodexPage(ctx) {
         if (isActiveContinuation()) renderMaster(true);
       };
     }
+    mp.querySelectorAll('[data-aw-custom-page]').forEach(btn => {
+      btn.onclick = async ev => {
+        ev.stopPropagation();
+        const id = btn.getAttribute('data-aw-custom-page');
+        const next = new Set(store.getPrefs?.()?.disabledCustomPages || []);
+        if (!next.delete(id)) next.add(id);
+        await patchSharedPrefs({ disabledCustomPages: [...next] });
+        if (isActiveContinuation() && !c.storeDrivesMaster) c.pageRegistry.syncActiveShell(true);
+      };
+    });
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();

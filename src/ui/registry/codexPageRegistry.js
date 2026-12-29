@@ -1,5 +1,6 @@
 const { createManifestDomainPageFactory } = require('./codexManifestPageFactory');
 const { esc } = require('../host/domUtils');
+const { codexPagePresentation, createCodexPageStyles } = require('../host/codexPageTheme');
 const { resolveCodexOwnerDoc } = require('../host/docBridge');
 const {
   resetAllCodexEphemeralPeeks,
@@ -55,7 +56,7 @@ let awActiveCodexRegistryInstance = null;
 function registerGlobalCodexPage(pageDef) {
   if (!pageDef || !pageDef.id) return false;
   const id = String(pageDef.id);
-  const normalized = Object.assign({}, pageDef, { id });
+  const normalized = Object.assign({}, pageDef, codexPagePresentation(pageDef), { id, isBuiltin: false });
   AW_GLOBAL_CUSTOM_CODEX_PAGES.set(id, normalized);
   if (awActiveCodexRegistryInstance && typeof awActiveCodexRegistryInstance.registerPage === 'function') {
     awActiveCodexRegistryInstance.registerPage(normalized);
@@ -333,6 +334,7 @@ function resolveTermCrossLink(opts, name) {
 function createCodexPageRegistry(ctx) {
   const liveCtx = ctx || {};
   const pages = new Map();
+  const styles = createCodexPageStyles();
   const pageStates = new Map();
   const subviewStack = [];
   let lastShell = null;
@@ -407,6 +409,7 @@ function createCodexPageRegistry(ctx) {
 
   function isPageVisible(page, checkCtx) {
     if (!page) return false;
+    if (!page.isBuiltin && (liveCtx.UI?.disabledCustomPages ?? liveCtx.opts?.api?.store?.getPrefs?.()?.disabledCustomPages)?.includes(page.id)) return false;
     if (typeof page.isVisible === 'function') {
       try {
         return Boolean(page.isVisible(checkCtx || liveCtx));
@@ -459,6 +462,7 @@ function createCodexPageRegistry(ctx) {
 
   function disposePageDefinition(pageDef) {
     if (!pageDef) return;
+    styles.remove(pageDef.id);
     const hook = typeof pageDef.destroy === 'function' ? 'destroy' : (typeof pageDef.dispose === 'function' ? 'dispose' : null);
     if (hook) { try { pageDef[hook](); } catch (e) { /* best-effort page cleanup */ } }
   }
@@ -468,7 +472,9 @@ function createCodexPageRegistry(ctx) {
     const id = String(pageDef.id);
     const previous = pages.get(id);
     if (previous && previous !== pageDef) disposePageDefinition(previous);
-    pages.set(id, Object.assign({ order: 50 }, pageDef, { id }));
+    const page = Object.assign({ order: 50 }, pageDef, codexPagePresentation(pageDef), { id, isBuiltin: pageDef.isBuiltin === true });
+    pages.set(id, page);
+    if (page.styleCss) styles.mount(page, resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI));
     return true;
   }
 
@@ -1375,6 +1381,9 @@ function createCodexPageRegistry(ctx) {
     isDomainAuthorable,
     activePageHasCapability,
     getAllPages,
+    syncPageStyles(doc) {
+      for (const page of pages.values()) if (page.styleCss) styles.mount(page, doc);
+    },
     getVisiblePages,
     getPageState,
     resetPageState,

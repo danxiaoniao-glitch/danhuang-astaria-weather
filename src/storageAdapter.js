@@ -735,6 +735,7 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
     ? (zero && value <= 0 ? 0 : Math.max(min, Math.min(max, Math.round(value)))) : fallback;
   const normalize = {
     modMapView: bool(true), modTextFloat: bool(true), modMemoBook: bool(false), modMemoAutoCollect: bool(false),
+    disabledCustomPages: ids => Object.freeze(Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string' && id.trim()))] : []),
     disclosureCardsEnabled: bool(true), disclosureCardsMax: number(2, 1, 6),
     modCodexEntry: bool(true), textFloatFontSize: number(15, 12, 22), iconMode: pick(['svg', 'emoji']),
     codexTheme: pick(['journal', 'parchment', 'archive', 'minimal']), memoWidthPct: number(0, 55, 98, true),
@@ -783,7 +784,8 @@ function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false
   let last = snapshot();
   function refresh() {
     const next = snapshot();
-    const changed = Object.keys(next).filter(name => next[name] !== last[name]);
+    const changed = Object.keys(next).filter(name => name === 'disabledCustomPages'
+      ? JSON.stringify(next[name]) !== JSON.stringify(last[name]) : next[name] !== last[name]);
     last = next;
     if (changed.length) for (const listener of listeners) listener(next, changed);
   }

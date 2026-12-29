@@ -20,7 +20,7 @@ function registerBuiltinCodexPages(ctx, registry) {
     const capabilities = Array.isArray(page.capabilities) && page.capabilities.length
       ? page.capabilities
       : ['codex', 'search', 'prewarm'];
-    registry.registerPage({ ...page, capabilities });
+    registry.registerPage({ ...page, capabilities, isBuiltin: true });
     registered.push(page.id);
   }
   return Object.freeze(registered);

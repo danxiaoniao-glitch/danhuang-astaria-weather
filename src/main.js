@@ -26,13 +26,24 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const rawHost = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const TOP = getHostTop(rawHost);
   const sdk = TOP.AstariaWeather || {};
+  function dispatchSdkEvent(name, detail) {
+    try {
+      const EventCtor = TOP.CustomEvent || globalThis.CustomEvent;
+      TOP.dispatchEvent?.(new EventCtor(name, { detail }));
+    } catch { /* Non-browser or detached host. */ }
+  }
   function prepareReady() {
     if (sdk.ready && !sdk.isReady) return;
     let resolve;
     sdk.ready = new Promise(done => {resolve=done;});
     sdk.isReady=false; sdk.apiVersion='1.1.0';
     sdk.onReady=cb=>{let live=true;sdk.ready.then(value=>{if(live)cb(value);}).catch(console.error);return ()=>{live=false;};};
-    sdk._finishReady=()=>{if(!sdk.isReady){sdk.isReady=true;resolve({api:sdk.api,ui:sdk.ui});}};
+    sdk._finishReady = () => {
+      if (sdk.isReady) return;
+      sdk.isReady = true;
+      resolve({ api: sdk.api, ui: sdk.ui });
+      dispatchSdkEvent('astaria:ready', { api: sdk.api, ui: sdk.ui });
+    };
     for (const cb of sdk._earlyQueue ||= []) if(typeof cb==='function')sdk.onReady(cb);
     sdk._earlyQueue.length=0;
   }
@@ -111,6 +122,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
   const injection = createInjectionRegistry(domains, id => pools.getPoolPolicy(id).enabled);
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens, phenologyExtensions });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
+    onFloorRollback: cutoffFloor => dispatchSdkEvent('astaria:floor-rollback', Object.freeze({ cutoffFloor })),
     prefsStore, readers, reportWorldbooks, deferRuntimeAttachment: true, isActive: () => TOP.__astariaActiveToken === instanceToken,
     versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
       : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
@@ -211,7 +223,7 @@ function bootAstariaWeather(host, { deferActivation = false } = {}) {
       }
       try {
         if (typeof d.querySelectorAll === 'function') {
-          d.querySelectorAll('[data-aw-chat-portal]').forEach(el => {
+          d.querySelectorAll('[data-aw-chat-portal], style[data-aw-codex-page-style]').forEach(el => {
             if (el && typeof el.remove === 'function') el.remove();
           });
         }

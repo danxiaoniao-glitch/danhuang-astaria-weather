@@ -2,6 +2,8 @@
 
 const { norm, stripParen, num, Z_LAYER } = require('./domUtils');
 
+const { syncCodexPageTheme } = require('./codexPageTheme');
+
 const AW_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
 function collectAccessibleDocs(host, extraDoc, options = {}) {
@@ -589,8 +591,12 @@ function docBridgeSyncNoShadowsAttr(targetEl, ownerDoc) {
   else if (typeof targetEl.removeAttribute === 'function') targetEl.removeAttribute('data-aw-no-shadows');
 }
 
-function syncThemeVariablesTo(targetEl, sourceDoc, host) {
+function syncThemeVariablesTo(targetEl, sourceDoc, host, page) {
   if (!targetEl || !targetEl.style || typeof targetEl.style.setProperty !== 'function') return;
+  syncCodexPageTheme(targetEl, page, () => docBridgeSyncHostVariables(targetEl, sourceDoc, host));
+}
+
+function docBridgeSyncHostVariables(targetEl, sourceDoc, host) {
   const vars = [
     '--theme-card-bg', '--theme-card-border', '--theme-text-primary',
     '--theme-text-secondary', '--theme-text-muted', '--theme-primary-bg',

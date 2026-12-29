@@ -405,8 +405,8 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
     resetWakeQuotaConfig: async (opts = {}) => domainFrozenDto(await prefsStore.resetWakeQuotaConfig(opts)),
     async patchPrefs(partial) {
       prefsStore.patch(partial);
-      if (Object.keys(partial).every(key => ['debugInjectionLog', 'disclosureCardsEnabled', 'disclosureCardsMax'].includes(key))) {
-        if (Object.keys(partial).some(key => key !== 'debugInjectionLog')) STATE.textFloatCtrl?.refresh();
+      if (Object.keys(partial).every(key => ['debugInjectionLog', 'disclosureCardsEnabled', 'disclosureCardsMax', 'disabledCustomPages'].includes(key))) {
+        if (Object.keys(partial).some(key => key === 'disclosureCardsEnabled' || key === 'disclosureCardsMax')) STATE.textFloatCtrl?.refresh();
         return prefsStore.snapshot();
       }
       STATE.creature.enabled = prefsStore.get('modCreature');

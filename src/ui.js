@@ -5,7 +5,9 @@ function parseUiBracket(raw) {
   const match = value.match(/^(.+?)(?:\s*\|\s*|\s*)(.+)$/);
   return match ? { open: match[1], close: match[2], raw: value } : UI_DEFAULT_BRACKET;
 }
-const { createInitialUiState, loadUiPrefs, saveUiPrefs } = require('./ui/host/domUtils');
+const { renderUiIcon } = require('./icons');
+const { openCodexConfirmDialog, showCodexDomNotice } = require('./ui/host/overlayManager');
+const { esc, createInitialUiState, loadUiPrefs, saveUiPrefs } = require('./ui/host/domUtils');
 const { findMapInHost, solveOsdLinear, setupMapRefs, resolveLiveMapTransform, detectMapMessageId, resolveTavernHostDoc, ensureCodexModalHost, disposeCodexModalHost, normToAnchorPx, getMapTransformSignature, observeMapTransformTargets } = require('./ui/host/docBridge');
 const { ensureUiStyles } = require('./ui/styles/uiStyles');
 const { ensureWorkbenchShell, destroyWorkbenchShell } = require('./ui/units/splitShellUnit');
@@ -13,7 +15,7 @@ const { renderDirectoryTreeHtml, mountOrUpdateDirectoryTree } = require('./ui/un
 const { sortCodexDirectoryEntries, codexSearchNormalize, codexSearchBuildGeoTokens, codexSearchEvaluate } = require('./ui/units/directorySortUnit');
 const { computePolygonRadarGeometry, renderNDimViewHtml } = require('./ui/units/ndimViewUnit');
 const { renderSegmentedPolicyHtml } = require('./ui/units/filterToolbarUnit');
-const { formatCreatureSections, formatLoreSections, formatLoreJournalHtml, awLoreCodexCacheSignature, awLoreGetCodexCache, awLoreScheduleCodexCacheWarm, awLoreCancelCodexCacheWarm, awLoreWithCodexCache, awLoreCachedDomainState, awLoreCachedEvaluatedState } = require('./ui/units/loreArticleUnit');
+const { renderCodexDetailCard, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, awLoreCodexCacheSignature, awLoreGetCodexCache, awLoreScheduleCodexCacheWarm, awLoreCancelCodexCacheWarm, awLoreWithCodexCache, awLoreCachedDomainState, awLoreCachedEvaluatedState } = require('./ui/units/loreArticleUnit');
 const { createTokenStatsHelper } = require('./ui/units/tokenStatsUnit');
 const { renderSchemaFormHtml, bindSchemaFormEvents, SchemaFormUnit } = require('./ui/units/schemaFormUnit');
 const { bookShopSyncToast, bookShopDestroyToast } = require('./ui/units/bookShopToastUnit');
@@ -51,7 +53,11 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
       if (pageRegistry.getPage(cm._awShell?.domain)?.capabilities?.includes('creatureLightbox')) { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
       cm.style.display = 'none'; return;
     }
-    syncManifestCodexPages(); const vis = pageRegistry.getVisiblePages(ctx); if (vis.length && !vis.some(p => p.id === UI.codexDomain)) UI.codexDomain = vis[0].id;
+    syncManifestCodexPages(); const vis = pageRegistry.getVisiblePages(ctx);
+    if (vis.length && !vis.some(p => p.id === UI.codexDomain)) {
+      const fallback = vis.find(p => p.id === 'weather') || vis.find(p => p.id === 'master');
+      UI.codexDomain = (pageRegistry.getPage(UI.codexDomain)?.isBuiltin === false && fallback || vis[0]).id;
+    }
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api; if (!cm) return; cm.style.display = 'flex';
     cm.style?.setProperty?.('--aw-font-scale', String(Number.isFinite(Number(UI.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1));
@@ -68,10 +74,11 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     if (domainChanged) {
       pageRegistry.resetEphemeralPeeks();
       if (shell.domain === 'creature') { shell.bodyDiv.innerHTML = ''; shell._awCodexSelectionCache = null; shell._awCreatureSelectionCache = null; }
-      Object.assign(shell, { domain: UI.codexDomain }); cm._awKey = shell.headDiv._awKey = shell.filterBtnsSpan._awKey = UI._lastCxFilterSig = null; shell.syncTabs(ctx);
+      Object.assign(shell, { domain: UI.codexDomain }); cm._awKey = shell.headDiv._awKey = shell.filterBtnsSpan._awKey = UI._lastCxFilterSig = null;
     }
     const phenologyState = UI.codexDomain === 'phenology' ? awLoreWithCodexCache(codexCache, () => awLoreCachedEvaluatedState(api, 'phenology', opts.getPhenology?.())) : null;
     pageRegistry.renderActivePage(shell, { tokenInfo, forceRebuild: Boolean(forceRebuild), domainChanged, creatureState: creatureState || {}, phenologyState, codexCache });
+    shell.syncTabs(ctx, true);
     if (!UI._codexPrewarmTimer) UI._codexPrewarmTimer = setTimeout(() => { UI._codexPrewarmTimer = null; if (!UI.destroyed && UI.codexOpen) pageRegistry.prewarmDomainPages(shell, ctx, undefined, awLoreCodexCacheSignature(UI)); }, 0);
     awLoreScheduleCodexCacheWarm(UI, api, cacheSignature, { creature: opts.getCreatureState });
   }
@@ -91,7 +98,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; } if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
   }; function syncSharedPrefsFromApi() {
-    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
+    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['disabledCustomPages', 'modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
   }
   const themeSig = () => ['iconMode', 'codexTheme', 'fontScale'].map(k => String(UI[k])).join('|');
   let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'geo', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear', 'version'], changed => {
@@ -156,7 +163,7 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     unregisterHudApplet: id => { if (UI.destroyed) return false; const ok = hudRegistry.unregisterApplet(id, UI.doc); unregisterGlobalHudApplet(id); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
     registerChatPortal: def => { if (UI.destroyed) return false; registerGlobalChatPortal(def); return hudRegistry.registerChatPortal(def); },
     unregisterChatPortal: id => { if (UI.destroyed) return false; unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); }, registerStudioPlugin: def => { if (UI.destroyed) return false; return ctx.devStudio.getStudioRegistry().registerPlugin(def); }, unregisterStudioPlugin: id => { if (UI.destroyed) return false; return ctx.devStudio.getStudioRegistry().unregisterPlugin(id); },
-    units: { computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, sortCodexDirectoryEntries, codexSearchNormalize, codexSearchBuildGeoTokens, codexSearchEvaluate, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
+    units: { esc, renderUiIcon, renderCodexDetailCard, openCodexConfirmDialog, showCodexDomNotice, computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, sortCodexDirectoryEntries, codexSearchNormalize, codexSearchBuildGeoTokens, codexSearchEvaluate, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
   };
   globalRoot.AstariaWeather.ui = uiSdk;
   return {

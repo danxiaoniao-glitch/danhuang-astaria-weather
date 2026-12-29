@@ -10,6 +10,7 @@ const DIST = path.join(ROOT, 'dist');
 
 const UI_MODULES = [
   'ui/host/domUtils.js',
+  'ui/host/codexPageTheme.js',
   'ui/host/docBridge.js',
   'ui/host/gestureKit.js',
   'ui/host/overlayManager.js',
@@ -151,6 +152,7 @@ const ORDER_PLAYER = [
   'turnRuntimeActions.js',
   'regionalResourceDigest.js',
   'codexPresentationService.js',
+  'publicSceneSummary.js',
   'turnRuntimeOperations.js',
   'turnCoordinator.js',
   ...UI_MODULES,
