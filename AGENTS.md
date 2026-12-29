@@ -83,7 +83,7 @@
    ```
    涉及图鉴、浮窗、样式或卡片改动时，必须以 `AW_PLAYWRIGHT` 指向本机 Playwright 运行真实 `dist/` 产物的无头 Chrome 验收并保证 **0 Page Error / 0 Console Error**。
 3. **模型分工与渠道纪律**：
-   - **严禁让 GPT 系列模型修改任何前端文件**（`src/ui/**`、`src/ui.js`、`src/textFloat.js`、`src/memoBook.js`、`src/icons.js`）；GPT 子代理只用于后端或只读调查。
+   - **严禁让 GPT 系列模型修改任何前端文件**（`src/ui/**`、`src/ui.js`、`src/textFloat.js`、`src/memoBook.js`、`src/icons.js`），**`gpt-6.3-astra`（6.3 astra 全能例外，如 `XC/gpt-6.3-astra`）除外，可兼顾前后端**；其他 GPT 模型（`6.2-sol`、`6.1-sol`、`5.6-sol` 等）只用于后端或只读调查。
    - 同名模型优先使用 `CATFREE/` 渠道；**严禁擅自启用高价 `CAT/*` 与 `vertex/*` 渠道**。
 4. **Git 提交红线**：
    - 默认只做干净的本地 `git commit`（不含 `roming/` 临时文件）；
