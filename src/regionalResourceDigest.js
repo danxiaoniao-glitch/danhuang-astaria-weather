@@ -45,7 +45,8 @@ function regionalDigestContext(snapshot, opts, occult) {
   // Rebuild from the new leaf only: never mix old biomes, landmarks, impact receipts or gateMode into a travel preview.
   const environment = normalizeEnvironmentView(moved ? { location, time } : snapshot);
   const gateMode = environment.ecology.gateMode;
-  const keywords = gateMode === 'wild' ? [] : (sub?.keywords || []).filter(name => !/(?:省|公国|地城|王国|帝国)$/.test(name));
+  // Subregion keywords also contain districts and landforms, not just towns.
+  const keywords = gateMode === 'wild' ? [] : (sub?.keywords || []).filter(name => !/(?:区|台地|学院|学园|内院|枢纽|街|广场|工坊|省|公国|地城|王国|帝国)$/.test(name));
   // A middle dot can be part of a registered city name, not a path separator.
   const compound = String(raw || '').split(/[-－—>＞/／,，、;；\s]+/).reverse()
     .find(part => part.includes('·') && keywords.includes(part) && !macro.has(part));

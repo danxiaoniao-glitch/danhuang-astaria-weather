@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.4-player-39712ff8';
+  const ASTARIA_BUILD_TOKEN = '2.2.4-player-4cc04f29';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -22770,7 +22770,7 @@ const time= !changedMonth? snapshot.time:Number.isFinite(snapshot.time.totalDays
 :{...snapshot.time,month,seasonIndex:Math.floor((month - 1) / 3)};
 const environment= normalizeEnvironmentView(moved?{location,time}:snapshot);
 const gateMode= environment.ecology.gateMode;
-const keywords= gateMode=== 'wild'? []:(sub?.keywords|| []).filter(name=> !/(?:省|公国|地城|王国|帝国)$/.test(name));
+const keywords= gateMode=== 'wild'? []:(sub?.keywords|| []).filter(name=> !/(?:区|台地|学院|学园|内院|枢纽|街|广场|工坊|省|公国|地城|王国|帝国)$/.test(name));
 const compound= String(raw|| '').split(/[-－—>＞/／,，、;；\s]+/).reverse()
 .find(part=> part.includes('·')&& keywords.includes(part)&& !macro.has(part));
 const settlementName= compound|| extractSettlementEntityFromPath(raw,macro,keywords);

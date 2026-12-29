@@ -58,6 +58,17 @@ test('regional digest: real four pools, recursively frozen, bounded, local and c
   assert.ok(empty.ready && keys.every(k => !empty[k].length));
 });
 
+test('regional digest: subregion keywords for districts, facilities and plateaus cannot replace their city', () => {
+  const { get } = fixture();
+  for (const [city, leaves] of [['雾晶港', ['学院区', '照雾台地', '汐潮学园区', '雾晶学院']], ['艾瑟嘉德', ['南城', '辉光台地', '皇宫内院']]]) {
+    for (const leaf of leaves) {
+      const dto = get({ locationRaw: `${city}-${leaf}` });
+      assert.equal(dto.ready, true, leaf);
+      assert.equal(dto.context.settlementName, city, leaf);
+    }
+  }
+});
+
 test('regional digest: exact drop names only via floor-scoped lights or public independent W3 association', () => {
   const { get, catalogs, vars, policies } = fixture();
   catalogs.creature = { all: [sheep] };
