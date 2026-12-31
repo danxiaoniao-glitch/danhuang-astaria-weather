@@ -9,7 +9,7 @@
 
 ## 1. 系统总览与三段式统一管线（In → Decide → Out）
 
-阿斯塔利亚后端以确定性事务管线驱动每一楼的世界推演，全部 5 个内置域（`weather / creature / phenology / material / book`，`src/main.js:107-108`）与扩展域均遵循无环单向依赖链与三段式架构：
+阿斯塔利亚后端以确定性事务管线驱动每一楼的世界推演，全部 5 个内置域（`weather / creature / phenology / material / book`，`src/main.js:119-120`）与扩展域均遵循无环单向依赖链与三段式架构：
 
 ```text
 [1. 入站采集 In]
@@ -42,7 +42,7 @@
 
 ## 2. 全量后端模块清单（共 63 个源文件，按构建分层归类）
 
-> **全仓文件盘点核对**：`src/` 共 **146** 个 `.js` 文件 = **63** 个后端文件（9 个 `src/catalog/*.js` + 54 个非 UI 后端 `src/*.js`）+ **83** 个前端文件（80 个正式包模块 + 3 个开发版专属套索模块）。行数按物理行计，末行无换行符也计一行。`build.js` 按拓扑顺序平铺拼装，玩家版 143 个模块，开发版 146 个模块。
+> **全仓文件盘点核对**：`src/` 共 **146** 个 `.js` 文件 = **63** 个后端文件（9 个 `src/catalog/*.js` + 54 个非 UI 后端 `src/*.js`）+ **83** 个前端文件（80 个正式包模块 + 3 个开发版专属套索模块）。表中行数按 `wc -l` 统计；仅 `src/storageAdapter.js` 末行无换行符，940 个换行符对应 941 个物理行。`build.js` 按拓扑顺序平铺拼装，玩家版 143 个模块，开发版 146 个模块。
 
 ### 2.1 SSOT 静态目录层（`src/catalog/`，9 文件）
 | 文件路径 | 行数 | 核心职责与导出 |
@@ -67,7 +67,7 @@
 | `src/impactLinker.js` | 50 | `影响：` 超链接指令解析与唤醒：`impactLinkerParse`、`impactLinkerResolve`、`impactLinkerWake` |
 | `src/impactBridge.js` | 176 | 跨域影响桥接器：`createImpactRegistry({defaults})` 注册来源 `registerSource(domainId)`、目标 `registerTarget({label,domain,subkind?,getEntries})`，均返回可幂等撤销的回调。`buildImpactIndex(catalogs, registry)` 按当前目录建索引，`collectImpactContributions` 仅消费实抽来源并检查地点、时槽、平息状态。省略 registry 时兼容 weather/phenology 与生物/植物/材料标签 |
 | `src/saveMigration.js` | 161 | 聊天变量与旧档一次性幂等迁移：`migrateChatVarsOnce` |
-| `src/storageAdapter.js` | 939 | `createChatVarVault`（`:274`）、`rollbackAfterFloor`（`:412`）、`createUiLayoutVault`（`:526`）、`createSharedPrefsStore`（`:621`）及域存储注册表 |
+| `src/storageAdapter.js` | 940 | `createChatVarVault`（`:351`）、`rollbackAfterFloor`（`:489`）、`createUiLayoutVault`（`:603`）、`createSharedPrefsStore`（`:729`）及域存储注册表 |
 | `src/calendar.js` | 747 | 历法与开场时间推演：`parseWorldTime`（兼容带连字符 `488年-03月-15日-星期一-13:15` 与无连字符紧凑串 `488年03月15日星期一13:15`、区分原始日号与 `canonicalDay` 30 日折算、凌晨 `00:00–04:59` 归入连续前夜时槽 `(totalDays - 1) * 4 + 3` 防止跨零点跳变与清晨倒流，并透传 `hasExplicitClock`）、`addDays`、`resolveOpeningTime`、`deriveSeededOpeningTime`、`periodFromHour` |
 | `src/regions.js` | 271 | 大区与子区基线表：`REGIONS`、`REGION_BY_ID`、`SANCTUARIES`（含 `subRegionId`）、`ADMIN_TO_REGIONS`（保留 MVU 11 灾厄行政区映射）、`resolveLocation`（含庇护所双向一致性核验；独立加载时 `regionsDefaultTextLocation` 仅按 `macroOnly` 过滤子区词表，与 `effectiveGeo` 对齐）、旧地名重定向与地貌运行时钩子 |
 | `src/effectiveGeo.js` | 574 | 有效地理叠层与 MVU 多段路径消歧引擎（合并基线大区 + 世界书地理补丁 + 自建地标）：`effGeoSplitWords`（成对括号安全分词）、`effGeoIsMacroEcho`、`effGeoLocMatch`（分段跨度映射 + 六级词项角色 + 四步层级锚定过滤 + 最右有效匹配段泛化同名消歧）、`applyEffectiveGeoPatches`（支持 `scopedMacroKeywords` / `scopedTextKeywords`）、`locateNormalizedPoint`、`effGeoRegionForSite` |
@@ -102,10 +102,10 @@
 | `src/memoStorage.js` | 1059 | 图鉴/手账持久化与正文词条提取：`memoStorageBracketedLoreEntries`、`recordCodexFromSnapshot`、`memoStorageLoadCodex` |
 | `src/bridge.js` | 1039 | 宿主变量、提示词与分槽 Token 核算：`saveWeatherToChat`（持久化楼层 `domains.creature.questAssistant` 板签名状态以支持删楼/重骰回滚）、`buildCompactSnapshot`（无损保留 `ambiguousLocation`、`geoScopeSubRegionId` 与 `sanctuary.regionId/subRegionId`）、`STORY_YIELD_RULE` / `resolveCreatureYieldRule`、`getRealismTokenStats`（原生支持结构化 `questAssistantText` 与 `slotTexts` 拆出 `questAssistant / material / bookWake / bookShop / extensions` 并把 `customDomains` 严格收敛至真实自建扩展域）、`estimateTextTokens`、`resolveOccultSystemEnabled` |
 | `src/poolCodexService.js` | 191 | 池策略与图鉴服务的统一适配桥：`createPoolCodexService`、`createLegacyPoolAdapters` |
-| `src/creaturePool.js` | 1392 | 魔物抽样池、场所门控、任务助手协议桥接与去重提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`）、`COOLDOWN_TURNS = 5`、`computeCreaturePool`、`isQuestAssistantProtocolEntry`、`computeQuestAssistantCommissionState` / `resolveQuestAssistantLastConsumedSig` / `detectQuestAssistantCommissionTurn`、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`；`buildCompanionPrompt`（环境静默单行、玩家直呼伴生名时按需透出未解锁小标题）、`buildNearCreaturePrompt`、`buildCreatureBluePrompt`、`buildWorldAppearPrompt`、`evaluateCreatureTurn`（含背包魔物本体 `op: 'acquire'` 与掉落材料 `op: 'on'` 解锁）、`createCreatureDomain` |
+| `src/creaturePool.js` | 1393 | 魔物抽样池、场所门控、任务助手协议桥接与去重提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`）、`COOLDOWN_TURNS = 5`、`computeCreaturePool`、`isQuestAssistantProtocolEntry`、`computeQuestAssistantCommissionState` / `resolveQuestAssistantLastConsumedSig` / `detectQuestAssistantCommissionTurn`、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`；`buildCompanionPrompt`（环境静默单行、玩家直呼伴生名时按需透出未解锁小标题）、`buildNearCreaturePrompt`、`buildCreatureBluePrompt`、`buildWorldAppearPrompt`、`evaluateCreatureTurn`（含背包魔物本体 `op: 'acquire'` 与掉落材料 `op: 'on'` 解锁）、`createCreatureDomain` |
 | `src/devEditor.js` | 428 | 制作台条目序列化与世界书持久化协议（`devPackedReplacement` 完整透传容器 `key / keys / keysecondary / strategy` 与首行总集头标，确保工坊改名总集与裸 `[DLC][总集]` 总集原位回写）：`createW3ResourcePersistence`、`buildLoreEntryContent`、`savePhenomenonToWorldbook`、`COVENANT_CLAUSES` |
 | `src/authoringRegistry.js` | 463 | 作者域清单与扩展域注册器：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain` |
-| `src/floraMaterialPool.js` | 843 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`、`computeRegionalPlantRumorPool`、`computeRegionalMaterialCommissionPool`（非当轮必现时过滤 `仅在…期间/显现之夜/发生时`、`唯有在…异变后` 与 `在…天象下` 等奇观限定材料）。通过 `poolAdmission` 共用有效地理、月份与时段门控；支持远景植物免按钮自由靠近/采摘桥接、`<item_info>` 物品卡与背包归一解锁（`op: 'acquire'` 点亮 `appearance + growth` 解盲），静态材料仅 `guaranteedEffective` 入池 |
+| `src/floraMaterialPool.js` | 855 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`、`computeRegionalPlantRumorPool`、`computeRegionalMaterialCommissionPool`（非当轮必现时过滤 `仅在…期间/显现之夜/发生时`、`唯有在…异变后` 与 `在…天象下` 等奇观限定材料）。通过 `poolAdmission` 共用有效地理、月份与时段门控；支持远景植物免按钮自由靠近/采摘桥接、`<item_info>` 物品卡与背包归一解锁（`op: 'acquire'` 点亮 `appearance + growth` 解盲），静态材料仅 `guaranteedEffective` 入池 |
 | `src/bookCatalog.js` | 312 | 书籍档案、内容四分类、刊期与版本：`parseBookEntries`、`bookCatalogContentMode`（`codex_only / lost_tome / improvisable / fixed_canon`，先判 `isPeriodical` 再判章节）、`bookCatalogHasReadingGain`、`parseBookPublishSchedule`（支持可选 `HH:MM`）、`isBookPublishedToday`、`getBookIssueStatus`、`bookCatalogIsPurchasable`、`bookCatalogEliteLocation`、`selectBookBinding` |
 | `src/bookPromptBuilder.js` | 496 | 书籍提示词拼装、极简书架 `<world_book_shop>`（仅书名+装帧品质+刊期状态，0 `publicSummary`）、`<world_book_read>` 随文标签解析与双态楼层账本持久化：`bookPoolRenderWake`、`bookPoolWrapPassive`、`bookPoolRenderShopCatalog`、`bookPoolComposeShopIntentResult`、`bookPoolParseReadTags`、`bookPoolHasDirectTermMention`、`createBookJournalPersistence`（`acquired` + `readApplied` / `op: 'read_gain'`）、`bookPoolResolveFloorState` |
 | `src/bookPool.js` | 703 | `createBookDomain` 注册独立城野双档书籍发现槽（`BOOK_SHOP_SLOT`）与被动蓝灯唤醒槽（`BOOK_INJECTION_SLOT`）：`bookPoolSelectShopCatalog`、`bookPoolEvaluateShopTurn`（激活 `bookShopIntent` 时独占投递 `<book_shop_prompt>`，不拼接随机 `<world_book_shop>`）、`shopOccupiedIds` 选择性互斥去重（豁免当轮玩家直呼的极简在架书以便 `<world_books>` 按需唤醒完整摘要）、背包 `matchAcquiredLoreEntries` 表层整卡收录（含 `lost_tome` / `codex_only` 仅背包来源放行，严守暗层遮罩、`readEligibleIds` 过滤与 `readApplied` 隔离）、当楼可读白名单 `readEligibleIds` 及直呼/回溯分层 `read_gain` 结算 |
@@ -116,11 +116,12 @@
 | `src/turnExtensionService.js` | 174 | `createTurnExtensionService`：扩展注册与撤销、挂载失败回滚、清单同步和生命周期清理 |
 | `src/turnEnvironmentService.js` | 356 | `createTurnEnvironmentService`：目录刷新与 `getScannedRows` 扫描行复用、`refreshWorldbookMeta` 内存态免重扫更新世界书兼容与同步状态、严格协议锚点识别 `isQuestAssistantProtocolEntry`、有效地理与地标增删改、`computeForMessage`（提取上一有效生成楼层 `previousLocation` 与最近 120 楼 `recentWeatherFloors` 透传天象引擎）及时序解析 |
 | `src/turnRuntimeActions.js` | 425 | `createTurnRuntimeActions`：楼层快照查询、偏好和神秘学开关写入、运行时操作与 CDN 控制 |
-| `src/codexPresentationService.js` | 646 | `createCodexPresentationService`：池策略、手账、披露投影（野生魔物无评估行 `probFrac` 返回 `null` 并透传 `radarProbabilityReason`）、`getDomainCodex` 与条目详情查询 |
+| `src/regionalResourceDigest.js` | 158 | 区域资源只读摘要：`createRegionalResourceDigest`、`turnPublicMaterialNames` |
+| `src/codexPresentationService.js` | 648 | `createCodexPresentationService`：池策略、手账、披露投影（野生魔物无评估行 `probFrac` 返回 `null` 并透传 `radarProbabilityReason`）、`getDomainCodex` 与条目详情查询 |
 | `src/publicSceneSummary.js` | 188 | `createPublicSceneSummary`：当前环境与当楼有效披露的交集，只读投影，不生成投递。 |
 | `src/turnRuntimeOperations.js` | 1455 | `createTurnRuntimeOperations`：装配运行时服务、串行同步（`coldStart: true` 跳过 `syncOccultWorldbooks` 与旧同步书槽位改写，但对新版合并主世界书照常执行旧全局同步书静默自动解绑与重扫）、0 楼开局及 `timeProvisional` 待机态纯背包图鉴按需同步（`allowInventoryCollect` + `exactCatalogNames` + 待机无命中 0 变量写入 + `STATE.creature` 账本水合）、`cdn.checkUpdates(true)` 联动刷新本地世界书检测、`astariaApi.injection.bindStandaloneBridgeBook` / `unbindLegacyBridgeBooks` 接口、楼层失效与回滚、按 `cutoff = floorNum` 历史截断的 `getFloorBookShelfRuntime` / `resolveFloorBookReadItemsRuntime`、与 `stageTurn` 及实际 Wire 字节 100% 三端对齐的实时分槽预算推演 `previewTurnTokenStats`、`changeChat` 重置 `bridgeResult` 与 `publishBreakdown`、提交后通知与审计发布 |
-| `src/turnCoordinator.js` | 658 | `createTurnCoordinator` 负责域 DAG 求值、结构化拆分 `creatureEcologyBody` 与 `questAssistantBody` 投递、`composeQuestAssistantRumor` 同源合成、账本归约（含 `allowInventoryCollect` 下 `material / book` 纯背包采集放行）与提示投影；`createAstariaApi` 构建冻结门面，`createTurnRuntime` 保留组合入口 |
-| `src/main.js` | 587 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:108-109`）、`cleanupTopMountedUiNodes`（含 `__aw_reload_notice__` 清理）、`init()` 冷启动 `syncLatest(true, { coldStart: true })`（零改写主世界书/零自动建书，检测到新版合并主世界书时静默移除残留旧全局同步书）、`waitEnv` 只读启动检查、`activate()`、`stage.register` 握手 |
+| `src/turnCoordinator.js` | 644 | `createTurnCoordinator` 负责域 DAG 求值、结构化拆分 `creatureEcologyBody` 与 `questAssistantBody` 投递、`composeQuestAssistantRumor` 同源合成、账本归约（含 `allowInventoryCollect` 下 `material / book` 纯背包采集放行）与提示投影；`createAstariaApi` 构建冻结门面，`createTurnRuntime` 保留组合入口 |
+| `src/main.js` | 599 | 唯一组合根与 staged-v1 启动入口：`bootAstariaWeather`（`:25`）、五域注册（`:119-120`）、`cleanupTopMountedUiNodes`（含 `__aw_reload_notice__` 清理）、`init()` 冷启动 `syncLatest(true, { coldStart: true })`（零改写主世界书/零自动建书，检测到新版合并主世界书时静默移除残留旧全局同步书）、`waitEnv` 只读启动检查、`activate()`、`stage.register` 握手 |
 
 ---
 
@@ -270,7 +271,7 @@
 
 ### 3.5 安全启动与 CDN 热更新（`src/cdnUpdater.js` + `src/main.js`）
 1. **启动只读版本链**：`getVersionState()` 在当前仓库还没有内存报告时预读同仓库五分钟内的持久化标签缓存，首屏直接投影版本与红点；过期或不属于当前仓库的缓存不可用于投影。`init()` 启动文本浮窗后、标记 SDK ready 前登记一次 1.2 秒的非阻塞 `checkUpdates(false)`，卸载时撤销且执行前检查当前激活 token。版本检查最多读取远端标签和版本 manifest、更新版本缓存，并在仍激活时广播 `version`；不会下载或接管脚本、写入宿主脚本库或用户世界书。热更新仍只接受显式操作。
-2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。总览和 DLC 计数匹配标题行首，说明中的引用不计入。`MIN_WORLDBOOK_VERSION`（`2.0.0`）是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION`（`2.2.4`）/ manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；当本地版本处于 `[minWbSem, WORLDBOOK_VERSION)` 兼容区间（如 `2.0.0` / `2.1.x`）时保持 `matched` 与零红点，同时 `evaluateUpdateState` 置 `hasWorldbookUpdate = true` 并给出非阻断 `worldbookUpdateHint` 提示可升级至 `v2.2.4`；本地更高的 `v2.2.4`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
+2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。总览和 DLC 计数匹配标题行首，说明中的引用不计入。`MIN_WORLDBOOK_VERSION`（`2.0.0`）是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION`（`2.2.4`）/ manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；当本地版本处于 `[minWbSem, WORLDBOOK_VERSION)` 兼容区间（如 `2.0.0` / `2.1.x`）时保持 `matched` 与零红点，同时 `evaluateUpdateState` 置 `hasWorldbookUpdate = true` 并给出非阻断 `worldbookUpdateHint` 提示可升级至 `v2.2.4`；本地等于或高于基线的 `v2.2.4`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
 3. **固定版本防漂移**（`src/cdnUpdater.js:149,158,196-200`）：当目标为语义化固定版本（如 `vX.Y.Z`）时，允许切换镜像节点但**绝不静默回退至 `main` 分支**，且必须核验脚本头 `@version` / `SCRIPT_VERSION` 与固定标签一致。
 3. **先新后旧 Staged-v1 接管握手**（`src/cdnUpdater.js:244`、`src/main.js:548-573`）：
    - 替换运行中实例时拒绝缺少 `// @astaria-activation staged-v1` 标记的旧包（`unstaged_bundle`）；

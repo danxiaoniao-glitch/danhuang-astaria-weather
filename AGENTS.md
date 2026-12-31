@@ -6,11 +6,11 @@
 - **当前基线**：脚本版本以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源，`package.json` 由正式构建自动同步；配套世界书 `2.2.4`、最低兼容世界书 `2.0.0`
 - **工作分支**：仅在当前工作分支（如 `feat/unification-anti-split`）上开发与提交，严禁自行切回/修改 `main` 或切换其他旧分支。
 - **核心目录地图**：
-  - `src/`（137 个 `.js` 源文件 = **57 个后端模块** + **80 个前端模块**）：
-    - 后端：`src/catalog/*.js`（9 个 SSOT 静态目录）+ 48 个非 UI 引擎/池/规则/编译/存储/热更/协调器模块（详见 `docs/ENGINE_REFERENCE.md`）
-    - 前端：`src/ui.js`（薄门面）、`src/icons.js`、`src/textFloat.js`、`src/memoBook.js` 与 `src/ui/{host,styles,units,registry,pages,studio,map}/`（77 个正式版模块 + 3 个开发版专属套索模块，详见 `docs/FRONTEND_ARCHITECTURE.md`）
-  - `build.js`：将 `ORDER_PLAYER`（134 模块）/ `ORDER_DEV`（137 模块）平铺拼装进单文件 IIFE 并执行 `assertNoTopLevelCollisions` 顶层符号冲突检查。模块只允许解构 `require` 与末尾单一 `module.exports = { ... };`，顶层私有符号必须带模块前缀。
-  - `tests/`：90 个单测、浏览器验收脚本与夹具文件（含 84 个 `*.test.js`）。
+  - `src/`（146 个 `.js` 源文件 = **63 个后端模块** + **83 个前端模块**）：
+    - 后端：`src/catalog/*.js`（9 个 SSOT 静态目录）+ 54 个非 UI 引擎/池/规则/编译/存储/热更/协调器模块（详见 `docs/ENGINE_REFERENCE.md`）
+    - 前端：`src/ui.js`（薄门面）、`src/icons.js`、`src/textFloat.js`、`src/memoBook.js` 与 `src/ui/{host,styles,units,registry,pages,studio,map}/`（80 个正式版模块 + 3 个开发版专属套索模块，详见 `docs/FRONTEND_ARCHITECTURE.md`）
+  - `build.js`：将 `ORDER_PLAYER`（143 模块）/ `ORDER_DEV`（146 模块）平铺拼装进单文件 IIFE 并执行 `assertNoTopLevelCollisions` 顶层符号冲突检查。模块只允许解构 `require` 与末尾单一 `module.exports = { ... };`，顶层私有符号必须带模块前缀。
+  - `tests/`：109 个单测、浏览器验收脚本与夹具文件（含 103 个 `*.test.js`）。
   - `roming/`：临时分析脚本、测试夹具、截图与草稿唯一存放区（已被 `.gitignore` 忽略），严禁在仓库其他位置留存临时文件，严禁在 `roming/` 下建影子代码目录再搬回 `src/`。
   - `docs/`：**严格洁净区，仅保留 4 个文件**：`ENGINE_REFERENCE.md`、`FRONTEND_ARCHITECTURE.md`、`阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt`、`命定拓展-魔兽拓展_已配图.json`。
 - **构建产物映射（6 件 `dist/` + 3 件根目录镜像）**：
@@ -21,7 +21,7 @@
 
 ## 2. 前后端架构与管线铁律
 
-> **动手前必先通读**：改后端前先通读 `docs/ENGINE_REFERENCE.md`，改前端前先通读 `docs/FRONTEND_ARCHITECTURE.md`，涉及世界书条目/规则写法对照 `docs/世界书写作规范.txt`。
+> **动手前必先通读**：改后端前先通读 `docs/ENGINE_REFERENCE.md`，改前端前先通读 `docs/FRONTEND_ARCHITECTURE.md`，涉及世界书条目/规则写法对照 `docs/阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt`。
 
 ### 2.1 后端三段式管线与生态纪律
 1. **三段式统一管线（In → Decide → Out）**：所有世界书内容与域逻辑必须按正规管线（`loreScanner / xsmYamlCompiler` → `envKernel / engine / creatures / phenology / floraMaterialPool / virtualGreenLight` → `turnCoordinator / injectionRegistry / storageAdapter`）接入，遵守无环单向依赖（`engine.js` 严禁反向依赖 `phenology.js`）。
@@ -103,10 +103,10 @@
 | 图鉴弹窗、跨 iframe/顶层浮层 | `src/ui/host/docBridge.js:370-422` `Z_LAYER` / `mountOverlayPortal`；`src/ui.js:48-97` 打开、关闭及渲染 | DOM 宿主解析与浮层挂载先查 `docBridge`；交互遮罩、偷看和灯箱查 `src/ui/host/overlayManager.js`。 |
 | 图鉴页面注册、切页与扩展页 | `src/ui/registry/codexPageRegistry.js` `createCodexPageRegistry`；`src/ui.js:34-45` 装配 | 内置页面在 `src/ui/pages/`；动态挂件/聊天入口则是 `src/ui/registry/hudAppletRegistry.js`。 |
 | 图鉴详情卡、目录/书壳、样式 | `src/ui/units/loreArticleUnit.js:1447` `renderCodexDetailCard`；`src/ui/units/splitShellUnit.js`；`src/ui/units/directoryTreeUnit.js`；`src/ui/styles/codexStyles.js` | 五域共用卡片结构从 unit 改，域数据/动作去对应 page；主题汇总入口是 `src/ui/styles/uiStyles.js`。 |
-| 魔物/植物/材料详情与防剧透 | `src/ui/pages/creatureCodexPage.js`；`src/ui/pages/creatureResourceCodexUnit.js:163,405-443` | 植物按 gate keys 查询 `sectionFloors` / `imageUnmasked`；逐节策略入口 `creatureResourcePlantSectionUnlocked`，门控不能只改 CSS 或卡片标题。 |
+| 魔物/植物/材料详情与防剧透 | `src/ui/pages/creatureCodexPage.js`；`src/ui/units/creatureResourceUnit.js:168,726-742` | 植物按 gate keys 查询 `sectionFloors` / `imageUnmasked`；逐节策略入口 `creatureResourcePlantSectionUnlocked`，门控不能只改 CSS 或卡片标题。 |
 | 正文远景卡、点亮条、随文词条 | `src/textFloat.js:1050` `readRawFloorMessage`；`:1085` `renderDisclosureCardsInMesText`；`:1427` `appendBeforeProtectedTail`；`:1782` `highlightMesText` | 原文读取、标签解析、节点插入/撤回、高亮均在此文件；定位 `<world_appear>` / `<books_info>` 协议改动须同时追踪解析与渲染。 |
 | HUD 地图/星历/设置/公告 | `src/ui/map/mapHudPanels.js`、`mapVeilAndFx.js`、`mapModulesAndSettings.js`、`mapChangelogModal.js` | 地图几何高亮在 `mapSubRegionHighlight.js`；套索 `mapDevLassoTool.js` 是开发版模块，先确认 `build.js` edition 顺序。 |
-| 制作台表单与域插件 | `src/ui/pages/devStudioSubview.js`；`src/ui/units/schemaFormUnit.js`；`src/ui/studio/*StudioPlugin.js` | 公共校验/条目构建查 `studioShared.js`，域专属表单查 authoring adapter/preview/plugin 配套文件。 |
+| 制作台表单与域插件 | `src/ui/studio/devStudioSubview.js`；`src/ui/units/schemaFormUnit.js`；`src/ui/studio/*StudioPlugin.js` | 公共校验/条目构建查 `studioShared.js`，域专属表单查 authoring adapter/preview/plugin 配套文件。 |
 | 手账、图标、宿主偏好及手势 | `src/memoBook.js`；`src/icons.js`；`src/ui/host/domUtils.js`；`src/ui/host/gestureKit.js` | SVG 图标复用 `renderUiIcon` / `renderWeatherIcon`；跨窗样式/文档另查 `docBridge.js`。 |
 
 ### 5.2 不可破坏契约及原因
@@ -140,7 +140,7 @@
 
 | 主题 | 先看源码 | 主要契约 / 权威文档 | 修改后重点验证 |
 |---|---|---|---|
-| 世界书扫描、总集展开、自然 YAML | `src/lorePack.js`、`src/loreScanner.js`、`src/xsmYamlCompiler.js`、`src/dossierParser.js` | `ENGINE_REFERENCE.md` §1、§2.2、§3；`docs/世界书写作规范.txt` | `tests/xsm_natural_yaml.test.js`、`tests/w3_books_and_rules.test.js`、真实世界书夹具 |
+| 世界书扫描、总集展开、自然 YAML | `src/lorePack.js`、`src/loreScanner.js`、`src/xsmYamlCompiler.js`、`src/dossierParser.js` | `ENGINE_REFERENCE.md` §1、§2.2、§3；`docs/阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt` | `tests/xsm_natural_yaml.test.js`、`tests/w3_books_and_rules.test.js`、真实世界书夹具 |
 | 地理、地貌同义词、有效地理 | `src/regions.js`、`src/catalog/geoCatalog.js`、`src/effectiveGeo.js`、`src/poolAdmission.js` | `ENGINE_REFERENCE.md` §2.1、§3.1；先核对真实世界书地标值域 | `tests/formal_geography.test.js`、`tests/m1_m2_effective_geo_landmarks.test.js`、`tests/w3_v21_geo_biome_rules.test.js` |
 | 环境核、天气与候选公示 | `src/envKernel.js`、`src/engine.js`、`src/weatherRuleEngine.js` | `ENGINE_REFERENCE.md` §1、§3.1；环境安全与生境危度必须正交 | `tests/engine_weather_authority.test.js`、`tests/weather_disaster_tiering.test.js`、`tests/forecast_celestial_sites.test.js` |
 | 魔物池、四门控、双线披露 | `src/creatures.js`、`src/creaturePool.js`、`src/creatureJournal.js`、`src/catalog/creatureEcologyCatalog.js` | `ENGINE_REFERENCE.md` §3.2；四门控全失败必须空池/0 token | `tests/w3_v21_pool_admission.test.js`、`tests/creature-fragment-prompts.js`、真实世界书验收 |
