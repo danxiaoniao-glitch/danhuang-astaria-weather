@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAuthoringRegistry } = require('../src/authoringRegistry');
+const { readSite, clampSlotValue } = require('../src/phenology');
 const { parsePhenomenaEntries, evaluatePhenomenaRule, formatPhenomenonCue } = require('../src/phenologyRuleEngine');
 const { computeWorldWeather, evaluateEntryRadar, isManaResonanceConflict } = require('../src/engine');
 const { expandWorldbookPackRows, parseLoreEntries } = require('../src/loreScanner');
@@ -13,7 +13,13 @@ const book = require('./historical-worldbooks').readHistoricalWorldbook('phenolo
 const entries = parsePhenomenaEntries(book);
 const byUid = uid => entries.find(e=>book.entries[uid].comment.endsWith(`[${e.name}]`));
 const snapshot = computeWorldWeather({seed:'regression',worldTime:'复兴纪元488年-3月-15日-星期一-14:00',worldLocation:'诺斯加德-白港'});
-const studio = host => createAuthoringRegistry(host,()=>{},()=>snapshot,()=>null);
+
+function evaluateCard(name, fields, slots = {}, rule) {
+  const prose = Object.entries(fields).map(([key, value]) => `${key}: ${value}`).join('\n');
+  const content = rule ? `${prose}\n<%# astaria-phenology-rules:v1 ${JSON.stringify(rule)} %>` : prose;
+  const [entry] = parsePhenomenaEntries([{ comment: `[DLC][现象][${name}]`, content }]);
+  return evaluatePhenomenaRule(entry, readSite(snapshot), slots);
+}
 
 test('canonical save migration is reference-preserving and empty scenes stay null',()=>{
   const history=[{msgId:1,snapshot:{},creaturePicked:[],creatureScene:null}];
@@ -41,49 +47,15 @@ test('global fixed legacy weather blocks mana resonance',()=>{
   assert.equal(isManaResonanceConflict({name:'魔力失衡',tier:'mana'}, {}, ['魔力落潮']),true);
 });
 
-test('new non-weather entries use the same selective policy as weather; key and strategy agree',()=>{
-  const a=studio({}); a.registerAdapter('custom_test',{entryPrefix:'[DLC][测试]'});
-  for(const id of ['phenology','creature','custom_test']) for(const key of [undefined,[],[' ',' 自定 ']]) {
-    const e=a.previewEntry(id,{name:' 样例 ',key}).entry;
-    assert.equal(e.strategy.type,'selective');assert.deepEqual(e.key,key?.length?['自定']:['样例','蛋黄鸟派脚本托管中']);
-    assert.deepEqual(e.key,e.strategy.keys);assert.equal(e.strategy.scan_depth,'same_as_global');assert.deepEqual(e.strategy.keys_secondary,{logic:'and_any',keys:[]});
-    assert.equal(e.enabled,true);assert.equal(e.disable,false);assert.equal(e.constant,false);assert.equal(e.probability,100);
-    for(const field of ['position','recursion','effect','extra']) assert.ok(e[field]);
-  }
-});
-
-test('saving a body does not replace host policy, and repairs incomplete legacy policies',async()=>{
-  const form={name:'样例',targetBook:'测试',fields:{景象:'改后'}};
-  const title='[DLC][现象][样例]';
-  const original={uid:19,comment:title,name:title,depth:7,order:321,role:'assistant',displayIndex:3,keysecondary:['甲'],selectiveLogic:2,
-    scanDepth:3,vectorized:false,enabled:false,disable:true,extra:{opaque:[9]},probability:47,position:{type:'after_character_definition'},
-    effect:{sticky:7},recursion:{prevent_incoming:false},thirdParty:{v:1}};
-  let rows;
-  const a=studio({getWorldbook:async()=>rows,createOrReplaceWorldbook:async(_,v)=>{rows=v;}});
-  for(const policy of [{type:'constant',opaque:true},{type:'selective',keys:['自定'],scan_depth:8},{type:'vectorized',keys:[]}]) {
-    rows=[{...original,strategy:policy}]; await a.saveEntry('phenology',form);
-    for(const [k,v] of Object.entries(original))assert.deepEqual(rows[0][k],v,k);
-    assert.deepEqual(rows[0].strategy,policy);assert.match(rows[0].content,/改后/);
-  }
-  for(const extra of [{},{constant:true},{strategy:{type:'selective',keys:[],scan_depth:4}}]) {
-    rows=[{...original,...extra}];await a.saveEntry('phenology',form);
-    assert.equal(rows[0].strategy.type,extra.constant?'constant':'selective');assert.ok(rows[0].strategy.keys.includes('样例'));
-  }
-  await a.saveEntry('phenology',{...form,key:['改词'],probability:0,position:{depth:2}});assert.deepEqual(rows[0].strategy.keys,['改词']);assert.equal(rows[0].probability,0);
-  assert.deepEqual(rows[0].position,{...original.position,depth:2});
-  const unreadable=studio({getWorldbook:async()=>{throw Error('read failed');},createOrReplaceWorldbook:()=>assert.fail('must not replace')});
-  assert.equal((await unreadable.saveEntry('phenology',form)).ok,false);
-});
-
-test('all historical dossiers exclude UID 32 and expose only parsed narrative fields; 4a previews old and new labels',()=>{
+test('all historical dossiers exclude UID 32 and expose only parsed narrative fields; runtime accepts old and new labels',()=>{
   assert.equal(entries.length,48);assert.equal(byUid(32),undefined);
   assert.deepEqual(['good','neutral','bad'].map(v=>entries.filter(e=>e.rule.valence===v).length),[16,16,16]);
   assert.equal(entries.filter(e=>e.rule.severity==='extreme').length,4);
   for(const e of entries){assert.ok(e.summary&&e.hook&&e.travelerNote);assert.ok(!e.summary.includes(e.travelerNote));}
   assert.deepEqual(parsePhenomenaEntries([{comment:'[现象][普通]',constant:true},{comment:'[现象][总览]'}]),[]);
-  const a=studio({});for(const fields of [{现象性质:'好',旅途钩子:'留步',常见地带:'全大陆',显现时机:'魔力-低'},
+  for(const fields of [{现象性质:'好',旅途钩子:'留步',常见地带:'全大陆',显现时机:'魔力-低'},
     {现象分类:'良性',叙事钩子:'留步',适用大区:'全大陆',关联趋势:'主趋势：魔力',显现时机:'低平稳定'}]) {
-    const live=a.evaluateDraftLive('phenology',{name:'草案',fields:{...fields,旅人手记:'私密',景象:'可见'}},{slots:{mana:52}});
+    const live=evaluateCard('样例',{...fields,旅人手记:'私密',景象:'可见'},{mana:52});
     assert.equal(live.rule.valence,'good');assert.equal(live.hook,'留步');assert.equal(live.summary,'可见');assert.doesNotMatch(live.cue,/私密/);
   }
 });
@@ -104,27 +76,29 @@ test('phenomenon parser keeps authored rules separate from inferred and effectiv
   assert.deepEqual(entry.explicitRule,authored);
 });
 
-test('phenomenon sandbox honors supercritical slots, unbounded custom ranges and draft weight',()=>{
-  const a=studio({});
-  const draft=(stage,min,max)=>({name:'超临界',rule:{slotGates:[{slot:'heat',stage,min,...(max===undefined?{}:{max})}],weight:0.06}});
-  const run=(form,heat)=>a.evaluateDraftLive('phenology',form,{slots:{heat}});
-  const high=draft('high',125), live=run(high,132);
-  assert.equal(live.slots.heat.value,132);
+test('runtime honors supercritical slots, unbounded custom ranges and authored weight',()=>{
+  const gate = (stage, min, max) => ({ slot: 'heat', stage, min, ...(max == null ? {} : {max}) });
+  const run = (condition, heat) => {
+    const rule = { slotGates: [condition], weight: 0.06 };
+    return evaluateCard('超临界', { 景象: '热浪。' }, { heat: { value: clampSlotValue(heat) } }, rule);
+  };
+  const high=gate('high',125), live=run(high,132);
+  assert.equal(live.requirements[0].value,132);
   assert.equal(live.active,true);
   assert.equal(live.baseWeight,0.06);
   assert.equal(run(high,124).active,false);
-  const custom=draft('custom',70), capped=run(custom,160);
-  assert.equal(capped.slots.heat.value,155);
+  const custom=gate('custom',70), capped=run(custom,160);
+  assert.equal(capped.requirements[0].value,155);
   assert.equal(capped.requirements[0].max,Infinity);
   assert.equal(capped.active,true);
   assert.equal(run(custom,70).active,true);
-  assert.equal(run(draft('custom',70,95),95).active,false);
-  assert.equal(run(custom,-2).slots.heat.value,0);
+  assert.equal(run(gate('custom',70,95),95).active,false);
+  assert.equal(run(custom,-2).requirements[0].value,0);
 });
 
-test('studio cue matches the delivered worldbook fragment, even when optional fields are empty',()=>{
+test('evaluated cue matches the delivered worldbook fragment, even when optional fields are empty',()=>{
   for (const [summary, hook] of [['微雨','循光'],['','循光'],['微雨',''],['','']]) {
-    const live=studio({}).evaluateDraftLive('phenology',{name:'微雨',fields:{现象分类:'良性',现象烈度:'轻度',景象:summary,叙事钩子:hook,旅人手记:'不公开的手记'}});
+    const live=evaluateCard('微雨',{现象分类:'良性',现象烈度:'轻度',景象:summary,叙事钩子:hook,旅人手记:'不公开的手记'});
     const expected=['【现象】微雨（良性·轻度）',summary && `景象: ${summary}`,hook && `叙事钩子: ${hook}`].filter(Boolean).join('\n');
     assert.equal(live.cue,expected);
     const {text}=buildPromptResult(snapshot,{phenology:{active:[live]}});
@@ -183,24 +157,36 @@ test('neighbor weather remains a brief, not full lore, audit delivery or a chang
   }
 });
 
-test('season matrix probes real night, coastal subregion, weather prerequisites and fixed moon broadcasts',()=>{
-  const rows=expandWorldbookPackRows(packedWorldbook);
-  const catalog=parseLoreEntries(packedWorldbook);
-  const snap=computeWorldWeather({seed:'astaria-default',worldLocation:'奥古斯提姆帝国',loreCatalog:catalog});
-  const a=createAuthoringRegistry({},()=>{},()=>snap,()=>catalog);
-  const legacySandstorm=Object.values(require('./historical-worldbooks').readHistoricalWorldbook('weather').entries)
-    .find(r=>r.comment.endsWith('[沙尘暴]'));
-  // The unified sandstorm's narrower weather/axis gates produce no positive
-  // cells in this fixed matrix. Retain the original Sahra positive-control card.
-  for(const [name,regions] of [['流星雨',[]],['雾天',[]],['沙尘暴',['sahra']],['极光爆发',[]],['绿闪',['augustium']],
-    ['虚海倒影',['exile_frozen','bernes_fog','elven_court','wailing_swamp','solentis']],['魔力落潮',[]]]) {
-    const raw=name==='沙尘暴'?legacySandstorm:rows.find(r=>r._isPackedBlock&&r.comment===`[DLC][天气][${name}]`);
-    assert.ok(raw,`missing weather card: ${name}`);
-    const {heatmap}=a.evaluateDraftLive('weather',{name,content:raw.content,comment:raw.comment});
-    assert.ok(heatmap.some(r=>r.seasons.some(p=>p>0)),name);
-    for(const id of regions)assert.ok(heatmap.find(r=>r.regionId===id).seasons.some(p=>p>0),name+'/'+id);
-    if(name==='魔力落潮')assert.ok(heatmap.some(r=>r.seasons[3]===100));
-    if(name==='虚海倒影')for(const id of ['augustium','vania_peaks'])assert.ok(heatmap.find(r=>r.regionId===id).seasons.every(p=>p===0),name+'/'+id);
+test('live weather radar respects night, coastal sites, eligible regions and exclusions', () => {
+  const rows = expandWorldbookPackRows(packedWorldbook);
+  const legacySandstorm = Object.values(require('./historical-worldbooks').readHistoricalWorldbook('weather').entries)
+    .find(r => r.comment.endsWith('[沙尘暴]'));
+  // Use the historical positive control only for the Sahra probe.
+  const catalog = parseLoreEntries(rows);
+  const legacy = parseLoreEntries(rows.map(row => row.comment === '[DLC][天气][沙尘暴]' ? legacySandstorm : row));
+  for (const [name, id, month, day, hour] of [
+    ['流星雨', 'exile_blood_tundra', 2, 24, 22], ['雾天', 'augustium_capital', 2, 24, 8],
+    ['沙尘暴', 'sahra_dunes', 2, 1, 8], ['极光爆发', 'exile_ice_port', 2, 24, 22],
+    ['绿闪', 'augustium_raven', 2, 15, 18], ['虚海倒影', 'bernes_nexus', 5, 24, 8],
+    ['虚海倒影', 'elven_dark_isles', 2, 24, 8], ['虚海倒影', 'swamp_resonance', 2, 24, 12],
+    ['虚海倒影', 'exile_ice_port', 2, 17, 12], ['虚海倒影', 'solentis_shattered', 2, 17, 8]
+  ]) {
+    const region = REGIONS.find(r => r.subRegions.some(sr => sr.id === id));
+    const loreCatalog = name === '沙尘暴' ? legacy : catalog;
+    const snap = computeWorldWeather({ seed: 'astaria-default', loreCatalog,
+      worldLocation: `${region.name}-${SUBREGION_BY_ID[id].name}`, worldTime: `488年${month}月${day}日 ${hour}:00` });
+    assert.equal(snap.location.subRegionId, id);
+    const radar = evaluateEntryRadar(loreCatalog.byName[name], snap);
+    assert.ok(radar.probPct > 0, `${name}/${id}`);
+    assert.equal(radar.probPct, snap.currentRegion.candidates.find(row => row.name === name).probPct);
+  }
+  // Named city exceptions must not lift the gate on the rest of either region.
+  const { poolAdmMatchGeo } = require('../src/poolAdmission');
+  for (const region of REGIONS.filter(r => ['augustium', 'vania_peaks'].includes(r.id))) {
+    for (const sr of region.subRegions) {
+      assert.equal(poolAdmMatchGeo(catalog.byName['虚海倒影'].v2GeoScope,
+        { regionId: region.id, subRegionId: sr.id, geoScopeSubRegionId: sr.id, raw: sr.name }), false, sr.id);
+    }
   }
 });
 

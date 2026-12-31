@@ -62,25 +62,21 @@ test('legacy climate axes, AND groups, OR choices, and missing signal policies u
   assert.equal(readSignalValue(spec.id),undefined);
 });
 
-test('manifest authoring round-trips both protocols and evaluates drafts against the same real predicate',()=>{
+test('manifest ingestion merges both protocols and uses the SDK signal predicate',()=>{
   const m={...manifest,enabledSignals:['upstream.weatherNames','upstream.creatureTags','slot.mana','context.chatKeywords'],layout:{preset:'dossier-split'}};
   assert.deepEqual(readDomainManifests([manifestRow(manifest)]).get(manifest.id).enabledSignals,['axis.temperature','axis.moisture','axis.mana']);
-  const authoring=createAuthoringRegistry({},()=>{},()=>({environment:envView}));
-  authoring.registerAdapter(m.id,m);
-  const rule={axes:{temp:[24,24]},ranges:{'slot.mana':[100,150]},weight:0.4};
-  const draft={name:'青叶',fields:{外观:'青色'},rule};
-  const exported=authoring.exportWorldbook(m.id,[draft],m);
-  assert.match(exported.entries[1].content,/astaria-custom-rules:v1/);
-  const imported=authoring.importWorldbook(m.id,exported);
-  assert.deepEqual(imported.manifest.layout,m.layout);
-  assert.deepEqual(imported.manifest.dependsOnDomains,['weather','creature','phenology']);
-  assert.deepEqual(imported.entries[0].rule,rule);
-  const legacy=authoring.importWorldbook(m.id,{entries:[bookRow('旧版',rule,'rules')]});
-  assert.deepEqual(legacy.entries[0].rule,rule);
-  const both=bookRow('双协议',rule,'rules');
-  both.content+=`\n<%# astaria-custom-rules:v1 {"weight":0.8} %>`;
-  assert.deepEqual(authoring.importWorldbook(m.id,{entries:[both]}).entries[0].rule,{...rule,weight:0.8});
-  const live=authoring.evaluateDraftLive(m.id,draft,{signalCtx:{phenologyState}});
+  const definition = readDomainManifests([manifestRow(m)]).get(m.id);
+  assert.deepEqual(definition.layout, m.layout);
+  assert.deepEqual(definition.dependsOnDomains, ['weather','creature','phenology']);
+  const rule = {axes:{temp:[24,24]},ranges:{'slot.mana':[100,150]},weight:0.4};
+  const both = bookRow('双协议', rule, 'rules');
+  both.content += `\n<%# astaria-custom-rules:v1 {"weight":0.8} %>`;
+  const rows = createManifestDomain(definition).worldbook.parseEntries([
+    bookRow('青叶',rule), bookRow('旧版',rule,'rules'), both
+  ]);
+  assert.deepEqual(rows.map(row => row.rules), [rule,rule,{...rule,weight:0.8}].map(normalizeCustomRule));
+  const api = createAuthoringRegistry({ getSnap: () => ({environment:envView}), getSignalContext: () => ({phenologyState}) });
+  const live = api.evaluateCustomRule(m.id, rows[0]);
   assert.equal(live.active,true);assert.equal(live.weight,0.4);assert.equal(live.results.length,2);
   const domain=createManifestDomain(manifest);
   const entries=domain.worldbook.parseEntries([bookRow('青叶',{axes:{temp:[20,26],moist:[60,70],magic:[70,80]}},'rules'),bookRow('越界',{axes:{temp:[30,35]}},'rules')]);
@@ -90,7 +86,7 @@ test('manifest authoring round-trips both protocols and evaluates drafts against
   assert.deepEqual(domain.evaluate({envView,catalog:{all:weighted},poolPolicy:{mutedIds:['高权重']}}).pickedIds,['低权重']);
 });
 
-test('workshop tags preserve manifest UID and worldbook scoping and stay out of built-in imports',()=>{
+test('workshop tags preserve manifest UID, prefix and worldbook scoping',()=>{
   const source=manifestRow(manifest);
   const tagged={...source,comment:undefined,name:`[WS] [工坊] ${source.comment}`,_world:'工坊书'};
   const definitions=readDomainManifests([tagged,{...tagged,uid:1,_world:'未授权书'}]);
@@ -99,14 +95,31 @@ test('workshop tags preserve manifest UID and worldbook scoping and stay out of 
   const domain=createManifestDomain(definition);
   const raw=bookRow('青叶',{weight:0.4});
   const entry={...raw,comment:`[WS]${raw.comment}`,_world:tagged._world};
-  assert.deepEqual(domain.worldbook.parseEntries([entry,{...entry,_world:'其他书'}]).map(row=>row.name),['青叶']);
-  const authoring=createAuthoringRegistry({},()=>{},()=>({environment:envView}));
-  authoring.registerAdapter(manifest.id,manifest);
-  const unknown={comment:'[WS][DLC][其他][说明]',content:'普通说明'};
-  assert.deepEqual(authoring.importWorldbook('plant',{entries:[tagged,entry,unknown]}).entries,[]);
-  const imported=authoring.importWorldbook(manifest.id,{entries:[tagged,entry]});
-  assert.equal(imported.manifest.id,manifest.id);
-  assert.deepEqual(imported.entries.map(row=>row.comment),[entry.comment]);
+  const unknown = {comment:'[WS][DLC][其他][说明]',content:'普通说明',_world:tagged._world};
+  assert.deepEqual(domain.worldbook.parseEntries([tagged,entry,unknown,{...entry,_world:'其他书'}]).map(row=>row.name),['青叶']);
+});
+
+test('resource and manifest persistence retain distinct record shapes, profiles and floor deduplication', () => {
+  const { createW3ResourcePersistence } = require('../src/domainPersistence');
+  const domain = createManifestDomain({...manifest,persistence:{profile:'picked'}});
+  const { journalReducer, initialState } = domain.persistence;
+  const [event] = domain.collectTurnEvents({turnCtx:{msgId:2,slot:3,siteKey:'site'},evalResult:{pickedIds:['a']}});
+  const first = journalReducer(initialState,event);
+  assert.deepEqual(first.picked,[{entryId:'a',originFloor:2,slot:3,siteKey:'site'}]);
+  assert.equal(journalReducer(first,event),first);
+  assert.equal(journalReducer(first,{...event,originFloor:3}).picked.length,2);
+  assert.equal(createManifestDomain(manifest).persistence,undefined);
+  assert.throws(() => createManifestDomain({...manifest,persistenceProfile:'bad'}), /Unsupported persistence profile/);
+  for (const id of ['material','plant']) {
+    const resource = createW3ResourcePersistence(id);
+    const row = {domain:id,entryId:'a',floor:0};
+    const state = resource.journalReducer(resource.initialState,row);
+    assert.deepEqual(state.seen,['a']);
+    assert.deepEqual(state.records,[{entryId:'a',originFloor:0,slot:null,siteKey:null}]);
+    assert.equal(resource.journalReducer(state,row),state);
+    assert.equal(resource.journalReducer(state,event),state);
+    assert.equal(createW3ResourcePersistence(id,'stateless'),undefined);
+  }
 });
 
 test('coordinator uses same-turn weather, phenology and last two story texts in topological order',()=>{

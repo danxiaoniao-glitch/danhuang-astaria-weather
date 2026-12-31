@@ -1,4 +1,4 @@
-const { esc, isCovenantSignedForCurrentVersion, getUiStorage } = require('../host/domUtils');
+const { esc, getUiStorage } = require('../host/domUtils');
 const { syncThemeVariablesTo } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
 const { UI_ICON_PATHS, SVG_PATHS, renderUiIcon } = require('../../icons');
@@ -161,22 +161,6 @@ function renderCodexHero(codexModal, ctx, replay) {
   };
 }
 
-function isDevStudioAvailable(ctx) {
-  const c = ctx || {};
-  if (c.devStudio && typeof c.devStudio.isDevEditionAvailable === 'function') {
-    return Boolean(c.devStudio.isDevEditionAvailable());
-  }
-  return Boolean(c.opts && c.opts.api && c.opts.api.authoring && c.opts.api.authoring.previewEntry);
-}
-
-function isPlayerEditionFlag(ctx) {
-  const c = ctx || {};
-  if (c.devStudio && typeof c.devStudio.isPlayerEdition === 'function') {
-    return Boolean(c.devStudio.isPlayerEdition());
-  }
-  return typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player';
-}
-
 function splitShellDefaultPages(ctx) {
   const showCreature = ctx && ctx.showDomainTabs != null
     ? Boolean(ctx.showDomainTabs)
@@ -230,12 +214,6 @@ function splitShellSetMobileDrawer(shell, open, ctx) {
   if (toggle && typeof toggle.setAttribute === 'function') toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
-function splitShellIsEntryView(domain, UI) {
-  if (domain === 'master') return false;
-  if (UI && (UI.codexDevOpen || UI.codexCovenantOpen)) return false;
-  return true;
-}
-
 function splitShellEntryItems(shell) {
   if (!shell || !shell.bodyDiv || typeof shell.bodyDiv.querySelectorAll !== 'function') return [];
   return Array.from(shell.bodyDiv.querySelectorAll('.aw-codex-item')).filter(item => {
@@ -271,6 +249,9 @@ function splitShellSync(codexModal, shell, ctx, tabsOnly = false) {
     || 'weather';
   const locked = splitShellIsConfirmLocked(activeCtx);
   if (tabsOnly) return splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked);
+  // HUD links and visibility fallbacks can switch domains without clicking an ear tab.
+  if (shell.domain && shell.domain !== activeDomain) activeCtx.pageRegistry?.clearSubviews?.();
+  const inXsm = activeCtx.pageRegistry?.getActiveSubview?.() === 'xsm';
   const activePage = pages.find(p => p.id === activeDomain);
   if (codexModal) {
     activeCtx.pageRegistry?.syncPageStyles?.(codexModal.ownerDocument);
@@ -284,7 +265,7 @@ function splitShellSync(codexModal, shell, ctx, tabsOnly = false) {
     codexModal.setAttribute('data-aw-codex-domain', activeDomain);
     const UI = activeCtx.UI || {};
     if (typeof UI.codexMobileDrawerOpen !== 'boolean') UI.codexMobileDrawerOpen = false;
-    const bookView = (UI.codexDevOpen || UI.codexCovenantOpen) ? 'studio' : (activeDomain === 'master' ? 'master' : 'spread');
+    const bookView = inXsm ? 'xsm' : (activeDomain === 'master' ? 'master' : 'spread');
     codexModal.setAttribute('data-aw-book-theme', UI.codexTheme || 'journal');
     codexModal.setAttribute('data-aw-book-view', bookView);
     if (bookView !== 'spread') splitShellSetMobileDrawer(shell, false, activeCtx);
@@ -331,7 +312,8 @@ function splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked)
             if (splitShellIsConfirmLocked(liveCtx)) return;
             const domain = button.getAttribute('data-aw-cx-domain');
             const curDomain = liveCtx.activeDomain || (liveCtx.UI && liveCtx.UI.codexDomain) || 'weather';
-            if (curDomain === domain) return;
+            if (curDomain === domain && liveCtx.pageRegistry?.getActiveSubview?.() !== 'xsm') return;
+            liveCtx.pageRegistry?.clearSubviews?.();
             if (typeof liveCtx.onDomainSwitch === 'function') {
               liveCtx.onDomainSwitch(domain);
             } else if (liveCtx.UI) {
@@ -463,6 +445,7 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
       if (ev.stopPropagation) ev.stopPropagation();
       if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
       UI.codexOpen = false;
+      liveCtx.pageRegistry?.clearSubviews?.();
       UI.codexStyleMenuOpen = false;
       if (typeof liveCtx.renderToolbar === 'function') liveCtx.renderToolbar();
       if (typeof liveCtx.renderCodexModal === 'function') liveCtx.renderCodexModal(false);
@@ -640,7 +623,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
       existing.bodyDiv.parentNode === codexModal ||
       (existing.bookSpread && (existing.bodyDiv.parentElement === existing.bookSpread || existing.bodyDiv.parentNode === existing.bookSpread)) ||
       !codexModal.querySelector ||
-      codexModal.querySelector('[data-aw-codex-body="1"], .aw-codex-body, .aw-dev-shell, .aw-covenant-wrap')
+      codexModal.querySelector('[data-aw-codex-body="1"], .aw-codex-body')
     )
   );
   if (existing && existing.searchInp && existing.bodyDiv && existing.headDiv && existing.filterBtnsSpan && existing.bookCase && existing.mobileBar && hasBodyInDom) {
@@ -716,7 +699,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   const resizeGrip = doc.createElement('div');
   resizeGrip.setAttribute('class', 'aw-codex-resize-grip');
   resizeGrip.setAttribute('data-aw-codex-resize', '1');
-  resizeGrip.setAttribute('title', '按住拖拽调整图鉴/通用制作台窗口大小 · 双击还原默认尺寸');
+  resizeGrip.setAttribute('title', '按住拖拽调整图鉴窗口大小 · 双击还原默认尺寸');
   resizeGrip.innerHTML = renderUiIcon('resize_se', 12);
   bookFoot.appendChild(resizeGrip);
 
@@ -877,7 +860,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     const UI = liveCtx.UI || {};
     const win = doc.defaultView;
     const narrow = typeof win?.matchMedia === 'function' && win.matchMedia('(max-width: 759px)').matches;
-    if (narrow && splitShellIsEntryView(UI.codexDomain, UI) && (shell._awMobileEntryCount === 0 || shell._awMobileSelectedIndex < 0)) {
+    if (narrow && UI.codexDomain !== 'master' && shell._ctx?.pageRegistry?.getActiveSubview?.() !== 'xsm' && (shell._awMobileEntryCount === 0 || shell._awMobileSelectedIndex < 0)) {
       splitShellSetMobileDrawer(shell, true, liveCtx);
     }
   };
@@ -908,16 +891,9 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     headerCfg.pageActionsHtml !== undefined ||
     headerCfg.browseToggle ||
     headerCfg.hereToggle ||
-    headerCfg.includeDevToggle ||
     headerCfg.includeStyleMenu
   );
-  const isDev = headerCfg.isDev != null ? Boolean(headerCfg.isDev) : isDevStudioAvailable(c);
-  const isPlayer = headerCfg.isPlayer != null ? Boolean(headerCfg.isPlayer) : isPlayerEditionFlag(c);
-  if (!isDev && UI) {
-    UI.codexDevOpen = false;
-    UI.codexCovenantOpen = false;
-  }
-  const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
+  const inXsm = c.pageRegistry?.getActiveSubview?.() === 'xsm';
   const domainId = headerCfg.domainId || UI.codexDomain || 'weather';
   const localBrowse = domainId !== 'weather' && headerCfg.browseToggle && typeof headerCfg.browseToggle.onToggle !== 'function'
     ? c.pageRegistry?.getPageState?.(domainId) : null;
@@ -928,7 +904,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
   const herePressedState = Boolean(hereToggleCfg && (hereToggleCfg.pressed !== undefined ? hereToggleCfg.pressed : UI.codexHereOnly));
   const effectiveKey = headerCfg.headKey != null
     ? (useShared
-      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(browseToggle?.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inXsm}|browse:${Boolean(browseToggle?.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
       : String(headerCfg.headKey))
     : null;
 
@@ -946,14 +922,11 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     ? headerCfg.isLocked
     : () => splitShellIsConfirmLocked(c);
 
-  if (typeof headerCfg.html === 'string' && !inStudio) {
+  if (typeof headerCfg.html === 'string' && !inXsm) {
     headDiv.innerHTML = headerCfg.html;
   } else if (useShared) {
-    const showDevBtn = headerCfg.includeDevToggle === true || (isDev && headerCfg.includeDevToggle !== false);
     const showStyleMenu = headerCfg.includeStyleMenu !== false;
-    const devBtnHtml = showDevBtn
-      ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="通用制作台：可视化创作天象/魔物/现象/自定义域词条并写入世界书">${inStudio ? '返回图鉴' : '通用制作台'}</button>`
-      : '';
+    const systemBtnHtml = `<button type="button" class="aw-chip${inXsm ? ' aw-chip--on' : ''}" data-aw-cx="xsm-system" aria-pressed="${inXsm}">${renderUiIcon(inXsm ? 'book_tome' : 'compass', 13)}${inXsm ? '返回图鉴' : 'XSM 系统'}</button>`;
     const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
       `<button type="button" class="aw-chip ${(UI.codexTheme || 'journal') === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
     ).join('');
@@ -991,7 +964,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
       ? 'aw-codex-head-actions'
       : (rawWrapCls.split(/\s+/).includes('aw-codex-head-actions') ? rawWrapCls : `aw-codex-head-actions ${rawWrapCls}`);
     const wrapCls = ` class="${esc(mergedWrapCls)}"`;
-    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuBtnHtml}${browseToggleHtml}${hereToggleHtml}${pageActionsHtml}${maxBtnHtml}${closeBtnHtml}</div>${styleMenuPopHtml}`;
+    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${systemBtnHtml}${styleMenuBtnHtml}${browseToggleHtml}${hereToggleHtml}${pageActionsHtml}${maxBtnHtml}${closeBtnHtml}</div>${styleMenuPopHtml}`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
   }
@@ -1005,6 +978,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     closeBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       if (isLocked()) return;
+      c.pageRegistry?.clearSubviews?.();
       if (typeof headerCfg.onClose === 'function') {
         headerCfg.onClose(ev);
         return;
@@ -1046,12 +1020,6 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           const nextHere = !Boolean(UI.codexHereOnly);
           UI.codexHereOnly = nextHere;
           UI.phenologyOnlyHere = nextHere;
-          if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
-            c.pageRegistry.clearSubviews();
-          } else {
-            UI.codexDevOpen = false;
-            UI.codexCovenantOpen = false;
-          }
           triggerRender(true);
         }
       };
@@ -1119,135 +1087,29 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
         };
       });
     }
-    const togDev = headDiv.querySelector('[data-aw-cx="toggle-dev"]');
-    if (togDev) {
-      togDev.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (isLocked()) return;
-        UI.codexStyleMenuOpen = false;
-        if (UI.codexDevOpen || UI.codexCovenantOpen) {
-          if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
-            c.pageRegistry.clearSubviews();
-          } else {
-            UI.codexDevOpen = false;
-            UI.codexCovenantOpen = false;
-          }
-          if (UI.codexModal) UI.codexModal._awKey = null;
-          shell._awCodexSelectionCache = null;
-          shell._awCreatureSelectionCache = null;
-        } else {
-          const activeDomainId = UI.codexDomain || headerCfg.domainId || 'weather';
-          const activePage = c.pageRegistry && typeof c.pageRegistry.getPage === 'function'
-            ? c.pageRegistry.getPage(activeDomainId)
-            : null;
-          const activePageState = c.pageRegistry && typeof c.pageRegistry.getPageState === 'function'
-            ? c.pageRegistry.getPageState(activeDomainId)
-            : null;
-          const rawTargetDomain = (typeof headerCfg.resolveStudioDomain === 'function' && headerCfg.resolveStudioDomain(activePageState, c))
-            || (activePage && typeof activePage.resolveStudioDomain === 'function' && activePage.resolveStudioDomain(activePageState, c))
-            || activeDomainId;
-          const targetDomain = (c.devStudio && typeof c.devStudio.resolveStudioTargetDomain === 'function')
-            ? c.devStudio.resolveStudioTargetDomain(rawTargetDomain)
-            : (rawTargetDomain === 'master' || rawTargetDomain === 'book' ? 'weather' : rawTargetDomain);
-          UI.devActiveDomain = targetDomain;
-          const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
-            ? isCovenantSignedForCurrentVersion(UI)
-            : Boolean(UI.covenantSigned);
-          if (isPlayer && !signedForVer) {
-            UI.covenantSigned = false;
-            const covClauses = (c.devStudio && typeof c.devStudio.getCovenantClauses === 'function' ? c.devStudio.getCovenantClauses() : null) || (c.opts && c.opts.api && c.opts.api.authoring && typeof c.opts.api.authoring.getMeta === 'function' ? (c.opts.api.authoring.getMeta() || {}).COVENANT_CLAUSES : null) || [];
-            UI._covChecks = Array.isArray(covClauses) ? covClauses.map(() => false) : [];
-            if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
-              c.pageRegistry.pushSubview('covenant');
-            } else {
-              UI.codexCovenantOpen = true;
-            }
-          } else if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
-            c.pageRegistry.pushSubview('devStudio');
-          } else {
-            UI.codexDevOpen = true;
-          }
-        }
-        triggerRender(true);
-      };
-    }
+    const systemBtn = headDiv.querySelector('[data-aw-cx="xsm-system"]');
+    if (systemBtn) systemBtn.onclick = ev => {
+      ev?.stopPropagation?.();
+      if (isLocked() || UI.destroyed) return;
+      const registry = c.pageRegistry;
+      if (!registry) return;
+      UI.codexStyleMenuOpen = false;
+      if (inXsm) registry.popSubview();
+      else {
+        registry.resetEphemeralPeeks();
+        registry.runLifecycleHook('clearCreaturePeek');
+        registry.pushSubview('xsm');
+      }
+      triggerRender(true);
+    };
   }
   return true;
-}
-
-function renderStudioSubviewIfActive(shell, ctx, extraOpts) {
-  const c = ctx || (shell && shell._ctx) || {};
-  const UI = c.UI || {};
-  const devStudio = c.devStudio || null;
-  const isDev = isDevStudioAvailable(c);
-  if (!isDev || !devStudio) return false;
-  const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
-  if (shell && shell.filtersDiv && shell.filtersDiv.style) {
-    shell.filtersDiv.style.display = inStudio ? 'none' : 'flex';
-  }
-  if (!inStudio) return false;
-  if (UI.codexModal) UI.codexModal._awKey = null;
-  if (shell) {
-    shell._awCodexSelectionCache = null;
-    shell._awCreatureSelectionCache = null;
-  }
-  const cm = UI.codexModal || shell;
-  if (UI.codexCovenantOpen && typeof devStudio.renderCovenantSubview === 'function') {
-    devStudio.renderCovenantSubview(cm, shell);
-    return true;
-  }
-  if (UI.codexDevOpen && typeof devStudio.renderDevStudioPane === 'function') {
-    devStudio.renderDevStudioPane(cm, shell, {
-      fromPageRender: true,
-      forceRebuild: Boolean(extraOpts && extraOpts.forceRebuild)
-    });
-    return true;
-  }
-  return false;
-}
-
-function renderEditEntryBtnHtml(ctx, cfg) {
-  if (!isDevStudioAvailable(ctx)) return '';
-  const spec = cfg || {};
-  const domain = spec.domain || (ctx && ctx.UI && ctx.UI.codexDomain) || 'weather';
-  const label = spec.label || '编辑此条';
-  const title = spec.title || '在通用制作台中打开并编辑此词条';
-  return `<button type="button" class="aw-chip" data-aw-cx="edit-entry" data-aw-edit-domain="${esc(domain)}" title="${esc(title)}">${esc(label)}</button>`;
-}
-
-function bindDetailEditEntryAction(containerEl, ctx, cfg) {
-  if (!containerEl || typeof containerEl.querySelector !== 'function') return;
-  const c = ctx || {};
-  const spec = cfg || {};
-  const btn = containerEl.querySelector('[data-aw-cx="edit-entry"]');
-  if (!btn) return;
-  btn.onclick = ev => {
-    if (ev && ev.stopPropagation) ev.stopPropagation();
-    if (splitShellIsConfirmLocked(c)) return;
-    const domain = spec.domain || btn.getAttribute('data-aw-edit-domain') || (c.UI && c.UI.codexDomain) || 'weather';
-    const entryId = spec.entryId != null ? spec.entryId : (btn.getAttribute('data-aw-edit-id') || '');
-    const devStudio = c.devStudio || null;
-    if (devStudio && typeof devStudio.openAndLoadEntry === 'function') {
-      devStudio.openAndLoadEntry(domain, spec.entry || entryId);
-      return;
-    }
-    if (c.UI) {
-      c.UI.devActiveDomain = domain;
-      c.UI.codexDevOpen = true;
-    }
-    if (typeof spec.onRender === 'function') spec.onRender(true);
-    else if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
-    else if (typeof c.requestRender === 'function') c.requestRender(true);
-  };
 }
 
 module.exports = {
   ensureWorkbenchShell,
   destroyWorkbenchShell,
   updateWorkbenchShellHeader,
-  renderStudioSubviewIfActive,
-  renderEditEntryBtnHtml,
-  bindDetailEditEntryAction,
   renderCodexHero,
   codexOffsetBounds,
   applyCodexModalTransform,

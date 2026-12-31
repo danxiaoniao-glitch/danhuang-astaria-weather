@@ -136,14 +136,6 @@ function setClassFlag(el, cls, on) {
   }
 }
 
-function isCovenantSignedForCurrentVersion(UI) {
-  if (!UI || !UI.covenantSigned) return false;
-  if (typeof UI.covenantSignedVersion === 'string' && UI.covenantSignedVersion) {
-    return UI.covenantSignedVersion === (UI.scriptVersion || '');
-  }
-  return Boolean(UI.covenantSigned);
-}
-
 function createInitialUiState(defaultBracket) {
   return {
     doc: null, hostDoc: null, topWin: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
@@ -175,8 +167,7 @@ function createInitialUiState(defaultBracket) {
     materialPeekFields: new Set(), materialManualUnlocked: {}, materialManualLights: {}, materialRevokedManual: {},
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
-    codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
-    covenantSigned: false, covenantSignedVersion: '', wakeQuotaStatusMsg: '', wakeQuotaStatusErr: false,
+    wakeQuotaStatusMsg: '', wakeQuotaStatusErr: false,
     modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
     modMemoAutoCollect: false, modCodexFloatingBall: true, codexFloatingExplicit: false, modCodexTavernPortal: false, modCodexInputButton: true,
     textFloatFontSize: 15, realismMode: 'atmosphere',
@@ -184,7 +175,7 @@ function createInitialUiState(defaultBracket) {
     memoWidthPct: 0, memoHeightPct: 0, cdnStatusMsg: '', changelogOpen: false, changelogModal: null,
     changelogEditMode: false, changelogDraft: '', changelogStatusMsg: '', feedbackOpen: false,
     feedbackCategory: 'bug', feedbackBody: '', feedbackExpect: '', feedbackContact: '', feedbackStatusMsg: '',
-    _lastCxFilterSig: '', devForm: null, showMageTuner: false, iconMode: 'svg', fxLevel: 'dynamic',
+    _lastCxFilterSig: '', showMageTuner: false, iconMode: 'svg', fxLevel: 'dynamic',
     showVeil: true, markerOpacity: 0, cardWidth: 350, cardMaxHeightPct: 76, fontScale: 1, badgeScale: 1,
     badgeTheme: 'serif', candsCollapsed: true, astroCollapsed: false, showCornerBadge: true,
     observer: null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, rafId: null, fxLastTs: 0,
@@ -203,22 +194,13 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
-    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned', 'codexHeroSeen']) {
+    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'codexHeroSeen']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
     }
     try {
       if (st && st.getItem('aw_codex_hero_seen_v2_0_0') === '1') UI.codexHeroSeen = true;
     } catch (e) { /* ignore */ }
-    if (typeof o.covenantSignedVersion === 'string') {
-      UI.covenantSignedVersion = o.covenantSignedVersion;
-    } else if (o.covenantSigned === true) {
-      UI.covenantSignedVersion = String(o.prefsVer || '0.0.0');
-    }
-    const currentVersion = helpers?.scriptVersion || UI.scriptVersion || '';
     const compareVersions = typeof helpers?.compareVersions === 'function' ? helpers.compareVersions : () => 0;
-    if (UI.covenantSigned && UI.covenantSignedVersion !== currentVersion) {
-      UI.covenantSigned = false;
-    }
     UI.codexFloatingExplicit = Boolean(o.codexFloatingExplicit);
     if (UI.codexFloatingExplicit || compareVersions(String(o.prefsVer || '0.0.0'), '1.6.3') >= 0) {
       if (typeof o.modCodexFloatingBall === 'boolean') UI.modCodexFloatingBall = o.modCodexFloatingBall;
@@ -385,8 +367,6 @@ function saveUiPrefs(host, UI) {
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct,
-      covenantSigned: Boolean(UI.covenantSigned),
-      covenantSignedVersion: UI.covenantSigned ? (UI.covenantSignedVersion || UI.scriptVersion || '') : (UI.covenantSignedVersion || ''),
       codexHeroSeen: Boolean(UI.codexHeroSeen),
       phenologyBrowseAll: UI.phenologyBrowseAll,
       plantManualUnlocked: UI.plantManualUnlocked || {},
@@ -430,7 +410,6 @@ module.exports = {
   num,
   clampUi,
   setClassFlag,
-  isCovenantSignedForCurrentVersion,
   createInitialUiState,
   loadUiPrefs,
   saveUiPrefs

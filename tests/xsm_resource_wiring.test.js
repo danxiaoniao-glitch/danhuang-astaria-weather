@@ -47,30 +47,32 @@ for (const id of ['plant','material']) {
       assert.equal(run({...env,location:{...env.location,siteTags:['desert']}}).rows[0].weight,1.5);
     });
   }
-  test(`${id}: mixed rules override W3 and inspect/preview preserve sources and diagnostics`, () => {
+  test(`${id}: mixed rules override W3 without exposing rules in codex prose; invalid months fail closed`, () => {
     const reg = createAuthoringRegistry();
     const source = raw(id,`${natural}\n${block(id,{baseWeight:1,months:[6]})}`,'出现大区: 全大陆\n时令: 10月\n');
-    const info = reg.inspectEntry(id,source);
-    assert.equal(info.sourceFormat,'mixed'); assert.equal(info.explicitRule.baseWeight,2);
-    assert.equal(info.sources.baseWeight.layer,3); assert.match(info.narrativeContent,/一片青色薄片/);
-    assert.doesNotMatch(info.narrativeContent,/环境条件|astaria-/);
-    assert.ok(info.diagnostics.some(d=>d.code==='LEGACY_BLOCK_OVERRIDDEN'));
-    const preview = reg.previewEntry(id,{name:'试件',sourceEntry:source,content:info.narrativeContent});
-    assert.equal(preview.content,source.content); assert.equal(preview.canSave,true);
-    const bad = reg.previewEntry(id,{name:'试件',content:'核心定义: 薄片。\n环境条件:\n  适用月份: 13月'});
-    assert.equal(bad.canSave,false);
     const domain=createMaterialDomain(),catalog=domain.worldbook.parseEntries([source]);
+    const [entry] = catalog.all;
+    assert.equal(entry.rule.baseWeight,2);
+    assert.deepEqual(entry.rule.months,[5]);
+    assert.ok(entry.diagnostics.some(d=>d.code==='LEGACY_BLOCK_OVERRIDDEN'));
+    const dossier = reg.getEntryDossier(id,entry);
+    assert.ok(Object.isFrozen(dossier.fields));
+    assert.match(dossier.publicBody,/一片青色薄片/);
+    assert.doesNotMatch(dossier.publicBody,/环境条件|astaria-/);
+    const [bad] = domain.worldbook.parseEntries([raw(id,'环境条件:\n  适用月份: 13月')]).all;
+    assert.equal(bad.admission.poolEligible,false);
+    assert.ok(bad.diagnostics.some(d=>d.code==='VALUE_OUT_OF_RANGE'));
     const run=envView=>domain.evaluate({catalog,envView,turnCtx:{msgId:1}}).rows[0];
     assert.equal(run(env).weight,3); assert.equal(run({...env,location:{...env.location,regionId:'sahra'}}).weight,0);
   });
 }
-test('an unavailable built-in cannot be inspected, previewed, imported, exported, evaluated or saved through an alias',async()=>{
-  const available=new Set(['phenology','material']);
-  const reg=createAuthoringRegistry(null,null,null,null,null,id=>available.has(id));
-  for(const [alias,id] of [['phenomena','phenology'],['plant','material'],['material','material']]) {
-    available.add(id); assert.ok(reg.getDomainMeta(alias)); available.delete(id);
-    for(const op of [()=>reg.getDomainMeta(alias),()=>reg.inspectEntry(alias,{}),()=>reg.previewEntry(alias,{}),
-      ()=>reg.importWorldbook(alias,{}),()=>reg.exportWorldbook(alias,[]),()=>reg.evaluateDraftLive(alias,{})]) assert.throws(op,/Unavailable authoring domain/);
-    await assert.rejects(reg.saveEntry(alias,{}),/Unavailable authoring domain/);
+test('metadata aliases respect uninstalling the underlying domain', () => {
+  const available = new Set();
+  const reg = createAuthoringRegistry({ isDomainAvailable: id => available.has(id) });
+  for (const [alias,id] of [['phenomena','phenology'],['plant','material'],['material','material']]) {
+    available.add(id);
+    assert.deepEqual(reg.getDomainMeta(alias).capabilities,['codexPage']);
+    available.delete(id);
+    assert.throws(() => reg.getDomainMeta(alias),/Unavailable authoring domain/);
   }
 });

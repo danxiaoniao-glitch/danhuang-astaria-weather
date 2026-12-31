@@ -71,7 +71,7 @@ test('material delivery keeps its legacy DTO and clears the wire on a turn with 
 
 test('lifecycle rolls back replacement and batch attachments without losing catalogs, views, slots or authoring', () => {
   const domains = createDomainRegistry(), injection = createInjectionRegistry();
-  const authoring = createAuthoringRegistry({}, () => {}, () => null, domains.getCatalog);
+  const authoring = createAuthoringRegistry({ getCatalog: domains.getCatalog });
   const spec = (id, label) => descriptor(id, { label, worldbook: { parseEntries(raw, options) {
     return raw.map(row => ({ id: row.id, label, revision: options?.revision }));
   } } });

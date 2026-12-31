@@ -718,8 +718,7 @@ function createHudAppletRegistry(initialOpts) {
     }
     if (except !== 'codex') {
       UI.codexOpen = false;
-      UI.codexDevOpen = false;
-      UI.codexCovenantOpen = false;
+      c.pageRegistry?.clearSubviews?.();
     }
     if (except !== 'memo' && typeof opts.onCloseMemoBook === 'function') {
       opts.onCloseMemoBook();

@@ -12,7 +12,7 @@ const {buildBlackboardBase}=require('../src/envKernel');
 const {readSite,evaluatePhenology}=require('../src/phenology');
 const {computeCreaturePool,buildCreaturePrompt}=require('../src/creaturePool');
 const {buildPromptResult}=require('../src/bridge');
-const {createAuthoringRegistry}=require('../src/authoringRegistry');
+const {readAstariaRuleBlock}=require('../src/weatherRuleEngine');
 const {REGION_BY_ID,resolveLocation}=require('../src/regions');
 const raw=(d,n,content)=>({comment:`[DLC][${{weather:'天气',creature:'魔物',phenology:'现象'}[d]}][${n}]`,content});
 const parse=(d,row)=>d==='weather'?parseLoreEntries([row]).all[0]:d==='creature'?parseCreatureEntries([row])[0]:parsePhenomenaEntries([row])[0];
@@ -214,47 +214,27 @@ test('reserved fields cannot crash a later card, and prose/ability/image/prompt 
 });
 
 
-test('inspect, preview, export and host save share the same native format and preserve mixed leaves',async()=>{
-  let writes=0,refresh=0,saved=[];
-  const host={async getWorldbook(){return saved;},async createOrReplaceWorldbook(_,rows){writes++;saved=rows;}};
-  const reg=createAuthoringRegistry(host,()=>refresh++,()=>view(),()=>null);
-  for(const [domain,name,text,rule,path,change] of [
-    ['weather','天气表单','景象: 风。\n环境条件: {寒暑: 30~79}',{axes:{temp:[40,80]}},'axes.temp',[40,80]],
-    ['creature','魔物表单','真名: 魔物表单\n生态偏好: {魔力浓度: 30~79}',{ecologicalProfile:{preferences:{mana:[40,80]}}},'ecologicalProfile.preferences.mana',[40,80]],
-    ['phenology','现象表单','景象: 光。\n环境条件: {安全度: 30~79}',{safetyMin:40,safetyMax:79},'safetyMin',40]
-  ]){
-    const row={...raw(domain,name,text),uid:4,key:['保留键'],strategy:{type:'selective',keys:['保留键']}},original=reg.inspectEntry(domain,row);
-    assert.equal(original.sourceFormat,'yaml');assert.equal(original.sources[path].layer,3);
-    const imported=reg.importWorldbook(domain,{entries:{4:row}}).entries[0];assert.deepEqual(imported.explicitRule,original.explicitRule);assert.equal(imported.sourceContent,text);
-    const base={name,sourceEntry:row,targetBook:'假宿主',rule,dirtyPaths:[path]};
-    const noop=reg.previewEntry(domain,{name,sourceEntry:row});assert.equal(noop.content,text);
-    for(const format of ['preserve','yaml','ejs']){
-      const form={...base,ruleFormat:format},draft=reg.previewEntry(domain,form);assert.ok(draft.canSave,JSON.stringify(draft.diagnostics));
-      const item=reg.inspectEntry(domain,draft.entry);assert.equal(item.sourceFormat,format==='ejs'?'ejs':'yaml');
-      const result=path.split('.').reduce((o,k)=>o[k],item.explicitRule);assert.deepEqual(result,change);
-      const exported=reg.exportWorldbook(domain,[form]).entries[0];assert.equal(exported.content,draft.content);assert.deepEqual(exported.key,['保留键']);
-      assert.equal((await reg.saveEntry(domain,form)).ok,true);assert.equal(saved.find(x=>x.comment===row.comment).content,draft.content);
-    }
-  }
+test('runtime rules retain source locations, explicit zeroes and mixed-format precedence',()=>{
   const mixed=raw('weather','混合','景象: 风。\n环境条件:\n  气温指数: 30~70 # 注释须留\n  触发时段: [午, 暮]\n'+block('weather',{axes:{temp:[1,3],magic:[8,10]},effects:{safetyDelta:0}}));
-  const before=reg.inspectEntry('weather',mixed);assert.equal(before.sourceFormat,'mixed');assert.equal(before.diagnostics.filter(d=>d.code==='LEGACY_BLOCK_OVERRIDDEN').length,1);
-  assert.deepEqual(before.explicitRule.axes,{temp:[30,70],magic:[8,10]});assert.equal(before.explicitRule.effects.safetyDelta,0);
-  const edited=reg.previewEntry('weather',{name:'混合',sourceEntry:mixed,dirtyPaths:['axes.temp','axes.magic'],rule:{axes:{temp:[40,70],magic:[9,11]}}});
-  assert.ok(edited.canSave,JSON.stringify(edited.diagnostics));assert.match(edited.content,/# 注释须留/);assert.match(edited.content,/触发时段: \[午, 暮\]/);assert.match(edited.content,/<%#/);
-  assert.deepEqual(reg.inspectEntry('weather',edited.entry).explicitRule.axes,{temp:[40,70],magic:[9,11]});
-  assert.equal(reg.previewEntry('weather',{name:'混合',sourceEntry:mixed,ruleFormat:'yaml'}).canSave,false);
-  const missingEnd=reg.inspectEntry('weather',raw('weather','破块','景象: 云。\n<%# astaria-rules:v1 {"x":1}'));
-  assert.equal(missingEnd.diagnostics[0].line,2);assert.equal(missingEnd.diagnostics[0].code,'INVALID_LEGACY_BLOCK');
-  const clearSuppression=reg.previewEntry('weather',{name:'关闭覆写保护',ruleFormat:'yaml',content:'景象: 云。',rule:{effects:{suppressBaseOverride:false,safetyDelta:0}}});
-  assert.ok(clearSuppression.canSave);assert.deepEqual(reg.inspectEntry('weather',clearSuppression.entry).explicitRule.effects,{suppressBaseOverride:false,safetyDelta:0});
-  const invalid={name:'错误',targetBook:'假宿主',content:'环境条件: {寒暑: 100~0}'};
-  assert.equal(reg.previewEntry('weather',invalid).canSave,false);assert.equal((await reg.saveEntry('weather',invalid)).ok,false);
-  assert.throws(()=>reg.exportWorldbook('weather',[invalid]),{code:'INVALID_DRAFT'});assert.equal(writes,9);assert.equal(refresh,9);
-  assert.doesNotMatch(reg.previewEntry('weather',{name:'纯文',content:'景象: 风。',rule:{}}).content,/<%#/);
-  assert.match(reg.previewEntry('weather',{name:'旧高级',content:'景象: 风。',rule:{axes:{temp:[8,50]}}}).content,/<%# astaria-rules:v1/);
-  for(const [d,head,body] of [['weather','rules','景象: 晴。'],['creature','creature-rules','真名: 旧制'],['phenology','phenology-rules','景象: 泉。']]){
-    const r=raw(d,'旧制',`${body}\n<%# astaria-${head}:v1 {"无法转写":1} %>`);
-    const out=reg.previewEntry(d,{name:'旧制',sourceEntry:r,ruleFormat:'yaml'});assert.equal(out.canSave,false);assert.equal(out.content,r.content);
+  const compiled = compile('weather',mixed.content);
+  assert.equal(compiled.sourceMap['axes.temp'].layer,3);
+  assert.equal(compiled.sourceMap['axes.temp'].line,3);
+  const entry = parse('weather',mixed);
+  assert.equal(entry.diagnostics.filter(d=>d.code==='LEGACY_BLOCK_OVERRIDDEN').length,1);
+  assert.deepEqual(entry.rule.axes,{temp:[30,70],magic:[8,10]});
+  assert.equal(entry.rule.effects.safetyDelta,0);
+  assert.doesNotMatch(entry.content,/环境条件|astaria-/);
+  assert.throws(()=>readAstariaRuleBlock('景象: 云。\n<%# astaria-rules:v1 {"x":1}', 'rules', {strict:true}),/Invalid legacy rule block/);
+  const effects = {suppressBaseOverride:false,safetyDelta:0};
+  const saved = serializeXsmNaturalYaml('weather',{content:'景象: 云。',rule:{effects},effectiveGeo:getEffectiveGeo()});
+  assert.deepEqual(saved.diagnostics,[]);
+  assert.deepEqual(compile('weather',saved.content).patch.effects,effects);
+  assert.equal(compile('weather','环境条件: {寒暑: 100~0}').hasErrors,true);
+  for(const domain of ['weather','creature','phenology']) {
+    const rule = {无法转写:1}, content = block(domain,rule);
+    const result = serializeXsmNaturalYaml(domain,{content,rule,effectiveGeo:getEffectiveGeo()});
+    assert.equal(result.content,content);
+    assert.equal(result.diagnostics[0].code,'LOSSY_FORMAT_CONVERSION');
   }
 });
 

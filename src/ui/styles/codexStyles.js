@@ -102,12 +102,10 @@ function codexNarrowLayoutCss(scope) {
         ${S} .aw-book-mobile-bar .aw-chip { height: 24px; padding: 0 7px; font-size: calc(11px * var(--aw-font-scale, 1)); }
         ${S} .aw-book-mobile-position { margin-left: auto; font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--aw-book-muted); font-variant-numeric: tabular-nums; }
         ${S} .aw-book-mobile-nav { display: inline-flex; gap: 4px; }
-        ${S}[data-aw-book-view="master"] .aw-book-mobile-bar,
-        ${S}[data-aw-book-view="studio"] .aw-book-mobile-bar { display: none; }
+        ${S}[data-aw-book-view="master"] .aw-book-mobile-bar { display: none; }
         ${S} .aw-book-spread > [data-aw-codex-body="1"] { position: relative; display: block; height: 100%; overflow: hidden; }
         ${S} .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list { grid-column: auto; grid-row: auto; }
         ${S}[data-aw-book-view="master"] .aw-book-spread > [data-aw-codex-body="1"] { display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; }
-        ${S}[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"] { display: block; height: 100%; overflow-y: auto; overflow-x: hidden; }
         ${S} .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-reader {
           grid-column: 1; grid-row: 1; width: 100%; height: 100%; padding: 10px 11px 14px 12px;
         }
@@ -316,13 +314,7 @@ function getAwCodexCss() {
         min-height: 0; padding: 8px 14px 10px 14px; border-bottom: 1px dashed var(--aw-book-line);
         background: var(--aw-book-page-bg);
       }
-      #__aw_codex_modal__[data-aw-book-view="master"] .aw-book-spread > .aw-codex-filters,
-      #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-spread > .aw-codex-filters { display: none !important; }
-      #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"] { display: flex; flex-direction: column; grid-column: 1 / -1; grid-row: 1 / -1; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
-      #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"].aw-covenant-wrap { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; width: 100%; box-sizing: border-box; overflow-y: auto; }
-      #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-spine-line { opacity: .48; }
-      #__aw_codex_modal__[data-aw-book-view="studio"]:has(.aw-covenant-wrap) .aw-book-spine-line,
-      .aw-book-spread:has(.aw-covenant-wrap) .aw-book-spine-line { opacity: 0; pointer-events: none; transition: none; }
+      #__aw_codex_modal__[data-aw-book-view="master"] .aw-book-spread > .aw-codex-filters { display: none !important; }
       .aw-book-spine-line {
         position: absolute; z-index: 5; left: 50%; top: 0; bottom: 0; width: 28px; transform: translateX(-50%);
         pointer-events: none; opacity: var(--aw-book-spine-opacity);
@@ -387,7 +379,7 @@ function getAwCodexCss() {
       .aw-master-card { background: color-mix(in srgb, var(--aw-book-page-deep) 42%, transparent); border-color: var(--aw-book-line); }
       .aw-master-card > h3 { border-bottom-color: var(--aw-book-line); }
       #__aw_codex_modal__ .aw-master-input { margin: 0; width: auto; max-width: 100%; height: 25px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--aw-book-line); background: color-mix(in srgb, var(--aw-book-page-deep) 56%, var(--aw-book-page-bg)); color: var(--aw-book-ink); font-size: calc(11px * var(--aw-font-scale, 1)); outline: none; }
-      #__aw_codex_modal__, #__aw_codex_modal__ .aw-codex-list, #__aw_codex_modal__ .aw-codex-reader, #__aw_codex_modal__ .aw-codex-filters, #__aw_codex_modal__ [data-aw-codex-body="1"], #__aw_codex_modal__ .aw-master-workbench, #__aw_codex_modal__ .aw-dev-form, #__aw_codex_modal__ .aw-dev-preview, #__aw_codex_modal__ .aw-covenant-wrap, #__aw_codex_modal__ textarea { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--aw-book-brass) 42%, transparent) transparent; }
+      #__aw_codex_modal__, #__aw_codex_modal__ .aw-codex-list, #__aw_codex_modal__ .aw-codex-reader, #__aw_codex_modal__ .aw-codex-filters, #__aw_codex_modal__ [data-aw-codex-body="1"], #__aw_codex_modal__ .aw-master-workbench, #__aw_codex_modal__ textarea { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--aw-book-brass) 42%, transparent) transparent; }
       #__aw_codex_modal__ ::-webkit-scrollbar { width: 6px; height: 6px; }
       #__aw_codex_modal__ ::-webkit-scrollbar-track, #__aw_codex_modal__ ::-webkit-scrollbar-corner { background: transparent; }
       #__aw_codex_modal__ ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--aw-book-brass) 40%, transparent); border-radius: 999px; border: 1px solid transparent; background-clip: padding-box; }
@@ -397,7 +389,7 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-mod-desc { overflow-wrap: anywhere; }
       #__aw_codex_modal__ label { color: var(--aw-book-muted); margin: 0; }
       #__aw_codex_modal__ summary { color: var(--aw-book-ink); }
-      /* 宿主 details/summary 全局边框隔离：仅清掉无设计边框的折叠壳，保留 .aw-resource-geo-details / .aw-dev-rule-box 与行内设计边框 */
+      /* 宿主 details/summary 全局边框隔离：仅清掉无设计边框的折叠壳，保留 .aw-resource-geo-details 与行内设计边框 */
       #__aw_codex_modal__ :is(.aw-mod-details, .aw-mf-fold) { border: 0; box-shadow: none; }
       #__aw_codex_modal__ details[open] > summary { border-bottom: 0; }
       #__aw_codex_modal__ select:not(.aw-chip), #__aw_codex_modal__ input[type="text"]:not(.aw-codex-search):not(.aw-master-input), #__aw_codex_modal__ input[type="number"], #__aw_codex_modal__ textarea { background: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); margin: 0; }
@@ -1524,7 +1516,6 @@ function getAwCodexCss() {
         background-color: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg));
         background-position: right 8px center; color: var(--aw-book-ink); border: 1px solid color-mix(in srgb, var(--aw-book-brass) 48%, var(--aw-book-line));
       }
-      #__aw_codex_modal__ .aw-dev-select, #__aw_codex_modal__ .aw-dev-sel { width: 100%; height: 26px; border-radius: 8px; background-position: right 10px center; }
       #__aw_codex_modal__ select option, #__aw_codex_modal__ select optgroup {
         background: var(--aw-book-page-bg, #faf5ea); color: var(--aw-book-ink, #3b2a1b);
       }

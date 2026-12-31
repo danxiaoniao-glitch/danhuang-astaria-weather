@@ -150,9 +150,13 @@ function projectSiteSafety(view, value) {
   return Object.freeze({...view,axes:Object.freeze({...view.axes,safety}),ecology:Object.freeze({...view.ecology,safetyEquilibrium:equilibrium,habitatSafety})});
 }
 
-function resolveTurnSafety(view, history, msgId) {
+function resolveTurnSafety(view, history, msgId, inspection) {
   const slot = view.time?.totalSlots;
   const site = resolveSafetySite(view.location);
+  if (inspection) {
+    inspection.biomes = site.biomes;
+    inspection.siteBase = site.baseEquilibrium;
+  }
   const previous = Number.isSafeInteger(msgId) && Array.isArray(history) ? history.reduce((latest,row)=>{
     const floor=row?.msgId==null||row.generated===false?NaN:Number(row.msgId);
     return Number.isSafeInteger(floor)&&floor>=0&&floor<msgId&&(latest==null||floor>Number(latest.msgId))?row:latest;
@@ -326,9 +330,9 @@ function isEnvironmentCrossTickAxis(axis) {
     (axis.startsWith('axis.') && ENVIRONMENT_EFFECT_AXES.includes(axis.slice(5))) ||
     (axis.startsWith('slot.') && ENVIRONMENT_EFFECT_SLOTS.includes(axis.slice(5))));
 }
-function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } = {}) {
+function buildBlackboardBase({ snapshot = {}, history = [], extensions = null, inspection } = {}) {
   const raw = normalizeEnvironmentView(snapshot);
-  const safety = Number.isSafeInteger(snapshot.msgId) ? resolveTurnSafety(raw,history,snapshot.msgId) : {view:raw};
+  const safety = Number.isSafeInteger(snapshot.msgId) ? resolveTurnSafety(raw,history,snapshot.msgId,inspection) : {view:raw};
   const environment = safety.view;
   const totalSlots = Number(environment.time?.totalSlots ?? snapshot.time?.totalSlots ?? 0);
   const effects = [];
@@ -474,8 +478,8 @@ function createEnvironmentExtensionRegistry() {
     registerPhenologyProjection: (id, spec) => registerText(phenologyTextPatches, normalizePhenologyTextPatch, id, spec),
     registerCirculationProvider: spec => register(providers, spec, 'sampleAnomalies'),
     registerEnvironmentModifier: spec => register(modifiers, spec, 'modify'),
-    applyModifiers(raw, builtin) {
-      return sealStandardEnvironmentView(raw, [builtin, ...[...modifiers.keys()].sort().map(id => modifiers.get(id).modify(raw))]);
+    applyModifiers(raw, builtin, inspection) {
+      return sealStandardEnvironmentView(raw, [builtin, ...[...modifiers.keys()].sort().map(id => modifiers.get(id).modify(raw))], inspection);
     },
     listDimensions: () => frozenEnvironmentCopy([...dimensions.values()].map(({ compute, ...meta }) => meta)),
     registerDimension(spec) {
@@ -628,9 +632,15 @@ function envProjectOffsets(seed, region, targetDt, tempOff, moistOff, magicOff, 
   const biasT = bias ? (Number(bias.temp) || 0) : 0;
   const biasW = bias ? (Number(bias.moist) || 0) : 0;
   const biasM = bias ? (Number(bias.magic) || 0) : 0;
-  const effectiveTemp = clamp(seasonVec[0] + (tempOff - 50) * 0.78 + (eternalNight ? -14 : 0) + biasT + (anomalies?.temp ?? 0), 0, 100);
-  const effectiveMoist = clamp(seasonVec[1] + (moistOff - 50) * 1.10 + biasW + (anomalies?.moist ?? 0), 0, 100);
-  const effectiveMagic = clamp(seasonVec[2] + (magicOff - 50) * 0.85 + biasM + (anomalies?.mana ?? 0), 0, 100);
+  const nightDelta = eternalNight ? -14 : 0;
+  const tempDrift = (tempOff - 50) * 0.78;
+  const moistDrift = (moistOff - 50) * 1.10;
+  const magicDrift = (magicOff - 50) * 0.85;
+  if (opts?.inspection) opts.inspection.climate = { normal: seasonVec, drift: [tempDrift, moistDrift, magicDrift],
+    nightDelta, bias: [biasT, biasW, biasM], anomalies };
+  const effectiveTemp = clamp(seasonVec[0] + tempDrift + nightDelta + biasT + (anomalies?.temp ?? 0), 0, 100);
+  const effectiveMoist = clamp(seasonVec[1] + moistDrift + biasW + (anomalies?.moist ?? 0), 0, 100);
+  const effectiveMagic = clamp(seasonVec[2] + magicDrift + biasM + (anomalies?.mana ?? 0), 0, 100);
 
   return {
     tempOff,
@@ -923,7 +933,7 @@ function buildRegionSchedule(opts) {
 }
 
 
-function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, extension, simulationVersion) {
+function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, extension, simulationVersion, inspection) {
   const delta = envSiteAxisBias(sr,simulationVersion);
   const combinedBias = {
     temp: (regBias ? (Number(regBias.temp) || 0) : 0) + (Number(delta.temp) || 0),
@@ -932,7 +942,7 @@ function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locIn
   };
   const subSeed = `${seed}|${sr.id}`, siteRegion=effGeoRegionForSite(reg,sr);
   const axisOpts = { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id, simulationVersion };
-  const axes = simulateRegionAxes(subSeed, siteRegion, parsed, parsed.totalSlots, axisOpts);
+  const axes = simulateRegionAxes(subSeed, siteRegion, parsed, parsed.totalSlots, inspection ? { ...axisOpts, inspection } : axisOpts);
   const prevSlot = parsed.totalSlots < 0 ? parsed.totalSlots - 4 : Math.max(0, parsed.totalSlots - 4);
   const prevDayAxes = simulateRegionAxes(subSeed, siteRegion, parsed, prevSlot, axisOpts);
   axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
@@ -945,7 +955,7 @@ function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locIn
   return { id: sr.id, axes, srLoc, srCel, rawBase, physicalTemp: environmentCelsius({ temperature: axes.effectiveTemp }, srLoc, parsed, simulationVersion), combinedBias };
 }
 
-function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, customLandmarks, statData, eternalOverride, mageBias, extension, simulationVersion } = {}) {
+function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, customLandmarks, statData, eternalOverride, mageBias, extension, simulationVersion, inspection } = {}) {
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间});
   const parsed=timing.time;
   const loc = location || resolveLocation(worldLocation,{customLandmarks});
@@ -953,7 +963,8 @@ function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime,
   const regions = {};
   for (const region of REGIONS) {
     const here = loc.regionId === region.id;
-    const subs = region.subRegions.map(sr => computeRawSubRegion(seed, region, sr, parsed, eternalNight, here ? mageBias : null, here ? loc : null, extension, simulationVersion));
+    const subs = region.subRegions.map(sr => computeRawSubRegion(seed, region, sr, parsed, eternalNight, here ? mageBias : null, here ? loc : null, extension, simulationVersion,
+      here && sr.id === loc.subRegionId ? inspection : undefined));
     const row = subs.find(sub => here && sub.id === loc.subRegionId) || subs[0];
     const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region:effGeoRegionForSite(region,row.srLoc.subRegion), parsed, eternalNight, axisBias: row.combinedBias,
       extension, worldSeed: seed, subRegionId: row.id, simulationVersion, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible, isolatedSky:row.srLoc.isolatedSky,
@@ -964,10 +975,11 @@ function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime,
   return frozenEnvironmentCopy({ seed, ...timing, location: loc, celestial: getCelestialState(parsed, envSiteCelestialOpts(loc,eternalNight)), regions });
 }
 
-function sealStandardEnvironmentView(raw, patches = []) {
+function sealStandardEnvironmentView(raw, patches = [], inspection) {
   let view = raw;
   for (const patch of patches) {
     if (!patch || typeof patch !== 'object') continue;
+    const before = view;
     const overrides = {};
     if (patch.weatherOverride) overrides.weather = readEnvironmentWeather(patch.weatherOverride);
     if (patch.subRegionWeatherOverrides) overrides.subRegionWeather = { ...view.subRegionWeather, ...patch.subRegionWeatherOverrides };
@@ -986,6 +998,8 @@ function sealStandardEnvironmentView(raw, patches = []) {
       const core=stepSiteSafety({site:resolveSafetySite(view.location),weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,weatherSafetyDelta:view.weatherSafetyDelta}).core;
       view = projectSiteSafety({...view,safetyViewDelta},core+safetyViewDelta);
     }
+    if (inspection) inspection.layers.push({ builtin: patch === patches[0], delta: patch.axisDeltas,
+      safety: patch.safetyDelta, before: before.weather?.kind, after: view.weather?.kind, axes: view.axes });
   }
   return view;
 }

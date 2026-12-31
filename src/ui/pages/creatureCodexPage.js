@@ -23,10 +23,6 @@ const {
   awLoreCachedPoolPolicy, renderCodexDetailCard, bindCodexDetailActions
 } = require('../units/loreArticleUnit');
 const {
-  renderEditEntryBtnHtml,
-  bindDetailEditEntryAction
-} = require('../units/splitShellUnit');
-const {
   ensureCanonicalPageState,
   clearPagePeek,
   peekPageEntryFull,
@@ -765,7 +761,6 @@ function createCreatureCodexPage(ctx) {
         : { mode: modes[pid] || 'normal', muted: mutedIds.has(pid) };
       plantDetail = creatureResourceRenderDetail({
         c, UI, opts, api, kind: 'plant', pageState, entry: selected, entryId: pid,
-        editBtnHtml: renderEditEntryBtnHtml(c, { domain: 'plant', entryId: pid, entry: selected }),
         resource: plantResourceMap.get(selected.name) || plantResourceMap.get(pid),
         known: record.known, natural: record.natural, manual: record.manual,
         browseAll: view.browseAll, peek, pureChassis, occultEnabled, policy,
@@ -847,10 +842,6 @@ function createCreatureCodexPage(ctx) {
       } else {
         titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
-      const editBtnHtml = renderEditEntryBtnHtml(c, {
-        domain: 'creature',
-        entryId: selected.codexId || selected.name
-      });
 
       const selectedMonsterAdm = (selectedMonsterPres && selectedMonsterPres.admission) || selected.admission || null;
       const selectedPoolSource = creatureMonsterPoolSource(selected, api, selectedMonsterPres);
@@ -893,7 +884,6 @@ function createCreatureCodexPage(ctx) {
             : radarHostHtml));
       detailHtml = renderCodexDetailCard({
         titleHtml,
-        editBtnHtml,
         tagPillsHtml,
         maskActionsHtml,
         cueBtnHtml,
@@ -962,18 +952,12 @@ function createCreatureCodexPage(ctx) {
       const pid = selectedId;
       const record = plantRecord(selected);
       const peek = creatureResourcePeekState(UI, pageState, 'plant', pid);
-      bindDetailEditEntryAction(readerDiv, c, {
-        domain: 'plant',
-        entry: selected,
-        entryId: pid,
-        onRender: triggerRender
-      });
       creatureResourceBindDetailActions(readerDiv, {
         c, UI, opts, api, kind: 'plant', pageState, entry: selected, entryId: pid,
         known: record.known, natural: record.natural, manual: record.manual,
         browseAll: view.browseAll, peek, idInfo: built.plantDetail && built.plantDetail.idInfo,
         imageUnmasked: built.plantDetail && built.plantDetail.imageUnmasked,
-        cueActive: built.creatureCueActive, bindEdit: false,
+        cueActive: built.creatureCueActive,
         allowPoolMode: Boolean(api?.pool?.setItemMode || typeof opts.setCreaturePoolMode === 'function'),
         allowPoolMute: Boolean(api?.pool?.toggleItemMuted || typeof opts.toggleCreatureMuted === 'function'),
         revokeManualWhenNatural: false,
@@ -1008,12 +992,6 @@ function createCreatureCodexPage(ctx) {
     const concealedImg = !Boolean(view.browseAll || bindBaseVisual);
     const hasMonsterNote = Boolean(selected.travelerNote || (selected.fields && Object.keys(selected.fields).some(k => /(?:手记|背后的故事|传闻|目击记)$/.test(k) && selected.fields[k])));
     const allFragKeys = [...(selected.fragments || []).map(f => f && f.key).filter(Boolean), ...(hasMonsterNote ? ['travelerNote'] : [])];
-    bindDetailEditEntryAction(readerDiv, c, {
-      domain: 'creature',
-      entry: selected,
-      entryId: selected.codexId || selected.name,
-      onRender: triggerRender
-    });
     bindCodexDetailActions(bodyDiv, {
       UI, opts, domain: 'creature', domainTitle: selected.category || '生物', pageState,
       entryId: selected.codexId || selected.name, entry: selected, name: selected.name, title: selected.name,
@@ -1167,13 +1145,6 @@ function createCreatureCodexPage(ctx) {
       if (typeof opts.api?.pool?.isDomainEnabled !== 'function') return true;
       return opts.api.pool.isDomainEnabled('creature') !== false || opts.api.pool.isDomainEnabled('plant') !== false;
     },
-    resolveStudioDomain: liveCtx => {
-      const UI = (liveCtx && liveCtx.UI) || baseCtx.UI || {};
-      if (UI.creatureCodex && (UI.creatureCodex.subkind === 'plant' || UI.creatureCodex._selectedKind === 'plant')) {
-        return 'plant';
-      }
-      return 'creature';
-    },
     initialState: () => ensureCanonicalPageState({ search: '', selectedId: '' }),
     onOpenTerm(termName, pageState, liveCtx) {
       const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
@@ -1263,8 +1234,6 @@ function createCreatureCodexPage(ctx) {
               const nextHere = !Boolean(d.UI.codexHereOnly);
               d.UI.codexHereOnly = nextHere;
               d.UI.phenologyOnlyHere = nextHere;
-              if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
-              else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
               d.triggerRender(true);
             }
           }
@@ -1484,10 +1453,10 @@ function createCreatureCodexPage(ctx) {
       article: d => {
         const built = buildCreatureDetail(d, null);
         if (!d.selected) {
-          return { emptyHtml: built.detailHtml, skipDefaultDetailBindings: true, hideEditBtn: true, afterMount: (readerDiv, shell, postDerived) => bindCreatureDetail(postDerived || d, shell, readerDiv, built) };
+          return { emptyHtml: built.detailHtml, skipDefaultDetailBindings: true, afterMount: (readerDiv, shell, postDerived) => bindCreatureDetail(postDerived || d, shell, readerDiv, built) };
         }
         return {
-          cardHtml: built.detailHtml, entry: d.selected, entryId: d.selectedId, skipDefaultDetailBindings: true, hideEditBtn: true,
+          cardHtml: built.detailHtml, entry: d.selected, entryId: d.selectedId, skipDefaultDetailBindings: true,
           afterMount: (readerDiv, shell, postDerived) => {
             if (shell && d.selectedKind === 'monster') {
               const row = d.rows.get(d.selected.codexId);

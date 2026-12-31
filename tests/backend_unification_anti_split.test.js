@@ -105,6 +105,20 @@ test('phenology manual codex aliases survive getDomainCodex and revoke by unpref
   assert.equal(typeof api.environment.biomeLexScan, 'function');
   assert.ok(Object.isFrozen(api));
   assert.ok(Object.isFrozen(api.authoring));
+  const meta = api.authoring.getDomainMeta('weather');
+  assert.deepEqual(meta.capabilities, ['codexPage']);
+  assert.ok(Object.isFrozen(meta.capabilities));
+  for (const name of ['createDefaultDevForm','buildAuthoringGuideText','getCovenant','previewEntry','inspectEntry',
+    'resolveRawEntry','evaluateDraftLive','importWorldbook','exportWorldbook','listWritableBooks','saveEntry',
+    'buildEntry','buildEntryContent','preserveSourceRuleSections']) {
+    assert.equal(Object.hasOwn(api.authoring, name), false, name);
+    assert.equal(Object.hasOwn(meta, name), false, name);
+  }
+  const prose = '景象: 晴。\n环境条件:\n  寒暑: 30~70\n<%# astaria-rules:v1 {} %>';
+  assert.equal(api.authoring.stripRuleSections('weather', prose).trim(), '景象: 晴。');
+  const dossier = api.authoring.getEntryDossier('weather', { content: prose });
+  assert.equal(dossier.fields['景象'], '晴。');
+  assert.ok(Object.isFrozen(dossier.fields));
   assert.ok(Object.isFrozen(api.environment));
   assert.equal(api.authoring.normalizeCreatureRarity(' 少见 '), normalizeCreatureRarity(' 少见 '));
   assert.equal(api.environment.biomeLexResolve(' 荒原 '), biomeLexResolve(' 荒原 '));

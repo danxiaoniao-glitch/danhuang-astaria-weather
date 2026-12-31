@@ -123,16 +123,7 @@ function awLoreCachedDomainState(api, domain, fallback) {
 
 
 
-const CUSTOM_DOMAIN_FIELD_SLOTS = [
-  ['pill', '抬头胶囊'],
-  ['illustration', '插图/纹章'],
-  ['quote', '斜体手记引言'],
-  ['meta-grid', '双列属性格'],
-  ['section', '正文叙事段落'],
-  ['hook', '底部钩子强调框'],
-  ['prompt-only', '仅入提示词']
-];
-const VALID_CUSTOM_SLOTS = new Set(CUSTOM_DOMAIN_FIELD_SLOTS.map(([id]) => id));
+const VALID_CUSTOM_SLOTS = new Set(['pill', 'illustration', 'quote', 'meta-grid', 'section', 'hook', 'prompt-only']);
 
 function inferCustomFieldSlot(fd, idx, allFields) {
   if (fd && typeof fd.slot === 'string') {
@@ -311,7 +302,6 @@ function renderCustomDomainArticleHtml(manifest, entry, opts = {}) {
 module.exports = {
   awLoreManifestView,
   awLoreManifestArticleParts,
-  CUSTOM_DOMAIN_FIELD_SLOTS,
   awLoreGetActiveCodexCache,
   awLoreCodexCacheSignature,
   awLoreGetCodexCache,
@@ -323,7 +313,6 @@ module.exports = {
   awLoreCachedEvaluatedState,
   awLoreCachedPoolPolicy,
   awLoreCachedDomainState,
-  inferCustomFieldSlot,
   resolveCustomManifestLayout,
   renderCustomDomainArticleHtml
 };

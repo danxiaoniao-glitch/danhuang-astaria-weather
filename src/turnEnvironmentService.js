@@ -191,7 +191,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     return STATE.catalog;
   }
 
-  function computeForMessage(msgId, {persistSeed=true,historical=false,saved,auditInjection=false,statData=readStatData(msgId,{historical})}={}) {
+  function computeForMessage(msgId, {persistSeed=true,historical=false,saved,auditInjection=false,inspection,statData=readStatData(msgId,{historical})}={}) {
     const world=statData?.世界 || {};
     const worldTime=world.时间 || '';
     const savedLoc=saved?.location;
@@ -221,6 +221,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     const statTime=saved?.time?null:parseWorldTime(worldTime);
     const timing=saved?.time ? {time:saved.time,timeSource:saved.timeSource,timeProvisional:saved.timeProvisional} :
       resolveOpeningTime({seed,statTime,confirmed:confirmedTime,hint:statTime||confirmedTime?undefined:readOpeningHint?.(msgId)});
+    if (inspection) inspection.timeSource = !statTime && confirmedTime ? 'history' : timing.timeSource;
     const userTexts = readRecentUserMessages(msgId, 2);
     const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
     const pins = loadChasePins(h);
@@ -251,7 +252,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
       msgId,
       mageBias: getMageBias(),
       specialWeatherEnabled: isWeatherEnabled() !== false,
-      auditInjection
+      auditInjection, inspection
     });
     return { ...weatherSnapshot, ephemeris: loreScannerEvaluateEphemeris(ephemerisRows, statData, getMeteorDays()) };
   }

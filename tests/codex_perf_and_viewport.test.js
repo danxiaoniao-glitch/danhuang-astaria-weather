@@ -11,7 +11,8 @@ test('codex style modules keep balanced braces after concatenation', () => {
     'src/ui/styles/baseAndCommonStyles.js',
     'src/ui/styles/mapHudStyles.js',
     'src/ui/styles/codexStyles.js',
-    'src/ui/styles/studioStyles.js'
+    'src/ui/styles/masterFrequencyStyles.js',
+    'src/ui/styles/xsmInspectorStyles.js'
   ]) {
     const raw = read(rel);
     let source = '';
@@ -189,11 +190,10 @@ test('creature selection never pins and local reader swap preserves directory no
   assert.match(directory, /setActive\(findPick\(nextPick\), true\)/);
 });
 
-test('step-5 takeover contracts: 34px centered vertical tabs, integer 12px font, unescaped landmark SVG glyph, non-destructive prewarm, dynamic mini-codex title, and unclipped celsius slider label', () => {
+test('step-5 takeover contracts: 34px centered vertical tabs, integer 12px font, unescaped landmark SVG glyph, non-destructive prewarm and dynamic mini-codex title', () => {
   const codexCss = read('src/ui/styles/codexStyles.js');
   const baseCss = read('src/ui/styles/baseAndCommonStyles.js');
   const mapCss = read('src/ui/styles/mapHudStyles.js');
-  const studioCss = read('src/ui/styles/studioStyles.js');
   const landmarksSrc = read('src/ui/map/mapCustomLandmarks.js');
   const registrySrc = read('src/ui/registry/codexPageRegistry.js');
   const textFloatSrc = read('src/textFloat.js');
@@ -206,7 +206,6 @@ test('step-5 takeover contracts: 34px centered vertical tabs, integer 12px font,
   assert.match(codexCss, /\.aw-codex-resize-grip\s*\{[\s\S]*?width:\s*22px;\s*height:\s*22px;[\s\S]*?font-size:\s*12px;/);
   assert.match(baseCss, /backdrop-filter:\s*none;/);
   assert.match(mapCss, /\.aw-custom-pin-head\s+svg\s*\{\s*width:\s*13px;\s*height:\s*13px;/);
-  assert.match(studioCss, /\.aw-dev-range-row\s*\{[\s\S]*?minmax\(140px,\s*max-content\)/);
   assert.doesNotMatch(landmarksSrc, /<span class="aw-custom-pin-head">\$\{esc\(glyph\)\}<\/span>/);
   assert.match(landmarksSrc, /<span class="aw-custom-pin-head">\$\{glyph\}<\/span>/);
   assert.doesNotMatch(registrySrc, /replaceChildren\(\.\.\.snapshot/);

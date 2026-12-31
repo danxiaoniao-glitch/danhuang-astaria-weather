@@ -31,8 +31,6 @@ const {
   formatLoreSections,
   formatLoreFragmentSections,
   extractLoreFragmentList,
-  resolveCustomManifestLayout,
-  renderCustomDomainArticleHtml,
   renderCodexDetailCard,
   bindCodexDetailActions,
   awLoreCodexCacheSignature,
@@ -43,12 +41,8 @@ const {
   awLoreWithCodexCache,
   awLoreCachedPoolPolicy
 } = require('../units/loreArticleUnit');
-const {
-  updateWorkbenchShellHeader,
-  renderStudioSubviewIfActive,
-  renderEditEntryBtnHtml,
-  bindDetailEditEntryAction
-} = require('../units/splitShellUnit');
+const { renderXsmInspector } = require('../units/xsmInspectorUnit');
+const { updateWorkbenchShellHeader } = require('../units/splitShellUnit');
 
 const AW_BUILTIN_PAGE_IDS = new Set(['weather','creature','phenology','material','book','master','books']);
 const AW_GLOBAL_CUSTOM_CODEX_PAGES = new Map();
@@ -299,9 +293,6 @@ function resolveEntryPeekView(pageState, entryId, isUnlocked, browseAll) {
 
 function bindDeclarativePageRender(page, baseCtx) {
   if (!page || typeof page !== 'object') return page;
-  if (typeof page.resolveStudioDomain !== 'function') {
-    page.resolveStudioDomain = () => page.id;
-  }
   let fallbackRegistry = null;
   page.render = (liveCtx, shell, pageState, extraOpts) => {
     const renderCtx = liveCtx || baseCtx || {};
@@ -367,49 +358,25 @@ function createCodexPageRegistry(ctx) {
     requestRender(false);
   }
 
-  function syncSubviewFlags() {
-    const active = subviewStack.length ? subviewStack[subviewStack.length - 1] : null;
-    if (liveCtx.UI) {
-      liveCtx.UI.codexDevOpen = active === 'devStudio';
-      liveCtx.UI.codexCovenantOpen = active === 'covenant';
-    }
-  }
-
   function pushSubview(subviewId) {
     if (!subviewId) return null;
     const id = String(subviewId);
     if (subviewStack[subviewStack.length - 1] !== id) {
       subviewStack.push(id);
     }
-    syncSubviewFlags();
     return id;
   }
 
   function popSubview() {
-    const popped = subviewStack.pop() || null;
-    syncSubviewFlags();
-    return popped;
+    return subviewStack.pop() || null;
   }
 
   function clearSubviews() {
     subviewStack.length = 0;
-    syncSubviewFlags();
   }
 
   function getActiveSubview() {
-    if (liveCtx.UI) {
-      const top = subviewStack.length ? subviewStack[subviewStack.length - 1] : null;
-      if (liveCtx.UI.codexCovenantOpen && top !== 'covenant') {
-        subviewStack.length = 0;
-        subviewStack.push('covenant');
-      } else if (liveCtx.UI.codexDevOpen && top !== 'devStudio') {
-        subviewStack.length = 0;
-        subviewStack.push('devStudio');
-      } else if (!liveCtx.UI.codexDevOpen && !liveCtx.UI.codexCovenantOpen && (top === 'devStudio' || top === 'covenant')) {
-        subviewStack.pop();
-      }
-    }
-    return subviewStack.length ? subviewStack[subviewStack.length - 1] : null;
+    return subviewStack[subviewStack.length - 1] || null;
   }
 
   function isPageVisible(page, checkCtx) {
@@ -719,15 +686,9 @@ function createCodexPageRegistry(ctx) {
       updateWorkbenchShellHeader(shell, {
         ctx: liveCtx,
         domainId: page.id,
-        resolveStudioDomain: typeof hdr.resolveStudioDomain === 'function'
-          ? hdr.resolveStudioDomain
-          : (typeof page.resolveStudioDomain === 'function' ? page.resolveStudioDomain : undefined),
         force: hdr.force !== false,
         headKey: hdr.headKey,
         sharedActions: true,
-        includeDevToggle: hdr.includeDevToggle !== false,
-        isDev: hdr.isDev,
-        isPlayer: hdr.isPlayer,
         titleHtml: typeof hdr.titleHtml === 'string' ? hdr.titleHtml : defaultTitleHtml,
         pageActionsHtml: typeof hdr.pageActionsHtml === 'string' ? hdr.pageActionsHtml : actionsHtml,
         browseToggle: hdr.browseToggle || undefined,
@@ -752,10 +713,6 @@ function createCodexPageRegistry(ctx) {
       if (typeof hdr.afterUpdate === 'function') {
         hdr.afterUpdate(shell, derived, pageState, liveCtx, requestRender);
       }
-    }
-
-    if (renderStudioSubviewIfActive(shell, liveCtx, extraOpts)) {
-      return;
     }
 
     // 2. Filters
@@ -985,12 +942,6 @@ function createCodexPageRegistry(ctx) {
       || (articleSpec && typeof articleSpec === 'object' && articleSpec.illustration
         ? renderCodexIllustrationHtml(Object.assign({ title: articleSpec.title || '', maskedTitle: articleMaskedTitle, subtitle: page.title || page.label || '' }, articleSpec.illustration))
         : '');
-    const editEntryTarget = (articleSpec && typeof articleSpec === 'object' && articleSpec.entry) || null;
-    const editEntryId = (articleSpec && typeof articleSpec === 'object' && articleSpec.entryId) || pageState.selectedId;
-    const editDomainId = (articleSpec && typeof articleSpec === 'object' && articleSpec.editDomain) || page.id;
-    const editBtnHtml = (articleSpec && typeof articleSpec === 'object' && articleSpec.hideEditBtn)
-      ? ''
-      : (editEntryId ? renderEditEntryBtnHtml(liveCtx, { domain: editDomainId, entryId: editEntryId, entry: editEntryTarget }) : '');
     const policyHtmlStr = policySpec ? renderSegmentedPolicyHtml(policySpec) : '';
     const ndimHtmlStr = ndimSpec ? renderNDimViewHtml(Object.assign({ theme }, ndimSpec)) : '';
 
@@ -1022,7 +973,7 @@ function createCodexPageRegistry(ctx) {
       }
     }
 
-    if (!readerHtml && ((articleSpec && typeof articleSpec === 'object' && articleSpec.title) || bodyDossierHtml || ndimHtmlStr || policyHtmlStr || editBtnHtml || cueBtnHtml)) {
+    if (!readerHtml && ((articleSpec && typeof articleSpec === 'object' && articleSpec.title) || bodyDossierHtml || ndimHtmlStr || policyHtmlStr || cueBtnHtml)) {
       const displayTitleText = articleSpec && typeof articleSpec === 'object' && articleSpec.title
         ? (articleMasked && !peekView.isRevealed ? articleMaskedTitle : (articleSpec.realTitle || articleSpec.title))
         : (page.title || '词条详情');
@@ -1048,7 +999,6 @@ function createCodexPageRegistry(ctx) {
       const defaultPeekBannerHtml = '';
       readerHtml = renderCodexDetailCard({
         titleHtml,
-        editBtnHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.editBtnHtml === 'string') ? articleSpec.editBtnHtml : editBtnHtml,
         tagPillsHtml,
         maskActionsHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.maskActionsHtml === 'string') ? articleSpec.maskActionsHtml : maskActionsHtml,
         cueBtnHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.cueBtnHtml === 'string') ? articleSpec.cueBtnHtml : cueBtnHtml,
@@ -1121,15 +1071,6 @@ function createCodexPageRegistry(ctx) {
         };
       });
     }
-    if (editEntryId && !(articleSpec && typeof articleSpec === 'object' && articleSpec.hideEditBtn)) {
-      bindDetailEditEntryAction(readerDiv, liveCtx, {
-        domain: editDomainId,
-        entry: editEntryTarget,
-        entryId: editEntryId,
-        onRender: requestRender
-      });
-    }
-
     const articleObj = articleSpec && typeof articleSpec === 'object' ? articleSpec : {};
     if (typeof articleObj.afterMount === 'function') {
       articleObj.afterMount(readerDiv, shell, postDerived, pageState, liveCtx, requestRender);
@@ -1254,6 +1195,16 @@ function createCodexPageRegistry(ctx) {
   function renderActivePage(shell, extraOpts) {
     if (!shell) return;
     lastShell = shell;
+    // A shared subview, not a registered domain. Never mount a domain reader behind it.
+    if (getActiveSubview() === 'xsm') {
+      updateWorkbenchShellHeader(shell, {
+        ctx: liveCtx, sharedActions: true, headKey: 'xsm', onClose: closeModal, onRender: requestRender,
+        titleHtml: '<div class="aw-card-title">阿斯塔利亚 · 世界</div>'
+      });
+      renderXsmInspector(liveCtx, shell);
+      return;
+    }
+
     const prevInp = shell.searchInp || shell.searchInput;
     const inpDoc = prevInp && prevInp.ownerDocument;
     const hadSearchFocus = Boolean(prevInp && inpDoc && inpDoc.activeElement === prevInp);
@@ -1292,9 +1243,8 @@ function createCodexPageRegistry(ctx) {
         if (shell.bodyDiv?.setAttribute) shell.bodyDiv.setAttribute('data-aw-rendered-domain', page.id);
         shell.domain = page.id;
       });
-      const UI = liveCtx.UI || {};
       const curInp = shell.searchInp || shell.searchInput;
-      if (hadSearchFocus && curInp && !UI.codexDevOpen && !UI.codexCovenantOpen && page.id !== 'master' && shell.filtersDiv && shell.filtersDiv.style?.display !== 'none') {
+      if (hadSearchFocus && curInp && page.id !== 'master' && shell.filtersDiv && shell.filtersDiv.style?.display !== 'none') {
         const curDoc = curInp.ownerDocument || inpDoc;
         if (curDoc && curDoc.activeElement !== curInp && typeof curInp.focus === 'function') {
           try { curInp.focus({ preventScroll: true }); } catch (e) { curInp.focus(); }
@@ -1384,17 +1334,10 @@ function createCodexPageRegistry(ctx) {
     return Boolean(page?.capabilities?.includes(capability));
   }
 
-  function isDomainAuthorable(domainId) {
-    const api = liveCtx.opts?.api;
-    try { if (api?.authoring?.getDomainMeta?.(domainId)) return true; } catch (e) { /* try descriptors */ }
-    return Boolean((api?.domains?.list?.() || []).find(domain => domain.id === domainId && domain.capabilities?.includes('studioEditor')));
-  }
-
   const registry = {
     registerPage,
     unregisterPage,
     getPage,
-    isDomainAuthorable,
     activePageHasCapability,
     getAllPages,
     syncPageStyles(doc) {
@@ -1429,6 +1372,7 @@ function createCodexPageRegistry(ctx) {
     syncManifestPages,
     destroy() {
       for (const page of pages.values()) disposePageDefinition(page);
+      clearSubviews();
       pages.clear();
       pageStates.clear();
       if (awActiveCodexRegistryInstance === registry) {

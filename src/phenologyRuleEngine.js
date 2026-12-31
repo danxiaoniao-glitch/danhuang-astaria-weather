@@ -2,7 +2,7 @@ const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 const { entryIdentity, entryLooksLikeId, entryReferenceToken } = require('./entryIdentity');
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, readLoreImages, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, readLoreImages, rememberLoreAuthorSource, rememberLoreCompilation, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
@@ -426,6 +426,7 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
       : isGuaranteedMode ? poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},{id:'phenology',hasPoolPrerequisites:()=>true}) : null;
     if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
     const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
+    rememberLoreCompilation(raw, 'phenology', w3Entity?.xsm, legacy, natural, authored?.diagnostics);
     return [phenoAttachIdentity({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{}),v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:(guaranteedMode?.uniqueWindowFloors>0?{uniqueWindowFloors:guaranteedMode.uniqueWindowFloors}:{})), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
@@ -451,7 +452,7 @@ function phenoGoodSite(site, imbalance) {
   return view.axes.safety >= minSafety;
 }
 
-function evaluatePhenomenaRule(entry,site,slots) {
+function evaluatePhenomenaRule(entry,site,slots,failed) {
   const r=entry.rule, sev=PHENO_SEVERITIES.find(x=>x[1]===r.severity)||PHENO_SEVERITIES[2];
   const value=k=>Number(slots[k]?.value??slots[k]??0), safety=site.view.axes.safety;
   const compatible=(items,v)=>!items?.length||items.includes(v);
@@ -491,6 +492,11 @@ function evaluatePhenomenaRule(entry,site,slots) {
     const legacyHigh=stage==='high'&&g.min==null&&g.max==null&&!!slots[g.slot]?.released;
     const met=unbounded||v>=min&&(stage==='custom'&&entry.w3?v<=max:v<max)||legacyHigh;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
+  if (failed) {
+    if (!geography) failed.geo = (failed.geo || 0) + 1;
+    if (!temporal) failed.temporal = (failed.temporal || 0) + 1;
+    if (!nature) failed.nature = (failed.nature || 0) + 1;
+  }
   const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
   return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:poolAdmissionAllows(entry)&&!entry.xsmRuleError&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoRuleWeight(r) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }

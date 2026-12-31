@@ -6,8 +6,6 @@ const { createInitialUiState } = require('../src/ui/host/domUtils');
 const { ensureWorkbenchShell, destroyWorkbenchShell } = require('../src/ui/units/splitShellUnit');
 const { createCodexPageRegistry } = require('../src/ui/registry/codexPageRegistry');
 const { registerBuiltinCodexPages } = require('../src/ui/pages/builtinCodexPages');
-const { createDevStudioController } = require('../src/ui/studio/devStudioSubview');
-const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('../src/catalog/authoringCatalog');
 
 function createEventStackDom(innerWidth = 1280, innerHeight = 800) {
   const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr', 'path', 'circle', 'line', 'polygon', 'rect', 'ellipse']);
@@ -279,7 +277,6 @@ function makeSuiteContext(innerWidth = 1280, innerHeight = 800) {
     material: true,
     book: true
   };
-  let covenantSignedPayload = null;
 
   const UI = Object.assign(createInitialUiState('『』'), {
     doc,
@@ -315,7 +312,7 @@ function makeSuiteContext(innerWidth = 1280, innerHeight = 800) {
       getEvaluatedState: () => ({ rows: [], unlocked: {}, codex: {}, entries: [] })
     },
     codex: {
-      getDomainCodex: () => ({ entries: {}, unlocked: {}, naturalUnlocked: {} }),
+      getDomainCodex: () => ({ unlocked: {}, naturalUnlocked: {} }),
       getRevealedIds: () => []
     },
     store: {
@@ -326,16 +323,10 @@ function makeSuiteContext(innerWidth = 1280, innerHeight = 800) {
         capPlant: 2, capMaterial: 2, capBook: 2, companionMaxPerTurn: 2, capMonsterBlue: 2, capWeatherPheno: 1
       })
     },
-    authoring: {
-      getDomainMeta: () => ({ entryPrefix: '[DLC][天气]', capabilities: ['studioEditor'] }),
-      getCovenant: () => ({
-        clauses: COVENANT_CLAUSES,
-        dedication: AUTHOR_DEDICATION,
-        tip: COVENANT_AUTHOR_TIP,
-        scriptVersion: '2.2.0'
-      }),
-      createDefaultDevForm: () => ({ name: '' }),
-      buildAuthoringGuideText: () => 'guide'
+    debug: {
+      getSystemInspector: () => Object.freeze({ sections: [
+        { stage: 'In', title: '运行状态', rows: [{ label: '推演', value: '已同步' }] }
+      ] })
     }
   };
 
@@ -344,11 +335,7 @@ function makeSuiteContext(innerWidth = 1280, innerHeight = 800) {
   const ctx = {
     UI,
     host: win,
-    opts: {
-      api,
-      scriptVersion: '2.2.0',
-      onCovenantSigned: payload => { covenantSignedPayload = payload; }
-    },
+    opts: { api, scriptVersion: '2.2.0' },
     savePrefs: () => {},
     renderAll: () => ctx.renderCodexModal(true),
     renderCodexModal: () => {
@@ -367,7 +354,6 @@ function makeSuiteContext(innerWidth = 1280, innerHeight = 800) {
 
   registry = createCodexPageRegistry(ctx);
   ctx.pageRegistry = registry;
-  ctx.devStudio = createDevStudioController(ctx);
   registerBuiltinCodexPages(ctx, registry);
   shell = ensureWorkbenchShell(modal, ctx);
   ctx.renderCodexModal(true);
@@ -380,39 +366,9 @@ function makeSuiteContext(innerWidth = 1280, innerHeight = 800) {
     UI,
     ctx,
     registry,
-    enabled,
-    getSignedPayload: () => covenantSignedPayload
+    enabled
   };
 }
-
-test('共创公约数据链修复：通过 authoring.getCovenant() 渲染全部 4 条条款、寄语与提示并可完成签署', () => {
-  const fx = makeSuiteContext(1280, 800);
-  fx.UI.codexDomain = 'weather';
-  fx.UI.codexCovenantOpen = true;
-  fx.ctx.devStudio.renderCovenantSubview(fx.shell);
-
-  const checks = fx.shell.bodyDiv.querySelectorAll('[data-aw-cov-chk]');
-  assert.equal(checks.length, 4, 'covenant renders all 4 clauses from authoring.getCovenant()');
-  assert.ok(fx.shell.bodyDiv.innerHTML.includes(COVENANT_CLAUSES[0].title), 'renders first clause title');
-  assert.ok(fx.shell.bodyDiv.innerHTML.includes(COVENANT_CLAUSES[3].title), 'renders fourth clause title');
-  assert.ok(fx.shell.bodyDiv.innerHTML.includes(COVENANT_AUTHOR_TIP), 'renders covenant tip');
-
-  const signBtn = fx.shell.bodyDiv.querySelector('[data-aw-cov-act="sign"]');
-  assert.ok(signBtn && signBtn.disabled, 'sign button starts disabled until all 4 clauses are checked');
-
-  for (const chk of checks) {
-    chk.checked = true;
-    chk.onchange({ stopPropagation() {} });
-  }
-  assert.equal(signBtn.disabled, false, 'sign button becomes enabled after checking all 4 clauses');
-  signBtn.onclick({ stopPropagation() {} });
-  assert.equal(fx.UI.covenantSigned, true, 'clicking sign marks UI.covenantSigned = true');
-  assert.equal(fx.UI.covenantSignedVersion, '2.2.0', 'records signed version');
-  const curtain = fx.modal.querySelector('.aw-curtain-stage');
-  assert.ok(curtain && curtain.innerHTML.includes(AUTHOR_DEDICATION.line1), 'dedication curtain renders AUTHOR_DEDICATION.line1');
-  assert.ok(curtain.innerHTML.includes(AUTHOR_DEDICATION.line2), 'dedication curtain renders AUTHOR_DEDICATION.line2');
-  destroyWorkbenchShell(fx.shell);
-});
 
 test('总控六域「图鉴启用」按钮组：含独立植物开关，魔物/植物独立联动生物书签，关闭天象提示保留基础天气预报', async () => {
   const fx = makeSuiteContext(1280, 800);
@@ -525,94 +481,23 @@ test('右侧书签仅支持点击切页：拖拽与双击均不生成撕离纸�
   }
 });
 
-test('总控/书籍页打开「通用制作台」与非法域回退：绝不抛出 Unknown authoring domain: master 或 book', () => {
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
-  const realAuthoring = createAuthoringRegistry();
-  const fx = makeSuiteContext(1280, 800);
-  const api = fx.ctx.opts.api;
-  const devStudio = fx.ctx.devStudio;
-  // Wire the REAL AuthoringRegistry (throws "Unknown authoring domain: master" on master/book)
-  api.authoring = {
-    getDomainMeta: id => realAuthoring.getDomainMeta(id),
-    listDomains: () => realAuthoring.listDomains(),
-    createDefaultDevForm: (...args) => realAuthoring.createDefaultDevForm(...args),
-    buildAuthoringGuideText: (...args) => realAuthoring.buildAuthoringGuideText(...args),
-    previewEntry: (domain, payload) => realAuthoring.previewEntry(domain, payload),
-    getCovenant: () => realAuthoring.getCovenant(),
-    getCovenantStatus: () => ({ signed: true, requiredVersion: '2.2.0', signedVersion: '2.2.0' }),
-    signCovenant: async payload => ({ ok: true, payload })
-  };
-  // Verify the real registry indeed throws on 'master' and 'book'
-  assert.throws(() => realAuthoring.getDomainMeta('master'), /Unknown authoring domain: master/);
-  assert.throws(() => realAuthoring.getDomainMeta('book'), /Unknown authoring domain: book/);
-  fx.UI.covenantSigned = true;
-
-  // 1. Direct guard checks on devStudio helper and stale UI.devActiveDomain = 'master'
-  fx.UI.devActiveDomain = 'master';
-  assert.equal(devStudio.resolveStudioTargetDomain('master'), 'weather', 'master resolves to default authorable weather domain');
-  assert.equal(devStudio.resolveStudioTargetDomain('book'), 'weather', 'book resolves to default authorable weather domain');
-  assert.equal(devStudio.resolveStudioTargetDomain('nonexistent_domain'), 'weather', 'unknown domain falls back to weather');
-  assert.equal(devStudio.resolveStudioTargetDomain('creature'), 'creature', 'valid authorable domain passes through unchanged');
-
-  // 2. From master page, clicking top-bar「通用制作台」opens studio without throwing or hitting error boundary
-  fx.UI.codexDomain = 'master';
-  fx.ctx.renderCodexModal(true);
-  assert.ok(fx.shell.bodyDiv.querySelector('.aw-master-workbench'), 'master workbench renders before opening studio');
-
-  const toggleDevBtn = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
-  assert.ok(toggleDevBtn, 'master header exposes 通用制作台 button');
-  assert.doesNotThrow(() => toggleDevBtn.onclick({ stopPropagation() {} }), 'clicking 通用制作台 on master must never throw Unknown authoring domain: master');
-
-  assert.equal(fx.UI.codexDevOpen, true, 'studio subview is active');
-  assert.equal(fx.modal.getAttribute('data-aw-book-view'), 'studio', 'entering studio from master switches book-view to studio');
-  assert.equal(fx.UI.devActiveDomain, 'weather', 'studio domain auto-falls back from master to weather');
-  assert.equal(fx.shell.bodyDiv.innerHTML.includes('Unknown authoring domain'), false, 'no Unknown authoring domain error text in DOM');
-  assert.equal(fx.shell.bodyDiv.innerHTML.includes('渲染异常'), false, 'no 渲染异常 error boundary in DOM');
-  assert.ok(fx.shell.bodyDiv.querySelector('.aw-dev-form') && fx.shell.bodyDiv.querySelector('.aw-dev-preview'), 'dev studio form and preview mount cleanly inside master modal');
-
-  const returnBtn = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
-  assert.ok(returnBtn && returnBtn.textContent.includes('返回图鉴'), 'master header immediately switches button label to 返回图鉴 while in studio');
-
-  // 3. Switch studio tab to creature, exit back to master, then re-open studio -> remembers creature
-  const creatureStudioTab = fx.shell.bodyDiv.querySelector('[data-aw-dev-domain="creature"]');
-  assert.ok(creatureStudioTab, 'studio exposes creature tab');
-  assert.doesNotThrow(() => creatureStudioTab.onclick({ stopPropagation() {} }));
-  assert.equal(fx.UI.devActiveDomain, 'creature');
-
-  assert.doesNotThrow(() => returnBtn.onclick({ stopPropagation() {} }), 'clicking 返回图鉴 exits studio back to master cleanly');
-  assert.equal(fx.UI.codexDevOpen, false);
-  assert.equal(fx.modal.getAttribute('data-aw-book-view'), 'master', 'exiting studio back to master restores book-view to master');
-  assert.ok(fx.shell.bodyDiv.querySelector('.aw-master-workbench'), 'master workbench DOM cleanly restored after exiting studio');
-
-  const reopenBtn = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
-  assert.doesNotThrow(() => reopenBtn.onclick({ stopPropagation() {} }));
-  assert.equal(fx.UI.devActiveDomain, 'creature', 're-opening studio from master remembers last valid authorable domain');
-  const exitBtn2 = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
-  exitBtn2.onclick({ stopPropagation() {} });
-
-  // 4. From book page, clicking「通用制作台」also safely resolves without throwing Unknown authoring domain: book
-  fx.UI.codexDomain = 'book';
-  fx.UI.devActiveDomain = 'book';
-  fx.ctx.renderCodexModal(true);
-  const bookToggleDev = fx.shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
-  assert.ok(bookToggleDev, 'book header exposes 通用制作台 button');
-  assert.doesNotThrow(() => bookToggleDev.onclick({ stopPropagation() {} }), 'clicking 通用制作台 on book must never throw Unknown authoring domain: book');
-  assert.equal(fx.UI.devActiveDomain, 'creature', 'book falls back to last valid authorable domain');
-  assert.equal(fx.shell.bodyDiv.innerHTML.includes('Unknown authoring domain'), false);
-
-  // 5. Player covenant flow from master page also never throws when covenant is unsigned
-  fx.UI.codexDevOpen = false;
-  fx.UI.codexCovenantOpen = false;
-  fx.UI.covenantSigned = false;
-  fx.UI.codexDomain = 'master';
-  fx.UI.devActiveDomain = 'master';
-  api.authoring.getCovenantStatus = () => ({ signed: false, requiredVersion: '2.2.0', signedVersion: '' });
-  fx.ctx.renderCodexModal(true);
-  assert.doesNotThrow(() => {
-    const clauses = devStudio.getCovenantClauses();
-    assert.equal(clauses.length, 4, 'getCovenantClauses resolves 4 clauses even when UI.devActiveDomain was master');
-    devStudio.renderCovenantSubview(fx.modal, fx.shell);
-  }, 'rendering covenant subview from master never throws Unknown authoring domain: master');
-
-  destroyWorkbenchShell(fx.shell);
+test('图鉴各页共享唯一 XSM 系统入口，不再挂载词条编辑动作', () => {
+  for (const [w, h] of [[1280, 800], [390, 844]]) {
+    const fx = makeSuiteContext(w, h);
+    try {
+      assert.ok(fx.shell.bodyDiv.querySelector('.aw-master-workbench'));
+      for (const domain of ['master', 'book', 'weather', 'creature', 'material', 'phenology']) {
+        fx.ctx.onDomainSwitch(domain);
+        assert.equal(fx.UI.codexDomain, domain);
+        assert.equal(fx.shell.bodyDiv.getAttribute('data-aw-rendered-domain'), domain, `${w}/${domain}: reader rendered without hitting the error boundary`);
+        const buttons = fx.shell.headDiv.querySelectorAll('[data-aw-cx="xsm-system"]');
+        assert.equal(buttons.length, 1, `${w}/${domain}: XSM header action`);
+        assert.equal(fx.modal.querySelector('[data-aw-cx="toggle-dev"]'), null);
+        assert.equal(fx.modal.querySelector('[data-aw-codex-edit-entry]'), null);
+        assert.doesNotMatch(fx.shell.bodyDiv.innerHTML, /Unknown authoring domain/);
+      }
+    } finally {
+      destroyWorkbenchShell(fx.shell);
+    }
+  }
 });

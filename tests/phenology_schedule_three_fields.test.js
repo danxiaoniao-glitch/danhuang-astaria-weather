@@ -13,8 +13,6 @@ const {
 } = require('../src/calendar');
 const { compileXsmNaturalYaml } = require('../src/xsmYamlCompiler');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenologyRuleEngine');
-const { createAuthoringRegistry } = require('../src/authoringRegistry');
-const { phenologyAuthoringCreateAdapter } = require('../src/ui/studio/phenologyAuthoringAdapter');
 const { computeWorldWeather } = require('../src/engine');
 const { readSite } = require('../src/phenology');
 const { getEffectiveGeo } = require('../src/effectiveGeo');
@@ -148,7 +146,7 @@ test('natural YAML compiles time-only clock windows without UNKNOWN_ENUM_VALUE a
   assert.equal(entryOvernight.rule.appearTime.valid, true);
   assert.equal(entryOvernight.rule.appearTime.clockWindow.overnight, true);
 
-  // Invalid date blocks save in authoring studio and fails closed in parser
+  // Invalid flat dates must fail closed in production, even in the matching month.
   const badCard = [
     '错误日期测试:',
     '  现象分类: 良性',
@@ -160,13 +158,14 @@ test('natural YAML compiles time-only clock windows without UNKNOWN_ENUM_VALUE a
   const [badEntry] = parsePhenomenaEntries([{ comment: '[DLC][现象][错误日期测试]', content: badCard }]);
   assert.equal(badEntry.rule.appearTime.valid, false);
   assert.ok(Array.isArray(badEntry.diagnostics) && badEntry.diagnostics.some(d => d.severity === 'error'));
-  const authoring = createAuthoringRegistry({}, () => {}, () => computeWorldWeather({ worldTime: '复兴纪元488年3月15日 14:30', worldLocation: '奥古斯提姆帝国·王都' }));
-  const preview = authoring.previewEntry('phenology', { name: '错误日期测试', comment: '[DLC][现象][错误日期测试]', content: badCard });
-  assert.equal(preview.canSave, false);
-  assert.ok(preview.diagnostics.some(d => d.severity === 'error'));
+  assert.ok(badEntry.diagnostics.some(d => d.fieldPath === '出现日期' && d.severity === 'error'));
+  const site = readSite(computeWorldWeather({ worldTime: '复兴纪元488年3月31日 14:30', worldLocation: '奥古斯提姆帝国·王都' }));
+  const rejected = evaluatePhenomenaRule(badEntry, site, { mana: 52 });
+  assert.equal(rejected.siteMatches, false);
+  assert.equal(rejected.active, false);
 });
 
-test('timeOnly phenology is exempt from implicit good/bad nature/storm/safety gates and sandbox handles timeProvisional', () => {
+test('timeOnly ignores implicit nature/storm/safety gates but rejects provisional time', () => {
   const goodTimeCard = [
     '午后祷钟:',
     '  现象分类: 良性',
@@ -219,23 +218,15 @@ test('timeOnly phenology is exempt from implicit good/bad nature/storm/safety ga
   assert.equal(badEval.siteMatches, true);
   assert.equal(badEval.active, true);
 
-  // Sandbox evaluateDraftLive under timeProvisional: true
-  const provisionalSnap = {
-    ...computeWorldWeather({ worldTime: '复兴纪元488年3月15日 14:30', worldLocation: '奥古斯提姆帝国·王都' }),
-    timeProvisional: true
-  };
-  provisionalSnap.environment = { ...provisionalSnap.environment, timeProvisional: true };
-  const authoring = createAuthoringRegistry({}, () => {}, () => provisionalSnap);
-  const liveSandbox = authoring.evaluateDraftLive('phenology', { name: '午后祷钟', comment: '[DLC][现象][午后祷钟]', content: goodTimeCard });
-  assert.equal(liveSandbox.sandboxTimeProvisional, true);
-  assert.equal(liveSandbox.siteMatches, true);
-  assert.equal(liveSandbox.active, true);
-
-  const liveStrict = authoring.evaluateDraftLive('phenology', { name: '午后祷钟', comment: '[DLC][现象][午后祷钟]', content: goodTimeCard }, { respectTimeProvisional: true });
-  assert.equal(liveStrict.siteMatches, false);
+  const provisional = readSite({ ...stormSnap, timeProvisional: true,
+    environment: { ...stormSnap.environment, timeProvisional: true } });
+  const pending = evaluatePhenomenaRule(goodEntry, provisional, {});
+  assert.equal(pending.siteMatches, false);
+  assert.equal(pending.active, false);
+  assert.equal(evaluatePhenomenaRule(goodEntry, readSite(stormSnap), {}).active, true);
 });
 
-test('phenologyAuthoringAdapter preserves timeOnly flat cards without forcing 显现时机/关联趋势 and syncs three time fields + 现象组', () => {
+test('flat timeOnly entries keep all three schedule fields and group without implicit pressure gates', () => {
   const flatTimeOnly = [
     '季首集市:',
     '  现象分类: 良性',
@@ -251,33 +242,14 @@ test('phenologyAuthoringAdapter preserves timeOnly flat cards without forcing �
     '  叙事钩子: 商队带来稀有香料。'
   ].join('\n');
 
-  const authoring = createAuthoringRegistry({}, () => {}, () => computeWorldWeather({ worldTime: '复兴纪元488年3月1日-星期六-10:00', worldLocation: '奥古斯提姆帝国·王都' }));
   const [entry] = parsePhenomenaEntries([{ comment: '[DLC][现象][季首集市]', content: flatTimeOnly }]);
-  const UI = {};
-  const adapter = phenologyAuthoringCreateAdapter({
-    getUI: () => UI,
-    getOpts: () => ({
-      api: {
-        authoring,
-        environment: { getEffectiveGeo: () => getEffectiveGeo() }
-      }
-    }),
-    getDraft: () => UI.devPhenologyForm
-  });
-
-  const pf = adapter.applyEntryToDraft({ ...entry, comment: '[DLC][现象][季首集市]', content: flatTimeOnly });
-  assert.equal(pf.slotLabel, '');
-  assert.equal(pf.stage, '');
-  assert.equal(pf.appearDateText, '3月1日、6月1日、9月1日、12月1日');
-  assert.equal(pf.appearWeekdayText, '周六、周日');
-  assert.equal(pf.appearClockText, '[09:00, 18:00]');
-  assert.equal(pf.phenologyGroup, '季首庆典');
-
-  const payload = adapter.buildPayload(pf, false);
-  assert.equal(payload.fields['显现时机'], undefined);
-  assert.equal(payload.fields['关联趋势'], undefined);
-  assert.equal(payload.fields['出现日期'], '3月1日、6月1日、9月1日、12月1日');
-  assert.equal(payload.fields['星期'], '周六、周日');
-  assert.equal(payload.fields['时刻'], '[09:00, 18:00]');
-  assert.equal(payload.fields['现象组'], '季首庆典');
+  assert.equal(entry.rule.timeOnly, true);
+  assert.deepEqual(entry.rule.slotGates, []);
+  const schedule = entry.rule.appearTime;
+  assert.equal(schedule.valid, true);
+  assert.equal(schedule.appearDateText, '3月1日、6月1日、9月1日、12月1日');
+  assert.equal(schedule.appearWeekdayText, '周六、周日');
+  assert.equal(schedule.appearClockText, '[09:00, 18:00]');
+  assert.equal(entry.phenologyGroup, '季首庆典');
+  assert.equal(entry.rule.phenologyGroup, entry.phenologyGroup);
 });

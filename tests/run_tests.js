@@ -7,7 +7,6 @@ const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar'
 const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion } = require('../src/regions');
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
 const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates, evaluateRegionSpecial, buildRegionSpecialPlan, buildLocalSurprisePlan, resolveEntryConditionEnvelope } = require('../src/engine');
-const { buildTavernWorldbookEntry } = require('../src/devEditor');
 const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, toggleChasePin, getRealismTokenStats, saveWeatherToChat } = require('../src/bridge');
 const { extractNarrativeBodyForCodex } = require('../src/dossierParser');
 const { memoStorageLoadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin,
@@ -465,22 +464,6 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
     { comment: '[DLC][天气][沙尘暴]', enabled: true, content: '自然天象-沙尘暴:\n  常见地带: 暴风沙漠、帝国索莱尔省\n  景象: 厚重沙墙滚滚压境。' },
     { comment: '[DLC][天气][天帷大彗]', enabled: true, content: '星穹天象-天帷大彗:\n  出现条件: 全大陆晴朗天幕皆可见\n  景象: 三层色泽分明的巨型彗尾。' }
   ]);
-  const devEntry = buildTavernWorldbookEntry({
-    name: '月砂微风',
-    tier: 'micro',
-    allRegions: false,
-    regionIds: ['sahra'],
-    monthsText: '4至8月',
-    periodId: 'night',
-    weatherPremise: '晴朗',
-    quote: '夜沙泛着淡银微光。',
-    scene: '温凉微风掠过沙脊。',
-    hook: '适合占星观礼。'
-  }, 12);
-  assert.strictEqual(devEntry.name, '[DLC][天气][月砂微风]');
-  assert.ok(devEntry.strategy.keys.includes('蛋黄鸟派脚本托管中'));
-  assert.ok(devEntry.content.includes('沙海') && devEntry.content.includes('旅途钩子'));
-
   const weatherInput = {
     seed: 'sync-1',
     worldTime: '复兴纪元488年-12月-10日-星期三-12:00',
@@ -878,7 +861,7 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         if (cxPickBtns.length) cxPickBtns[0].onclick({ stopPropagation() {} });
         const cxListAfter = codexBody.querySelector('.aw-codex-list');
         assert.strictEqual(cxListAfter ? cxListAfter.scrollTop : 180, 180, 'Clicking entry in Map Codex preserves scroll position without snapping to top');
-        assert.ok(codexHead.querySelector('[data-aw-cx="toggle-dev"]'), 'Official edition includes emoji-free 天象创作台 button');
+        assert.ok(codexHead.querySelector('[data-aw-cx="xsm-system"]'), 'Official edition exposes the system inspector');
         assert.ok(codexBody.innerHTML.includes('aw-lore-quote') && codexBody.innerHTML.includes('aw-lore-meta') && codexBody.innerHTML.includes('aw-lore-hook'), 'Codex formats lore entries as Pokedex cards (journal)');
         assert.strictEqual(codexHead.querySelector('[data-aw-cx="theme-archive"]'), null, '4 style buttons default collapsed inside 样式 ▾');
         codexHead.querySelector('[data-aw-cx="toggle-style-menu"]').onclick({ stopPropagation() {} });
@@ -993,7 +976,7 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
   });
 });
 
-test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to standalone worldbook', async () => {
+test('Edition flags, Dev bundle mount and read-only codex inspector', async () => {
   const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
   const devDistPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界 [开发版].json');
@@ -1015,8 +998,6 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
 
   assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界');
   assert.ok(rawPlayer.content.includes("ASTARIA_EDITION = 'player'"), 'Player edition flag compiled');
-  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player edition includes Creator Workbench module');
-  assert.ok(rawDev.content.includes('// ---- devEditor.js ----'), 'Dev edition includes devEditor.js module');
 
   const customBooks = { '《世界天象拓展》': [] };
   let globalBooks = [];
@@ -1055,7 +1036,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
       set(v) {
         this._html = String(v);
         this.children = [];
-        const re = /<(button|div|input|select|textarea)[^>]*data-aw-(act|close|cx|cx-st|cx-tr|cx-pick|cx-search|dev|dev-inp|dev-sel|dev-ta|dev-reg|dev-status)="([^"]+)"/g;
+        const re = /<(button|div|input|select|textarea)[^>]*data-aw-(act|close|cx|cx-st|cx-tr|cx-pick|cx-search)="([^"]+)"/g;
         let m;
         while ((m = re.exec(this._html)) !== null) {
           const ch = mk(m[1], d);
@@ -1094,7 +1075,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
   vm.runInNewContext(rawDev.content, sbx);
 
   return new Promise((resolve, reject) => {
-    setTimeout(async () => {
+    setTimeout(() => {
       try {
         const tb = oc.querySelector('#__aw_toolbar__');
         tb.querySelector('[data-aw-act="toggle-mode"]').onclick({ stopPropagation() {} });
@@ -1102,35 +1083,24 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
         let cm = oc.querySelector('#__aw_codex_modal__');
         if (cm.style.display === 'none') tb.querySelector('[data-aw-act="toggle-codex"]').onclick({ stopPropagation() {} });
         cm = oc.querySelector('#__aw_codex_modal__');
-        const devBtn = cm.querySelector('[data-aw-cx="toggle-dev"]');
-        assert.ok(devBtn, 'Dev Edition displays 新增天象 studio button in Codex');
-        devBtn.onclick({ stopPropagation() {} });
-        cm.querySelector('[data-aw-dev="mode-new"]').onclick({ stopPropagation() {} });
-        const nameInp = cm.querySelector('[data-aw-dev-inp="name"]');
-        const bookInp = cm.querySelector('[data-aw-dev-inp="newBookName"]');
-        const sceneTa = cm.querySelector('[data-aw-dev-ta="scene"]');
-        bookInp.value = '《玩家二创自然集》'; bookInp.oninput({ stopPropagation() {} });
-        nameInp.value = '霜星坠野'; nameInp.oninput({ stopPropagation() {} });
-        sceneTa.value = '群星垂霜降落荒野，银蓝冷焰随夜风漂浮。'; sceneTa.oninput({ stopPropagation() {} });
-        cm.querySelector('[data-aw-dev="save"]').onclick({ stopPropagation() {} });
-        setTimeout(() => {
-          try {
-            assert.ok(Array.isArray(customBooks['《玩家二创自然集》']) && customBooks['《玩家二创自然集》'].length === 1, 'Saved entry into brand-new worldbook');
-            assert.strictEqual(customBooks['《玩家二创自然集》'][0].name, '[DLC][天气][霜星坠野]');
-            assert.ok(!globalBooks.includes('《玩家二创自然集》'), 'Does NOT force-bind newly created worldbook without consent');
-            resolve();
-          } catch (e2) { reject(e2); }
-        }, 35);
+        assert.strictEqual(cm.style.display, 'flex');
+        assert.ok(cm.querySelector('[data-aw-cx="xsm-system"]'), 'Dev edition exposes the same system inspector');
+        const inspector = sbx.AstariaWeather.api.debug.getSystemInspector();
+        assert.ok(Object.isFrozen(inspector) && Object.isFrozen(inspector.sections));
+        assert.ok(inspector.sections.length > 0);
+        assert.deepStrictEqual(customBooks, { '《世界天象拓展》': [] });
+        assert.deepStrictEqual(globalBooks, []);
+        resolve();
       } catch (e1) { reject(e1); }
     }, 100);
   });
 });
 
-test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox, Official Covenant+Curtain, and 6th-Tier Ascension Banner', async () => {
+test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox, and 6th-Tier Ascension Banner', async () => {
   const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
 
-  // 1. Unit check: extractAscensionState & devEditor imageUrl
+  // 1. Unit check: extractAscensionState
   const ascDefault = extractAscensionState({ 主角: { 生命层级: '第一层级/普通', 登神长阶: { 是否开启: false } } });
   assert.strictEqual(ascDefault.active, false);
 
@@ -1146,14 +1116,6 @@ test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox,
   assert.strictEqual(asc6.divineTitle, '司晨星旅');
   assert.deepStrictEqual(asc6.laws, ['晨曦织律', '星轨溯影']);
   assert.strictEqual(asc6.kingdomName, '银穹庭院');
-
-  const imgEntry = buildTavernWorldbookEntry({
-    name: '银辉雨幕',
-    tier: 'region',
-    imageUrl: 'https://i.ibb.co/example/silver-rain.png',
-    scene: '银色雨丝倾落。'
-  }, 1);
-  assert.ok(imgEntry.content.includes('图鉴配图: https://i.ibb.co/example/silver-rain.png'));
 
   await checkTextFloatAndMap(rawPlayer);
 });
@@ -1453,7 +1415,7 @@ async function checkTextFloatAndMap(rawPlayer) {
   assert.strictEqual(aiMesText.querySelectorAll('.aw-lore-term').length, 0, 'Disabling text float unwraps all spans cleanly');
   tfCtrl.destroy();
 
-  // 3. Official Player Edition bundle: Master Module Control (no deadlock) + Ascension Banner + Covenant + Curtain Reveal
+  // 3. Official Player Edition bundle: Master Module Control (no deadlock) + Ascension Banner
   function makeMapEl(tag, doc) {
     const el = {
       tagName: tag.toUpperCase(), nodeType: 1, isConnected: true, style: { setProperty(k, v) { this[k] = String(v); } },
@@ -1500,7 +1462,7 @@ async function checkTextFloatAndMap(rawPlayer) {
       set(v) {
         this._html = String(v);
         this.children = [];
-        const re = /<(button|div|input|select|textarea|span)[^>]*data-aw-(act|close|cx|cx-st|cx-tr|cx-pick|cx-search|cx-domain|mod|mod-close|cov-chk|cov-act|dev|dev-inp|dev-sel|dev-ta|dev-status)="([^"]+)"([^>]*)>/g;
+        const re = /<(button|div|input|select|textarea|span)[^>]*data-aw-(act|close|cx|cx-st|cx-tr|cx-pick|cx-search|cx-domain|mod|mod-close)="([^"]+)"([^>]*)>/g;
         let m;
         while ((m = re.exec(this._html)) !== null) {
           const ch = makeMapEl(m[1], doc);
@@ -1587,53 +1549,14 @@ async function checkTextFloatAndMap(rawPlayer) {
         assert.ok(tb.querySelector('[data-aw-act="toggle-codex"]'), 'Codex remains accessible directly from the toolbar');
         assert.ok(tb.querySelector('[data-aw-act="toggle-modules"]'), 'Master control stays accessible when map and text modules are off');
 
-        // Re-enable Map View -> open Codex -> click 天象创作台 -> Covenant gate -> Curtain dedication
+        // Re-enable Map View and return to the weather codex from master control.
         masterBody.querySelector('[data-aw-mod="map"]').onclick({ stopPropagation() {} });
         tb.querySelector('[data-aw-act="toggle-mode"]').onclick({ stopPropagation() {} });
         const cm = oc.querySelector('#__aw_codex_modal__');
         cm.querySelector('[data-aw-cx-domain="weather"]').onclick({ stopPropagation() {} });
-        cm.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
-        const covBody = cm.querySelector('.aw-covenant-wrap');
-        assert.ok(covBody && covBody.innerHTML.includes('阿斯塔利亚 · 世界共创公约'), 'Official edition shows Covenant scroll before entering Workbench');
-        assert.ok(covBody && covBody.innerHTML.includes('喜欢这份内容的话，记得给我们的帖子和创意工坊版本点个心！这很重要！'), 'Covenant displays single-line heart reminder under author line');
-        assert.ok(covBody && covBody.innerHTML.includes('需要授权请来问我') && covBody.innerHTML.includes('未授权盗用'), 'Covenant scroll displays creator protection tip in corner');
-        let signBtn = cm.querySelector('[data-aw-cov-act="sign"]');
-        assert.strictEqual(signBtn.disabled, true, 'Sign button stays disabled until ALL clauses are manually checked');
-
-        for (let i = 0; i < 4; i++) {
-          const chk = cm.querySelector(`[data-aw-cov-chk="${i}"]`);
-          chk.checked = true;
-          chk.onchange({ stopPropagation() {} });
-        }
-        signBtn = cm.querySelector('[data-aw-cov-act="sign"]');
-        assert.ok(!signBtn.disabled, 'Sign button enables after all 4 clauses checked');
-        signBtn.onclick({ stopPropagation() {} });
-
-        const stage = cm.querySelector('.aw-curtain-stage');
-        assert.ok(stage && stage.innerHTML.includes('“你已经可以在我们的世界留下足迹，这里是你的第一个舞台。”') && stage.innerHTML.includes('“请带着爱去创作吧。”') && stage.innerHTML.includes('蛋黄鸟派') && stage.innerHTML.includes('鼠鼠剧终'), 'Curtain quotes the new dedication and credits both creators');
-        stage.onclick({ stopPropagation() {} });
-        setTimeout(() => {
-          try {
-            assert.ok(cm.querySelector('[data-aw-dev="save"]'), 'Workbench opens smoothly after Curtain reveal');
-            assert.strictEqual(JSON.parse(sbx.localStorage.getItem('__astaria_weather_prefs__')).covenantSigned, true, 'Covenant signature persisted');
-
-            // Verify workbench save + bindGlobal shows refresh reminder
-            const wbInp = cm.querySelector('[data-aw-dev-inp="name"]');
-            const bindChk = cm.querySelector('[data-aw-dev="bind-global"]');
-            bindChk.checked = true;
-            bindChk.onchange({ stopPropagation() {} });
-            wbInp.value = '朝露微光';
-            wbInp.oninput({ stopPropagation() {} });
-            cm.querySelector('[data-aw-dev="save"]').onclick({ stopPropagation() {} });
-            setTimeout(() => {
-              try {
-                const devForm = cm.querySelector('.aw-dev-form');
-                assert.ok(devForm && devForm.innerHTML.includes('刷新网页') && devForm.innerHTML.includes('重新读取'), 'Workbench save reminds user to refresh webpage to search newly added entry');
-                resolve();
-              } catch (e3) { reject(e3); }
-            }, 35);
-          } catch (e2) { reject(e2); }
-        }, 340);
+        assert.strictEqual(cm.getAttribute('data-aw-codex-domain'), 'weather');
+        assert.ok(cm.querySelector('[data-aw-cx="xsm-system"]'));
+        resolve();
       } catch (e1) { reject(e1); }
     }, 110);
   });
@@ -6380,7 +6303,7 @@ test('Literary weather cues and unrelated player actions do not gate encounters'
   assert.equal(catalog.byName['花雨试验'].periods, null);
 });
 
-test('Stage 4 public API supports floor fallback, region details, token previews, and authoring', () => withChatTransactionFixture(async ({ a, state }) => {
+test('Stage 4 public API supports floor fallback, region details, token previews, and read-only domain metadata', () => withChatTransactionFixture(async ({ a, state }) => {
   const api = state.api;
   const saved = api.store.getFloorSnapshot(1);
   const before = JSON.stringify(a);
@@ -6399,9 +6322,16 @@ test('Stage 4 public API supports floor fallback, region details, token previews
   assert.ok(api.codex.estimateCreatureFeedTokens([entry.codexId]) > 0);
   assert.equal(api.codex.estimateCreatureFeedTokens(['missing']), 0);
   const meta = api.authoring.getDomainMeta('weather');
-  assert.ok(Object.isFrozen(meta.DEV_TIER_META));
-  assert.ok(meta.createDefaultDevForm());
-  assert.ok(meta.buildAuthoringGuideText().length > 0);
+  assert.ok(Object.isFrozen(meta) && Object.isFrozen(meta.capabilities));
+  assert.deepStrictEqual(meta.capabilities, ['codexPage']);
+  assert.equal(meta.entryPrefix, '[DLC][天气]');
+  assert.equal(api.authoring.normalizeCreatureRarity('少见'), '偶见');
+  assert.equal(api.environment.biomeLexResolve('森林'), 'forest');
+  assert.deepStrictEqual(api.environment.biomeLexScan('森林'), ['forest']);
+  const inspector = api.debug.getSystemInspector();
+  assert.ok(Object.isFrozen(inspector) && Object.isFrozen(inspector.sections));
+  assert.deepStrictEqual([...new Set(inspector.sections.map(section => section.stage))], ['In', 'Decide', 'Out']);
+  assert.equal(JSON.stringify(a), before, 'read-only inspection does not alter chat variables');
   assert.equal(api.cdn.getVersionState().sameVersion, true);
 }));
 
@@ -6847,23 +6777,27 @@ test('E2 phenomenon text gates meet exact slot boundaries and replace empty-book
   assert.deepEqual(evaluatePhenology(ecologyFixture('诺斯加德-白港'),[],null,{all:[entry]}).entries.map(e=>e.id),[entry.id]);
 });
 
-test('E2 authoring draft, manifest round-trip and actual custom slot budgets', () => {
-  const {createAuthoringRegistry,readDomainManifests}=require('../src/authoringRegistry');
+test('E2 runtime gates, manifest ingestion and actual custom slot budgets', () => {
+  const { createManifestDomain, readDomainManifests } = require('../src/authoringRegistry');
   const {createInjectionRegistry}=require('../src/injectionRegistry');
   const {estimateTextTokens}=require('../src/bridge');
-  const registry=createAuthoringRegistry({},()=>{},()=>ecologyFixture('奥古斯提姆帝国'),()=>null);
-  const live=registry.evaluateDraftLive('weather',{name:'试算',rule:{tier:'region'}});
-  assert.ok(live.probPct>0);
-  assert.equal(live.heatmap.length,13);
-  assert.ok(live.heatmap.every(row=>row.seasons.length===4));
-  const creature=registry.evaluateDraftLive('creature',{name:'样例',fields:{真名:'样例',体型:'5米'},rule:{sizeClass:'tiny'}});
-  assert.equal(creature.entry.sizeClass,'tiny');
-  assert.ok(!creature.entry.body.includes('astaria-creature-rules'));
+  const loreCatalog = parseLoreEntries([{ comment: '[DLC][天气][试算]', content: '自然天象-试算:\n  景象: 晴空。\n  常见地带: 全大陆' }]);
+  const snap = ecologyFixture('奥古斯提姆帝国', { loreCatalog });
+  assert.ok(evaluateEntryRadar(loreCatalog.byName['试算'], snap).probPct > 0);
+  const [creature] = parseCreatureEntries([{
+    comment: '[DLC][魔物][样例]', content: '真名: 样例\n体型: 5米\n<%# astaria-creature-rules:v1 {"sizeClass":"tiny"} %>'
+  }]);
+  assert.equal(creature.sizeClass, 'tiny');
+  assert.ok(!creature.body.includes('astaria-creature-rules'));
   const m={id:'custom_flora',label:'植物',entryPrefix:'[DLC][植物]',fields:[{key:'外观',type:'textarea',injectOnHere:true}]};
-  registry.registerAdapter(m.id,m);
-  const exported=registry.exportWorldbook(m.id,[{name:'样例',fields:{外观:'绿叶'}}],m);
-  assert.equal(readDomainManifests(Object.values(exported.entries)).size,1);
-  assert.equal(registry.importWorldbook(m.id,JSON.stringify(exported)).entries[0].name,'样例');
+  const rows = [
+    { uid: 0, disable: true, comment: '[DLC][系统定义][植物]', content: `<%# astaria-domain-manifest:v1 ${JSON.stringify(m)} %>` },
+    { uid: 1, comment: '[DLC][植物][样例]', content: '外观: 绿叶' }
+  ];
+  const definitions = readDomainManifests(rows);
+  assert.equal(definitions.size, 1);
+  const entries = createManifestDomain(definitions.get(m.id)).worldbook.parseEntries(rows);
+  assert.deepStrictEqual(entries.map(e => [e.name, e.fields['外观']]), [['样例', '绿叶']]);
   const slots=createInjectionRegistry(),remove=slots.registerSummarySlot();
   const render=(n,pure=false)=>slots.renderAll({pureChassisMode:pure},null,Object.fromEntries(Array.from({length:n},(_,i)=>['d'+i,{customSummary:'绿'.repeat(1000)}])),estimateTextTokens);
   const single = render(1);

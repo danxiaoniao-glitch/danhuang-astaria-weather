@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { parseLoreEntries, expandWorldbookPackRows, loreScannerEvaluateEphemeris, scanActiveWorldbooks } = require('../src/loreScanner');
+const { parseLoreEntries, getLoreAuthorSource, expandWorldbookPackRows, loreScannerEvaluateEphemeris, scanActiveWorldbooks } = require('../src/loreScanner');
 const { buildRegionSpecialPlan, buildLocalSurprisePlan, evaluateRegionCandidates, evaluateEntryRadar, extractChasedPhenomena, computeWorldWeather, matchEntryCondition } = require('../src/engine');
 const { resolveLocation, REGIONS } = require('../src/regions');
 const { buildPromptText, buildCompactSnapshot } = require('../src/bridge');
@@ -22,7 +22,6 @@ const { createCreatureDomain } = require('../src/creaturePool');
 const { replayCreatureJournal } = require('../src/creatureJournal');
 const { parseW3ResourceEntries, createMaterialDomain } = require('../src/floraMaterialPool');
 const { recordCodexFromSnapshot } = require('../src/memoStorage');
-const { savePhenomenonToWorldbook } = require('../src/devEditor');
 const { distillBrief } = require('../src/textFloat');
 const { BUILT_IN_CHANGELOG_V155 } = require('../src/ui/map/mapChangelogModal');
 const { createMapVeilAndFx } = require('../src/ui/map/mapVeilAndFx');
@@ -269,26 +268,25 @@ test('hand-written volumes support CRLF, local metadata, disable, and cache inva
   assert.equal(changed.byName.停用风物.disabled, true);
 });
 
-test('saving a plain draft updates a workshop-tagged entry without renaming it or appending a duplicate',async()=>{
-  const title='[DLC][植物][测试株]';
-  const tagged=`[WS] [工坊] ${title}`;
-  const sameNameMaterial={uid:31,comment:'[WS][DLC][材料][测试株]',content:'不改'};
-  let rows=[{uid:23,comment:tagged,content:'旧正文',enabled:false},sameNameMaterial];
-  let writes=0;
-  const host={getWorldbook:()=>rows,createOrReplaceWorldbook:(_name,newRows)=>{writes++;rows=newRows;}};
-  const save=()=>savePhenomenonToWorldbook(host,{targetBook:'工坊书',name:'测试株'},()=>({name:title,comment:title,content:'新正文'}));
-  const updated=await save();
-  assert.equal(updated.ok,true);
-  assert.equal(updated.replaced,true);
-  assert.equal(rows.length,2);
-  assert.equal(rows[0].uid,23);
-  assert.equal(rows[0].comment,tagged);
-  assert.equal(rows[0].content,'新正文');
-  assert.equal(rows[0].enabled,false);
-  assert.deepEqual(rows[1],sameNameMaterial);
-  rows=[...rows,{uid:43,comment:`[WS]${title}`,content:'另一个副本'}];
-  assert.equal((await save()).ok,false);
-  assert.equal(writes,1);
+test('workshop namesakes retain separate plant and material identities, source titles and images', () => {
+  const rows = ['植物', '材料'].map((kind, i) => ({
+    uid: 23 + i, comment: `[WS] [工坊] [DLC][${kind}][测试株] v1.0`,
+    content: `背后的故事: ${kind}手记\n测试株:\n  ${kind}分类: 测试\n  出现大区: 悲鸣沼泽\n  图鉴配图: https://example.org/${i}.webp\n  特性与用途: ${kind}用途`
+  }));
+  const before = structuredClone(rows);
+  const { plants, materials } = parseW3ResourceEntries(rows);
+  assert.equal(plants.length, 1);
+  assert.equal(materials.length, 1);
+  assert.notEqual(plants[0].sourceKey, materials[0].sourceKey);
+  for (const [i, entry] of [plants[0], materials[0]].entries()) {
+    const source = getLoreAuthorSource(entry);
+    assert.equal(entry.name, '测试株');
+    assert.equal(entry.imageUrl, `https://example.org/${i}.webp`);
+    assert.equal(source.uid, before[i].uid);
+    assert.equal(source.comment, before[i].comment);
+    assert.equal(source.content, before[i].content);
+  }
+  assert.deepEqual(rows, before);
 });
 
 const stageBPackPath = process.env.AW_REAL_PACK || 'F:/hermescache/hermes-workspace/data/received_files/[DLC][拓展][世界] v2.0.0 -总集.json';
@@ -384,7 +382,7 @@ test('Stage B: active book text overrides sanctuary and climate/compound prompts
 });
 
 const converterPath = process.env.AW_PACK_CONVERTER || path.resolve(__dirname, '..', '..', 'sideria_bridge_full_pack', 'received_files', '1796604394547_阿斯塔利亚 · 世界书5合1互转工具.html');
-test('official HTML converter: five domain DTOs, compatibility and byte-bounded workbench save', { skip: !fs.existsSync(converterPath) && 'HTML converter unavailable; set AW_PACK_CONVERTER' }, async () => {
+test('official HTML converter: five domain DTOs, compatibility and byte-bounded block expansion', { skip: !fs.existsSync(converterPath) && 'HTML converter unavailable; set AW_PACK_CONVERTER' }, async () => {
   const html = fs.readFileSync(converterPath, 'utf8');
   const core = html.match(/<script id="worldbook-core">([\s\S]*?)<\/script>/u)[1];
   const tool = vm.runInNewContext(`${core}\ncreateWorldbookTools()`);
@@ -417,16 +415,17 @@ test('official HTML converter: five domain DTOs, compatibility and byte-bounded 
   assert.strictEqual(require('../package.json').version, SCRIPT_VERSION);
   const candidate = virtual.find(r => r._isPackedBlock && r.comment === '[DLC][天气][夜之眼]');
   const source = packedRows.find(r => r.uid === candidate._packContainerUid);
-  let saved;
-  const host = { getWorldbook: async () => packedRows, createOrReplaceWorldbook: async (_name, next) => { saved = next; } };
-  const nextContent = candidate.content.replace(/景象: [^\n]+/u, '景象: 原位保存回归标记。');
-  const result = await savePhenomenonToWorldbook(host, { targetBook: '试验书', name: '夜之眼', sourceEntry: candidate }, () => ({ comment: candidate.comment, content: nextContent }));
-  assert.equal(result.ok, true);
-  const updated = saved.find(r => r.uid === source.uid);
-  const nextBlock = expandWorldbookPackRows(saved).find(r => r.comment === candidate.comment);
-  assert.equal(updated.content.slice(0, candidate._packHeaderEnd), source.content.slice(0, candidate._packHeaderEnd));
-  assert.equal(updated.content.slice(nextBlock._packBodyEnd), source.content.slice(candidate._packBodyEnd));
+  const { _packHeaderEnd: start, _packBodyEnd: end } = candidate;
+  const body = source.content.slice(start, end);
+  const changed = body.replace(/景象: [^\n]+/u, '景象: 分块边界回归标记。');
+  assert.notEqual(changed, body);
+  const updated = { ...source, content: source.content.slice(0, start) + changed + source.content.slice(end) };
+  const next = expandWorldbookPackRows(packedRows.map(row => row === source ? updated : row));
+  const nextBlock = next.find(r => r.uid === candidate.uid);
+  assert.equal(updated.content.slice(0, nextBlock._packHeaderEnd), source.content.slice(0, start));
+  assert.equal(updated.content.slice(nextBlock._packBodyEnd), source.content.slice(end));
   assert.deepEqual(nextBlock._packMetadata.map(x => x.line), candidate._packMetadata.map(x => x.line));
-  assert.equal(nextBlock.content, nextContent);
+  assert.deepEqual(next.map(r => [r.comment, r.content]), virtual.map(r => [r.comment,
+    r === candidate ? r.content.replace(/景象: [^\n]+/u, '景象: 分块边界回归标记。') : r.content]));
   assert.deepEqual(expandWorldbookPackRows([{ comment: '[DLC][总集][天气]', disable: true, content: source.content }]), []);
 });

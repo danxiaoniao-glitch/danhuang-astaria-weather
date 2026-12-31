@@ -16,7 +16,6 @@ const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互
 const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
 
 const {
-  CUSTOM_DOMAIN_FIELD_SLOTS,
   awLoreGetActiveCodexCache,
   awLoreCodexCacheSignature,
   awLoreGetCodexCache,
@@ -28,7 +27,6 @@ const {
   awLoreCachedEvaluatedState,
   awLoreCachedPoolPolicy,
   awLoreCachedDomainState,
-  inferCustomFieldSlot,
   resolveCustomManifestLayout,
   renderCustomDomainArticleHtml
 } = require('./loreDomainCacheUnit');
@@ -427,13 +425,6 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
   flushMeta();
   return h;
 }
-
-
-const CUSTOM_DOMAIN_LAYOUT_PRESETS = [
-  ['parchment-journal', '羊皮纸双栏手账'],
-  ['field-archive', '紧凑田野图鉴'],
-  ['compact-cards', '简洁条列']
-];
 
 
 function extractLoreFragmentList(rawContent, entryName, fallbackSummary, entryOrOpts) {
@@ -1274,7 +1265,6 @@ function renderCodexDetailCard(spec) {
   const rootAttrs = s.rootAttrs ? ` ${String(s.rootAttrs).trim()}` : '';
   const iconHtml = s.iconHtml || '';
   const titleHtml = s.titleHtml || '';
-  const editBtnHtml = s.editBtnHtml || '';
   const tagPillsHtml = s.tagPillsHtml || '';
   const maskActionsHtml = s.maskActionsHtml || '';
   const cueBtnHtml = s.cueBtnHtml || '';
@@ -1312,7 +1302,6 @@ function renderCodexDetailCard(spec) {
   return `<${rootTag} class="${esc(rootClass)}" data-aw-codex-detail-card="1"${rootAttrs}>`
     + `<div class="aw-card-head aw-codex-detail-head" data-aw-detail-slot="head">`
     + `<div class="aw-codex-detail-title-wrap" style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap">${iconHtml}${titleHtml}</div>`
-    + (editBtnHtml ? `<div class="aw-codex-detail-head-tools" style="display:inline-flex;align-items:center;gap:4px">${editBtnHtml}</div>` : '')
     + `</div>`
     + `<div class="aw-chip-row aw-codex-detail-chips" data-aw-detail-slot="chips">`
     + `${tagPillsHtml}${maskActionsHtml}${cueBtnHtml}${extraChipHtml}${policyBarHtml}`
@@ -1351,9 +1340,6 @@ module.exports = {
   formatResourceFragmentSections,
   renderCodexDetailCard,
   bindCodexDetailActions,
-  CUSTOM_DOMAIN_FIELD_SLOTS,
-  CUSTOM_DOMAIN_LAYOUT_PRESETS,
-  inferCustomFieldSlot,
   resolveCustomManifestLayout,
   renderCustomDomainArticleHtml
 };

@@ -16,8 +16,6 @@ const {
 const { createInjectionRegistry, BOOK_INJECTION_SLOT, BOOK_SHOP_SLOT } = require('../src/injectionRegistry');
 const { createDomainRegistry } = require('../src/domainRegistry');
 const { inspectWorldbookCompatibility, evaluateUpdateState } = require('../src/versioning');
-const { listAvailableWorldbooks } = require('../src/devEditor');
-const { createAuthoringRegistry } = require('../src/authoringRegistry');
 const { poolAdmResolve, poolAdmGuaranteedMode } = require('../src/poolAdmission');
 const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
 const { evaluatePhenology } = require('../src/phenology');
@@ -179,18 +177,11 @@ test('Block 1A: merged worldbook mode detects 6 EJS slots in 世界的世界书.
   assert.equal(okWhenDomainDisabled.ok, true);
   assert.equal(okWhenDomainDisabled.mode, 'merged');
 
-  // DevEditor and AuthoringRegistry exclude merged EJS slots and both bridge book names
-  const availBooks = await listAvailableWorldbooks({
-    getWorldbookNames: () => ['世界的世界书', BRIDGE_BOOK_NAME, LEGACY_BRIDGE_BOOK_NAME]
-  });
-  assert.deepEqual(availBooks, ['世界的世界书']);
-
-  const auth = createAuthoringRegistry(host);
-  const weatherDom = createWeatherDomain();
-  auth.registerAdapter('weather', weatherDom.authoring);
-  const importedWeather = await auth.importWorldbook('weather', mainRows);
-  assert.ok(Array.isArray(importedWeather.entries) && importedWeather.entries.length >= 80);
-  assert.equal(importedWeather.entries.some(item => String(item.name || item.comment || '').includes('前端同步注入') || String(item.name || item.comment || '').includes('随机灾厄调度器')), false);
+  // Merged management slots must not become weather candidates.
+  const weather = createWeatherDomain().worldbook.parseEntries(mainRows);
+  assert.ok(weather.all.length >= 80);
+  assert.equal(weather.all.some(item => /前端同步注入|随机灾厄调度器/.test(item.name)), false);
+  assert.equal(weather.sourceList.some(isBridgeEntry), false);
 });
 
 test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利亚同步; cold start is strictly read-only; explicit manual bind/unbind & UI prompts distinguish all 5 states', async () => {

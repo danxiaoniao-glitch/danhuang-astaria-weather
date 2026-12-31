@@ -498,6 +498,24 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
 }
 
 const loreAuthorSources=new WeakMap();
+
+// Keep only compiler evidence, not a second copy of the author's rule or source text.
+// Expanded rows may be consumed by more than one parser. Frozen entries retain raw identity.
+const loreCompilationFacts = new WeakMap();
+function rememberLoreCompilation(raw, domain, dossier, legacy, natural, diagnostics) {
+  const facts = loreCompilationFacts.get(raw) || new Map();
+  facts.set(domain, Object.freeze({
+    dossier: Object.keys(dossier?.sourceMap || {}).length > 0 || Boolean(natural?.ir?.items.some(item => item.dossier)),
+    legacy: Object.keys(legacy || {}).length > 0,
+    natural: Boolean(natural?.split?.hasNatural && natural.ir.items.some(item => !item.dossier)),
+    error: Boolean(dossier?.hasErrors || natural?.hasErrors),
+    overrides: (diagnostics || []).filter(row => row.code === 'LEGACY_BLOCK_OVERRIDDEN').length
+  }));
+  loreCompilationFacts.set(raw, facts);
+}
+function getLoreCompilation(entry, domain) {
+  return loreCompilationFacts.get(getLoreAuthorSource(entry))?.get(domain);
+}
 function rememberLoreAuthorSource(entry,raw){loreAuthorSources.set(entry,raw);return entry;}
 function getLoreAuthorSource(entry){return loreAuthorSources.get(entry);}
 function readLoreDossier(body, domain, name, naturalSplit) {
@@ -1057,6 +1075,7 @@ function parseLoreEntries(rawEntries, opts) {
     if (!byName[name] || (byName[name].disabled && !rec.disabled)) {
       byName[name] = rec;
     }
+    rememberLoreCompilation(raw, 'weather', w3Entity?.xsm, legacy, natural, mergedDiagnostics);
     items.push(rememberLoreAuthorSource(rec,raw));
   }
 
@@ -1286,7 +1305,8 @@ module.exports = {
   CELESTIAL_NAMES,
   MANA_NAMES,
   DEFAULT_WEATHER_BRACKET,
-  extractField, parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
+  parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
+  rememberLoreCompilation,getLoreCompilation,
   rememberLoreAuthorSource,getLoreAuthorSource,
   stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadDossier, getW3DossierCacheStats, resetW3DossierCacheStats, w3ReadEntity, normalizeMacroCategory, loreCreatureMacroCategory,
   parseLoreEntries, expandWorldbookPackRows, loreScannerAliases,

@@ -510,7 +510,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   registry, occultEnabled = false, occultRelevant = false, resolveNarrativeAccess, estimateTokens, passiveBudget = 600,
   activeBudget = 600, pureChassis = false, quota = {}, cooldownKeys = [], renderMonster,
   renderCreatureSlot, plantNear = [], plantFar = '', ambientText = '',
-  audit = false, cooldownRemaining = {}, ...window } = {}) {
+  audit = false, cooldownRemaining = {}, inspection, ...window } = {}) {
   const empty = () => w3Freeze({ text: '', tokens: 0, deliveredCueKeys: [], greenLightKeys: [], resourceKeys: [], guaranteedKeys: [], receipts:[], creatureLines:[],
     breakdown: Object.fromEntries(['greenLight', 'resources', 'occultAnchor', 'requestedCue'].map(k => [k, { chars: 0, tokens: 0 }])) });
   if (pureChassis || typeof estimateTokens !== 'function') return empty();
@@ -519,6 +519,8 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   const used = new Set(normOccupied);
   const cooled = new Set(cooldownKeys);
   const counts = Object.create(null);
+  const rejected = inspection && Object.create(null);
+  const totalCap = quota.greenLightMaxTotal ?? 4;
   const domainPolicy = ref => w3DomainMetadata(registry, ref.domain, ref.subkind);
   const category = ref => domainPolicy(ref).quotaBucket || ref.domain;
   const capFor = ref => { const policy = domainPolicy(ref); return Math.min(policy.hardCap ?? Infinity, quota[policy.capKey] ?? policy.cap ?? Infinity); };
@@ -658,6 +660,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   // Guaranteed scene resources take precedence over a cue for the same species.
   const resourceRows = w3ResourceLines(resources, { occultEnabled, registry }, used, skip);
   const sceneKeys = new Set(resourceRows.filter(row => row.guaranteed).map(row => row.card.key));
+  let activeCost = 0;
   for (const cue of w3Array(cues)) {
     const member = index?.getEntry(cue);
     if (member && domainPolicy(member.ref).manualCue === false) continue;
@@ -690,12 +693,14 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
       ? `【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。${unlockClause}${question ? `问题：${question}` : ''}${directive ? ` 引导要求：${directive}` : ''}`
       : '';
     const combined = questionLine ? `${line}\n${questionLine}` : line;
-    if (cost({ active:[...active,routed(combined, cueSlot)], passive:[], resources:[] }, nextAnchor) > activeBudget) {
+    const nextCost = cost({ active:[...active,routed(combined, cueSlot)], passive:[], resources:[] }, nextAnchor);
+    if (nextCost > activeBudget) {
       skip?.(card, card.ref, '主动投递 Token预算截断');
       continue;
     }
     deliver?.(card, card.ref, questionLine ? 'silent_ask' : 'manual_cue',
       questionLine ? '玩家「问正文」静默提问排入' : '玩家「告诉正文」主动排入', combined, cueSlot);
+    activeCost = nextCost;
     active.push(routed(combined, cueSlot)); used.add(card.key); anchor = nextAnchor;
     deliveredCueKeys.push(cue.key || card.key); deliveredCueRefs.push(card.key);
     receipts.push({key:cue.key||card.key,ref:card.ref,kind:'cue',slotId:cueSlot,deliveryId:cue.deliveryId});
@@ -732,9 +737,19 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   for (const hit of hits) {
     const clue = observed ? { ...identify(hit.entry, hit.ref), term: hit.term, floor: hit.floor, source: hit.source, status: 'delivered' } : null;
     if (clue) observed.greenLightHits.push(clue);
-    const block = reason => { if (clue) Object.assign(clue, { status: 'skipped', reason }); skip?.(hit.entry, hit.ref, reason); };
-    if (greenLightKeys.length >= (quota.greenLightMaxTotal ?? 4)) {
-      if (!observed) break;
+    const block = reason => {
+      if (rejected) {
+        const key = typeof reason === 'string' && reason.startsWith('冷却中') ? '冷却中' : reason;
+        if (typeof key === 'string') rejected[key] = (rejected[key] || 0) + 1;
+      }
+      if (clue) Object.assign(clue, { status: 'skipped', reason });
+      skip?.(hit.entry, hit.ref, reason);
+    };
+    if (greenLightKeys.length >= totalCap) {
+      if (!observed) {
+        if (rejected) rejected['达到总上限'] = hits.length - hits.indexOf(hit);
+        break;
+      }
       block('达到总上限'); continue;
     }
     const policy = domainPolicy(hit.ref);
@@ -780,6 +795,16 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
   anchor ||= passiveAnchor;
   const wire = render({ active, passive, resources: resourceLines }, anchor, creatureLines);
   const { creatureText, creatureTextRaw, sharedRule, slotTexts, material } = wire;
+  if (inspection) {
+    const limits = Object.create(null);
+    for (const ref of [{domain:'creature', subkind:'monster'}, {domain:'creature', subkind:'plant'},
+      {domain:'material'}, {domain:'book'}, {domain:'weather'}, {domain:'phenology'}]) {
+      if (domainPolicy(ref)) limits[category(ref)] = capFor(ref);
+    }
+    inspection.wake = { counts, limits, totalCap, rejected, passiveBudget, activeBudget, activeCost,
+      buckets: new Map(receipts.filter(r => r.kind !== 'cue').map(r => [r.key,category(r.ref)])),
+      passiveCost: slotCost(wire) - baseline, proposed: greenLightKeys.length };
+  }
   // Scene projection is not a discovery receipt. Attach it only after pricing every passive/cue candidate.
   const text = !ambientText ? wire.text : wire.text
     ? wire.text.replace('<world_materials>', () => `<world_materials>\n${ambientText}`)

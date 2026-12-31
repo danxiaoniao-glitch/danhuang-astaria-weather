@@ -102,7 +102,7 @@ function weatherEffectOf(special) {
   return normalizeWeatherEffects(weatherSpecOf(source).effects);
 }
 
-function weatherBuildImpact(special, local, globalPhenomena, cel) {
+function weatherBuildImpact(special, local, globalPhenomena, cel, inspection) {
   const axisDeltas={}, weatherEffects=[];
   let weatherSafetyDelta=0;
   const seen=new Set();
@@ -113,7 +113,10 @@ function weatherBuildImpact(special, local, globalPhenomena, cel) {
     const effect=weatherEffectOf(hit)||{};
     const disasterTier=effect.disasterTier??(weatherIsActiveDisaster(hit)?'L2':undefined);
     const fallback={L1:-10,L2:-22,L3:-38}[disasterTier];
-    weatherSafetyDelta+=effect.safetyDelta??fallback??(hit.kind==='grace'?8:0);
+    const safety = effect.safetyDelta ?? fallback ?? (hit.kind === 'grace' ? 8 : 0);
+    weatherSafetyDelta += safety;
+    if (inspection) inspection.impacts.push({ source: hit === special ? 'macro' : hit === local ? 'local' : 'global',
+      disasterTier, safety, delta: effect.axisDeltas, pulses: effect.slotPulses });
       for(const [key,axis] of [['temp','temperature'],['moist','moisture'],['magic','mana']]){
       const delta=effect.axisDeltas?.[key];
       if(Number.isFinite(delta))axisDeltas[axis]=(axisDeltas[axis]||0)+delta;
@@ -165,8 +168,8 @@ function resolvePhenomenonBaseOverride(special, base, dt, cel) {
 /**
  * Determine base weather label & icon category from simulated axes, region traits, time, and calendar.
  */
-function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowAllTags) {
-  if (!entry || entry.disabled || locInfo?.isolatedSky) return false;
+function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowAllTags, failures) {
+  if (!entry || entry.disabled || locInfo?.isolatedSky) return weatherPlanReject(failures, 'conditions');
 
   // Eternal night & arctic white-night guards
   const isWhiteNight = Boolean(
@@ -176,54 +179,54 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   );
   const isDarkSky = !isWhiteNight && (dt.periodId === 'night' || cel.eternalNight);
   const rule = weatherSpecOf(entry);
-  if (isWhiteNight && (entry.tier === 'celestial' || entry.periods?.join(',') === 'night' || rule.time?.periods?.join(',') === 'night')) return false;
+  if (isWhiteNight && (entry.tier === 'celestial' || entry.periods?.join(',') === 'night' || rule.time?.periods?.join(',') === 'night')) return weatherPlanReject(failures, 'sky');
   const globalFixed = rule.pool?.channel === 'global_fixed';
   const sid=locInfo?.geoScopeSubRegionId !== undefined ? locInfo.geoScopeSubRegionId : locInfo?.subRegionId;
   const disjointGeo=Boolean(entry.v2GeoScope);
-  if (!globalFixed && (disjointGeo ? !poolAdmMatchGeo(entry.v2GeoScope,{...locInfo,regionId:region.id,subRegionId:sid}) : !effGeoMatchesScope(entry.geoScope,region.id,sid))) return false;
+  if (!globalFixed && (disjointGeo ? !poolAdmMatchGeo(entry.v2GeoScope,{...locInfo,regionId:region.id,subRegionId:sid}) : !effGeoMatchesScope(entry.geoScope,region.id,sid))) return weatherPlanReject(failures, 'geo');
   const legacy=getEffectiveGeo().legacyGeoRedirects,geo=rule.geo;
   const hasLegacy=ids=>ids?.some(id=>Object.hasOwn(legacy,id));
   const patchedGeo=geo&&(hasLegacy(geo.allowedRegions)||hasLegacy(geo.regionOrMicroTags?.regionIds))?{...geo,
     ...(hasLegacy(geo.allowedRegions)?{allowedRegions:effGeoMatchesScope(effGeoResolveScope({regionIds:geo.allowedRegions}),region.id,sid)?[region.id]:[]}:{}),
     ...(hasLegacy(geo.regionOrMicroTags?.regionIds)?{regionOrMicroTags:{...geo.regionOrMicroTags,regionIds:effGeoMatchesScope(effGeoResolveScope({regionIds:geo.regionOrMicroTags.regionIds}),region.id,sid)?[region.id]:[]}}:{})}:geo;
   if (!globalFixed && !matchWeatherRule(patchedGeo!==geo?{...rule,geo:patchedGeo}:rule, { region:effGeoRegionForSite(region,locInfo?.subRegion),dt,base,axes,cel,locInfo,white:isWhiteNight,dark:isDarkSky,disjointGeo,
-    celsius:rule.axes?.celsius ? environmentCelsius({temperature:axes.effectiveTemp},locInfo || {regionId:region.id},dt).celsius : undefined })) return false;
+    celsius:rule.axes?.celsius ? environmentCelsius({temperature:axes.effectiveTemp},locInfo || {regionId:region.id},dt).celsius : undefined })) return weatherPlanReject(failures, 'conditions');
   if (globalFixed) return true;
 
   // Region check
   if (!disjointGeo && entry.regionIds && entry.regionIds.length > 0) {
-    if (!entry.regionIds.includes(region.id)) return false;
+    if (!entry.regionIds.includes(region.id)) return weatherPlanReject(failures, 'geo');
   }
 
   // Sub-region check (when lorebook entry targets specific sub-regions within this macro-region)
   if (!disjointGeo && !entry.geoScope && entry.subRegionIds && entry.subRegionIds.length > 0 && locInfo && locInfo.subRegionId) {
     const regSubs = (region.subRegions || []).map(sr => sr.id);
     const targetedInReg = entry.subRegionIds.filter(sid => regSubs.includes(sid));
-    if (targetedInReg.length > 0 && !targetedInReg.includes(locInfo.subRegionId)) return false;
+    if (targetedInReg.length > 0 && !targetedInReg.includes(locInfo.subRegionId)) return weatherPlanReject(failures, 'geo');
   }
 
   // Month check
   const months = rule.time?.regionMonthOverrides?.[region.id] ?? entry.months;
-  if (!matchMonthSet(dt.month, months)) return false;
+  if (!matchMonthSet(dt.month, months)) return weatherPlanReject(failures, 'time');
 
   // Eternal night does not make daytime-only entries valid; it only keeps night-window entries eligible.
   const periods = rule.time?.periods ?? rule.time?.allowedPeriods ?? entry.periods;
-  if (cel.eternalNight && Array.isArray(periods) && periods.length && !periods.includes('all') && !periods.includes('night')) return false;
-  if (!matchPeriodSet(dt.periodId, periods, { eternalNight: Boolean(cel.eternalNight) && !Object.hasOwn(rule.time || {}, 'allowedPeriods') })) return false;
+  if (cel.eternalNight && Array.isArray(periods) && periods.length && !periods.includes('all') && !periods.includes('night')) return weatherPlanReject(failures, 'time');
+  if (!matchPeriodSet(dt.periodId, periods, { eternalNight: Boolean(cel.eternalNight) && !Object.hasOwn(rule.time || {}, 'allowedPeriods') })) return weatherPlanReject(failures, 'time');
 
   const envelope = resolveEntryConditionEnvelope(entry, { region, dt, cel, base, allowAllTags });
   if (!matchClosedRange(axes.effectiveTemp, envelope.tempRange)
       || !matchClosedRange(axes.effectiveMoist, envelope.moistRange)
-      || !matchClosedRange(axes.effectiveMagic, envelope.magicRange)) return false;
+      || !matchClosedRange(axes.effectiveMagic, envelope.magicRange)) return weatherPlanReject(failures, 'axes');
 
   // General condition check
   if (!allowAllTags) {
     const cond = entry.weatherCondition;
-    if (cond === 'clear' && base.kind !== 'clear') return false;
-    if (cond === 'clear_cold' && (base.kind !== 'clear')) return false;
-    if (cond === 'rain' && base.kind !== 'rain' && base.kind !== 'rain_light' && base.kind !== 'storm') return false;
-    if (cond === 'storm' && base.kind !== 'storm') return false;
-    if (cond === 'wind' && base.kind !== 'wind' && (base.kind !== 'clear' || axes.effectiveMoist === envelope.moistRange[1])) return false;
+    if (cond === 'clear' && base.kind !== 'clear') return weatherPlanReject(failures, 'base');
+    if (cond === 'clear_cold' && (base.kind !== 'clear')) return weatherPlanReject(failures, 'base');
+    if (cond === 'rain' && base.kind !== 'rain' && base.kind !== 'rain_light' && base.kind !== 'storm') return weatherPlanReject(failures, 'base');
+    if (cond === 'storm' && base.kind !== 'storm') return weatherPlanReject(failures, 'base');
+    if (cond === 'wind' && base.kind !== 'wind' && (base.kind !== 'clear' || axes.effectiveMoist === envelope.moistRange[1])) return weatherPlanReject(failures, 'base');
   }
 
   return true;
@@ -536,7 +539,7 @@ function computeWorldWeather(params) {
     chasePins = [],
     msgId = null,
     mageBias = null,
-    extension, auditInjection = false
+    extension, inspection, auditInjection = false
   } = params || {};
   const specialEnabled = weatherSpecialsEnabled(params);
   const planOpts = { frequency: params?.frequency ?? params?.turnCtx?.frequency };
@@ -545,10 +548,10 @@ function computeWorldWeather(params) {
   const parsed=timing.time;
   const sanctuaryConfig = extension?.getEnvironmentText?.()?.sanctuary ?? loreCatalog?.environmentText?.sanctuary;
   const locInfo = location ? (location.sanctuary && sanctuaryConfig ? { ...location, sanctuary: applySanctuaryText(location.sanctuary, sanctuaryConfig) } : location)
-    : resolveLocation(worldLocation, { customLandmarks, sanctuaryConfig });
+    : resolveLocation(worldLocation, { customLandmarks, sanctuaryConfig, inspection });
   const currentRuleLocation = locInfo.explicitSubRegionId ? locInfo : {...locInfo,geoScopeSubRegionId:null};
   const normPrevLocation = weatherNormalizeTransitionSite(previousLocation, customLandmarks, sanctuaryConfig);
-  const playerPlanOpts = { ...planOpts, previousLocation: normPrevLocation, currentLocation: locInfo, recentWeatherFloors };
+  const playerPlanOpts = { ...planOpts, previousLocation: normPrevLocation, currentLocation: locInfo, recentWeatherFloors, inspection };
   const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
   const cel = getCelestialState(parsed, envSiteCelestialOpts(locInfo,eternalNight));
   const chasedSet = new Set(Array.isArray(chasedNames) ? chasedNames.map(String) : []);
@@ -595,7 +598,7 @@ function computeWorldWeather(params) {
     magic: Math.max(-35, Math.min(35, Number(manualBias.magic) || 0))
   };
   const hasMageBias = effectiveMageBias.temp !== 0 || effectiveMageBias.moist !== 0 || effectiveMageBias.magic !== 0;
-  const rawFrame = computeRawContinentalEnvironment({ seed, ...timing, location: locInfo, statData, eternalOverride, mageBias: effectiveMageBias, extension });
+  const rawFrame = computeRawContinentalEnvironment({ seed, ...timing, location: locInfo, statData, eternalOverride, mageBias: effectiveMageBias, extension, inspection });
 
   // 1. Compute all effective macro-regions using sub-region ground truth (active player sub-region for current region, primary capital sub-region otherwise)
   const regions = {};
@@ -791,12 +794,21 @@ function computeWorldWeather(params) {
     subRegionWeather: Object.fromEntries(rawRegion.subRegions.map(sr => [sr.id, sr.rawBase])) });
   const special=(currentSubRegion||curRegState).special;
   weatherBindHitReferences([special, localSurprise, ...globalPhenomena], loreCatalog);
-  const impact=weatherBuildImpact(special,localSurprise,globalPhenomena,cel);
+  if (inspection) {
+    inspection.base = rawView.weather?.kind;
+    inspection.macroKind = special?.kind;
+    inspection.localKind = hit?.kind;
+    inspection.macroBase = currentRegion.base?.kind;
+    inspection.localOverride = localSurprise?.overridesBase;
+    inspection.localBlocked = weatherIsActiveDisaster(special) ? '灾厄占位' : locInfo.isolatedSky ? '独立天幕'
+      : locInfo.sanctuary ? '结界庇护' : !locInfo.isOutdoor ? '室内' : !weatherPlanMultiplier(playerPlanOpts, special ? 1 : 0) ? '频率或名额关闭' : null;
+  }
+  const impact=weatherBuildImpact(special,localSurprise,globalPhenomena,cel,inspection);
   const patch = { weatherOverride: currentSubRegion?.base || curRegState.base,
     hasDisaster:weatherIsActiveDisaster(special), specialKind:special?.kind||null,
     ...(special?.stage?{disasterStage:special.stage}:{}), ...impact,
     localSurpriseKind: localSurprise?.kind || null, subRegionWeatherOverrides: Object.fromEntries(curRegState.subRegions.map(sr => [sr.id, sr.base])) };
-  const sealed = extension?.applyModifiers ? extension.applyModifiers(rawView, patch) : sealStandardEnvironmentView(rawView, [patch]);
+  const sealed = extension?.applyModifiers ? extension.applyModifiers(rawView, patch, inspection) : sealStandardEnvironmentView(rawView, [patch], inspection);
   const environment = extension?.projectDimensions(sealed) || sealed;
   curRegState.environment = environment;
 
@@ -1067,6 +1079,12 @@ function weatherFinalizePlan(plan, multiplier = 1) {
   return plan;
 }
 
+// Count first failures in the actual weighted filters, never rerun rules for the inspector.
+function weatherPlanReject(counts, key) {
+  if (counts) counts[key] = (counts[key] || 0) + 1;
+  return false;
+}
+
 function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames, planOpts) {
   const plan = { channel: 'macro', candidates: [], disaster: null };
   if (!weatherSpecialsEnabled(planOpts)) return plan;
@@ -1134,12 +1152,20 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
   }
   const independent = new Set(candidates.map(c => c.entry.name));
   const tiers = loreCatalog.enabledByTier;
+  const rejected = planOpts?.inspection && (planOpts.inspection.macro = {});
   const pool = (tiers.region || []).concat(tiers.celestial || [], tiers.mana || [], tiers.micro || [], tiers.grace || [], tiers.sovereign || [])
     .filter(e => {
       const channel = weatherSpecOf(e).pool?.channel;
       return channel === 'macro' || ((!channel || channel === 'auto') && ['region', 'celestial', 'mana'].includes(e.tier));
     })
-    .filter(e => weatherCanSample(e, loreCatalog) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
+    .filter(e => {
+      if (!weatherCanSample(e, loreCatalog)) return weatherPlanReject(rejected, 'admission');
+      if (weatherIsBlockedByUniqueWindow(e, recentFloors)) return weatherPlanReject(rejected, 'unique');
+      if (independent.has(e.name)) return weatherPlanReject(rejected, 'priority');
+      if (isManaResonanceConflict(e, cel, globalNames)) return weatherPlanReject(rejected, 'conflict');
+      if (!matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false, rejected)) return false;
+      return !mutedSet?.has(e.name) || weatherPlanReject(rejected, 'muted');
+    });
   if (pool.length) {
     const hasChased = pool.some(e => chasedSet && chasedSet.has(e.name) && !isBlocked(e.name));
     const allBlocked = pool.every(e => isBlocked(e.name));
@@ -1182,7 +1208,15 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
       return weatherFinalizePlan(result);
     }
   }
-  const eligible = entries.filter(e => weatherCanSample(e, loreCatalog) && !weatherIsBlockedByUniqueWindow(e, recentFloors) && !excl.has(e.name) && !mutedSet?.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+  const rejected = planOpts?.inspection && (planOpts.inspection.local = {});
+  const eligible = entries.filter(e => {
+    const counts = rejected && ['local_rare', 'local_micro'].includes(channelOf(e)) ? rejected : null;
+    if (!weatherCanSample(e, loreCatalog)) return weatherPlanReject(counts, 'admission');
+    if (weatherIsBlockedByUniqueWindow(e, recentFloors)) return weatherPlanReject(counts, 'unique');
+    if (excl.has(e.name)) return weatherPlanReject(counts, 'occupied');
+    if (mutedSet?.has(e.name)) return weatherPlanReject(counts, 'muted');
+    return matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false, counts);
+  });
   if (audit) result.excluded = entries.filter(entry => excl.has(entry.name) && weatherCanSample(entry, loreCatalog) && !mutedSet?.has(entry.name)
     && ['local_rare', 'local_micro'].includes(channelOf(entry)) && matchEntryCondition(entry, locInfo.region, dt, base, axes, cel, locInfo, false))
     .map(entry => ({ id: entry.entryId ?? entry.name, name: entry.name, reason: '已由大区天象抽中（局部池防重抽）' }));

@@ -2,15 +2,7 @@
 
 const assert = require('assert');
 
-function createTestAuthoringApi(overrides = {}) {
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
-  const host = {
-    async getWorldbook() { return []; },
-    async createOrReplaceWorldbook() { return { ok: true }; }
-  };
-  const base = createAuthoringRegistry(host, () => {}, () => null, () => null);
-  return { ...base, ...overrides };
-}
+const { createAuthoringRegistry } = require('../src/authoringRegistry');
 
 function createTestEnvironmentApi(overrides = {}) {
   const { getEffectiveGeo, getGeoRevision, getSubRegionShape, locateNormalizedPoint } = require('../src/effectiveGeo');
@@ -62,16 +54,8 @@ const {
 const { createMapUiController } = require('../src/ui');
 const { createTextFloatController } = require('../src/textFloat');
 const { createMemoBookController } = require('../src/memoBook');
-const {
-  renderSchemaFormHtml,
-  extractSchemaFormValues,
-  bindSchemaFormEvents,
-  validateSchemaForm,
-  SchemaFormUnit
-} = require('../src/ui/units/schemaFormUnit');
 const { createTokenStatsHelper } = require('../src/ui/units/tokenStatsUnit');
 const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
-const { createDevStudioController } = require('../src/ui/studio/devStudioSubview');
 const { createMapHudPanels } = require('../src/ui/map/mapHudPanels');
 const { ensureUiStyles } = require('../src/ui/styles/uiStyles');
 
@@ -137,6 +121,7 @@ function createMockDocument() {
       value: '',
       type: '',
       checked: false,
+      open: false,
       disabled: false,
       scrollTop: 0,
       focused: false,
@@ -180,6 +165,7 @@ function createMockDocument() {
         if (k === 'value') this.value = str;
         if (k === 'type') this.type = str;
         if (k === 'checked') this.checked = true;
+        if (k === 'open') this.open = true;
       },
       getAttribute(k) {
         return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
@@ -191,6 +177,13 @@ function createMockDocument() {
         delete this.attributes[k];
         if (k === 'disabled') this.disabled = false;
         if (k === 'checked') this.checked = false;
+        if (k === 'open') this.open = false;
+      },
+      get firstElementChild() { return this.children.find(node => node.nodeType === 1) || null; },
+      replaceChildren(...nodes) {
+        for (const child of this.children.slice()) child.remove();
+        this.textContent = '';
+        for (const node of nodes) this.appendChild(node);
       },
       appendChild(child) {
         if (child.parentElement) {
@@ -992,8 +985,6 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
     codexTheme: 'journal',
     codexSearch: '',
     codexSelectedName: '',
-    codexDevOpen: false,
-    codexCovenantOpen: false,
     creatureCodex: {
       search: '',
       selected: '',
@@ -1015,7 +1006,6 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
       pageRegistry: registry,
       activeDomain: UI.codexDomain,
       onDomainSwitch: domain => {
-        registry.clearSubviews();
         UI.codexDomain = domain;
         renderCodex();
       },
@@ -1215,20 +1205,14 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
     assert.ok(shell.domainTabs.querySelector('[data-aw-cx-domain="alchemy_herbs"]').textContent.includes('灵草志'), 'tab label updated');
     assert.strictEqual(getGlobalCustomCodexPages().filter(p => p.id === 'alchemy_herbs').length, 1);
 
-    // subviewStack: pushSubview / popSubview / main tab switch auto-clears
-    registry.pushSubview('devStudio');
-    assert.strictEqual(UI.codexDevOpen, true, 'pushSubview(devStudio) sets UI.codexDevOpen = true');
-    assert.strictEqual(registry.getActiveSubview(), 'devStudio');
-    assert.strictEqual(registry.popSubview(), 'devStudio');
-    assert.strictEqual(UI.codexDevOpen, false, 'popSubview() resets UI.codexDevOpen = false');
+    registry.pushSubview('xsm');
+    assert.strictEqual(registry.getActiveSubview(), 'xsm');
+    assert.strictEqual(registry.popSubview(), 'xsm');
     assert.strictEqual(registry.getActiveSubview(), null);
-
-    registry.pushSubview('devStudio');
-    assert.strictEqual(UI.codexDevOpen, true);
+    registry.pushSubview('xsm');
     shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]').onclick({ stopPropagation() {} });
     assert.strictEqual(UI.codexDomain, 'creature', 'domain tab click switches to creature');
-    assert.strictEqual(UI.codexDevOpen, false, 'switching main tab auto-clears subviewStack');
-    assert.strictEqual(registry.getActiveSubview(), null);
+    assert.strictEqual(registry.getActiveSubview(), null, 'switching tabs clears the inspector');
 
     // Error Boundary: broken_plugin throws inside resolveContext
     registerGlobalCodexPage({
@@ -1302,7 +1286,6 @@ runTest('HudAppletRegistry', 'custom hudDraggable applet dynamically extends get
     settingsOpen: true,
     modulesOpen: true,
     codexOpen: true,
-    codexDevOpen: true,
     customApplets: { alchemy_bag: true }
   };
 
@@ -1352,7 +1335,6 @@ runTest('HudAppletRegistry', 'custom hudDraggable applet dynamically extends get
   assert.strictEqual(UI.subRegOpen, false, 'subreg closed');
   assert.strictEqual(UI.settingsOpen, false, 'settings closed');
   assert.strictEqual(UI.codexOpen, false, 'codex closed');
-  assert.strictEqual(UI.codexDevOpen, false, 'codexDev closed');
   assert.strictEqual(UI.customApplets.alchemy_bag, true, 'excepted custom applet stays open');
   assert.strictEqual(UI.alchemyBagPop.style.display, 'block', 'excepted custom applet element stays visible');
   assert.strictEqual(closeHookCount, 0, 'excepted custom applet close hook not called');
@@ -1586,14 +1568,10 @@ runTest('Stage 4 astariaApi Cutover', 'createMapUiController operates purely via
     assert.strictEqual(ctrl.UI.textFloatFontSize, 19, 'UI.textFloatFontSize synced on prefs broadcast');
     assert.strictEqual(ctrl.UI.iconMode, 'emoji', 'UI.iconMode synced on prefs broadcast');
     assert.strictEqual(ctrl.UI.modTextFloat, false, 'UI.modTextFloat synced on prefs broadcast');
-
-    ctrl.UI._devGeoUnsub = () => { calls.devGeoUnsubscribed = true; };
-    ctrl.UI._devGeoSubHooked = true;
   } finally {
     ctrl.destroy();
   }
   assert.strictEqual(calls.unsubscribed, true, 'destroy() unsubscribes from api.store');
-  assert.strictEqual(calls.devGeoUnsubscribed, true, 'destroy() tears down the studio geo/catalog subscription');
   assert.strictEqual(ctrl.UI.codexOpen, false, 'destroy() clears codex open state');
 });
 
@@ -1851,295 +1829,6 @@ runTest('TextFloat mini codex :: title follows the active public domain', 'norma
 // [Group 7] Batch E3 Explicit Engine Frontend
 // ===========================================================================
 console.log('\n[Group 7] Batch E3 Explicit Engine Frontend');
-
-runTest('Batch E3 :: SchemaFormUnit', 'renders select/text/textarea/number/multiselect/tags/toggle/range-pair, binds updates, extracts & validates', () => {
-  const doc = createMockDocument();
-  const host = { document: doc, localStorage: { getItem: () => null, setItem: () => {} } };
-  const ctrl = createMapUiController(host, { scriptVersion: '1.6.2' });
-  try {
-    assert.strictEqual(host.AstariaWeather.ui.units.SchemaFormUnit, SchemaFormUnit, 'AstariaWeather.ui.units.SchemaFormUnit exposed');
-  } finally {
-    ctrl.destroy();
-  }
-
-  const schema = [
-    { key: 'kind', label: '分类', type: 'select', required: true, options: [{ value: 'herb', label: '草药' }, { value: 'tree', label: '乔木' }] },
-    { key: 'title', label: '名称', type: 'text', required: true, placeholder: '输入名称' },
-    { key: 'desc', label: '描述', type: 'textarea', rows: 3 },
-    { key: 'weight', label: '权重', type: 'number', min: 1, max: 100 },
-    { key: 'biomes', label: '生境', type: 'multiselect', options: ['森林', '雪原', '海岸'] },
-    { key: 'keywords', label: '标签', type: 'tags' },
-    { key: 'active', label: '启用', type: 'toggle' },
-    { key: 'tempRange', label: '温度区间', type: 'range-pair', min: 0, max: 100 }
-  ];
-  const values = {
-    kind: 'herb',
-    title: '霜星莲',
-    desc: '极寒雪崖绽放的冰蓝莲花',
-    weight: 42,
-    biomes: ['雪原'],
-    keywords: ['寒地', '炼金'],
-    active: true,
-    tempRange: [10, 45]
-  };
-
-  const container = doc.createElement('div');
-  container.innerHTML = renderSchemaFormHtml(schema, values);
-
-  const kindEl = container.querySelector('[data-aw-sf-field="kind"]');
-  assert.ok(kindEl && kindEl.tagName === 'SELECT', 'select rendered');
-  const titleEl = container.querySelector('[data-aw-sf-field="title"]');
-  assert.ok(titleEl && titleEl.tagName === 'INPUT', 'text rendered');
-  const descEl = container.querySelector('[data-aw-sf-field="desc"]');
-  assert.ok(descEl && descEl.tagName === 'TEXTAREA', 'textarea rendered');
-  const weightEl = container.querySelector('[data-aw-sf-field="weight"]');
-  assert.ok(weightEl && weightEl.tagName === 'INPUT' && weightEl.type === 'number', 'number rendered');
-  assert.strictEqual(container.querySelectorAll('[data-aw-sf-chip="biomes"]').length, 3, 'multiselect chips rendered');
-  assert.ok(container.querySelector('[data-aw-sf-tags="1"]'), 'tags input rendered');
-  const activeEl = container.querySelector('[data-aw-sf-field="active"]');
-  assert.ok(activeEl && activeEl.tagName === 'INPUT' && activeEl.type === 'checkbox', 'toggle checkbox rendered');
-  assert.ok(container.querySelector('[data-aw-sf-range-min="tempRange"]'), 'range-pair min rendered');
-  assert.ok(container.querySelector('[data-aw-sf-range-max="tempRange"]'), 'range-pair max rendered');
-
-  const changedKeys = [];
-  bindSchemaFormEvents(container, schema, values, (_next, k) => changedKeys.push(k));
-
-  // Mutate controls & fire handlers
-  const kindSel = container.querySelector('[data-aw-sf-field="kind"]');
-  kindSel.value = 'tree';
-  kindSel.onchange();
-
-  const titleInp = container.querySelector('[data-aw-sf-field="title"]');
-  titleInp.value = '月光冷杉';
-  titleInp.oninput();
-
-  const descTa = container.querySelector('[data-aw-sf-field="desc"]');
-  descTa.value = '在极光下泛起银辉';
-  descTa.oninput();
-
-  const weightInp = container.querySelector('[data-aw-sf-field="weight"]');
-  weightInp.value = '75';
-  weightInp.oninput();
-
-  const forestChip = container.querySelectorAll('[data-aw-sf-chip="biomes"]')[0];
-  forestChip.onclick({ stopPropagation() {} });
-
-  const tagsInp = container.querySelector('[data-aw-sf-field="keywords"]');
-  tagsInp.value = '极光, 高寒, 稀有';
-  tagsInp.oninput();
-
-  const toggleCb = container.querySelector('[data-aw-sf-field="active"]');
-  toggleCb.checked = false;
-  toggleCb.onchange();
-
-  const rangeMin = container.querySelector('[data-aw-sf-range-min="tempRange"]');
-  const rangeMax = container.querySelector('[data-aw-sf-range-max="tempRange"]');
-  rangeMin.value = '15';
-  rangeMin.oninput();
-  rangeMax.value = '60';
-  rangeMax.oninput();
-
-  const extracted = extractSchemaFormValues(container, schema, {});
-  assert.strictEqual(extracted.kind, 'tree');
-  assert.strictEqual(extracted.title, '月光冷杉');
-  assert.strictEqual(extracted.desc, '在极光下泛起银辉');
-  assert.strictEqual(extracted.weight, 75);
-  assert.deepStrictEqual(extracted.biomes, ['森林', '雪原']);
-  assert.deepStrictEqual(extracted.keywords, ['极光', '高寒', '稀有']);
-  assert.strictEqual(extracted.active, false);
-  assert.deepStrictEqual(extracted.tempRange, [15, 60]);
-  assert.ok(changedKeys.includes('kind') && changedKeys.includes('biomes') && changedKeys.includes('tempRange'));
-
-  // Validation checks
-  assert.deepStrictEqual(validateSchemaForm(schema, extracted), [], 'valid values pass validation');
-  const badIssues = validateSchemaForm(schema, {
-    kind: '',
-    title: '',
-    weight: 150,
-    tempRange: [80, 20]
-  });
-  assert.ok(badIssues.some(i => i.field === 'kind' && i.level === 'error'), 'missing required select flagged');
-  assert.ok(badIssues.some(i => i.field === 'title' && i.level === 'error'), 'missing required text flagged');
-  assert.ok(badIssues.some(i => i.field === 'weight' && i.level === 'error'), 'out-of-range number flagged');
-  assert.ok(badIssues.some(i => i.field === 'tempRange' && i.level === 'error'), 'inverted range-pair flagged');
-});
-
-runTest('Batch E3 :: DevStudioSubview', 'switches weather/creature/phenology/__manifest__, renders 15x4 heatmap, creature silhouette, phenology sim activation, and JSON export/import round-trip', () => {
-  const doc = createMockDocument();
-  const host = { document: doc, localStorage: { getItem: () => null, setItem: () => {} } };
-  const UI = {
-    doc,
-    codexTheme: 'journal',
-    iconMode: 'emoji',
-    devActiveDomain: 'weather',
-    devWorldbooks: ['测试世界书']
-  };
-  const mockAuthoring = {
-    listEditableDomains: () => ['weather', 'creature', 'phenology'],
-    evaluateDraftLive: (domain, _draft, evalOpts) => {
-      if (domain === 'weather') {
-        return {
-          inCandidatePool: true,
-          probPct: 24,
-          syncPct: 86,
-          regionName: '帝国腹地',
-          poolCount: 4,
-          axes: {
-            temp: { id: 'temp', label: '寒暑', current: 50, min: 20, max: 80 },
-            moist: { id: 'moist', label: '水汽', current: 45, min: 15, max: 75 },
-            magic: { id: 'magic', label: '魔力', current: 60, min: 30, max: 90 }
-          },
-          heatmap: Array.from({ length: 15 }, (_, idx) => ({
-            regionId: `r_${idx}`,
-            seasons: [12, 24, 18, 6]
-          })),
-          gates: [],
-          tips: []
-        };
-      }
-      if (domain === 'creature') {
-        return {
-          axes: [
-            { id: 'safety', label: '庇护', current: 55, min: 25, max: 85 },
-            { id: 'mana', label: '魔力', current: 50, min: 20, max: 85 },
-            { id: 'intensity', label: '烈度', current: 40, min: 15, max: 80 }
-          ]
-        };
-      }
-      if (domain === 'phenology') {
-        const slots = (evalOpts && evalOpts.slots) || {};
-        const coldVal = Number(slots.cold || 0);
-        const met = coldVal >= 88;
-        return {
-          active: met,
-          siteMatches: true,
-          baseWeight: 18,
-          worldTags: ['霜冻'],
-          cue: met ? '寒潮已宣泄' : '寒意潜伏',
-          requirements: [{ slot: 'cold', min: 88, max: Infinity, value: coldVal, met }]
-        };
-      }
-      return null;
-    },
-    previewEntry: (domain, draft) => ({
-      title: domain === 'weather'
-        ? `[DLC][天气][${draft.name || '未命名'}]`
-        : (domain === 'creature' ? `[DLC][魔物][${draft.name || '未命名'}]` : `[DLC][现象][${draft.name || '未命名'}]`),
-      content: `名称: ${draft.name || '未命名'}\n景象: ${draft.scene || '测试景象'}`,
-      issues: []
-    }),
-    exportWorldbook: (domain, drafts) => ({
-      entries: {
-        '0': {
-          uid: 0,
-          comment: domain === 'weather' ? `[DLC][天气][${drafts[0]?.name || '导出天象'}]` : `[DLC][现象][${drafts[0]?.name || '导出现象'}]`,
-          content: `自然天象-${drafts[0]?.name || '导出天象'}:\n  常见地带: 全大陆\n  景象: ${drafts[0]?.scene || '测试景象'}`
-        }
-      }
-    }),
-    importWorldbook: (_domain, jsonText) => {
-      const obj = JSON.parse(jsonText);
-      const first = Object.values(obj.entries || {})[0] || {};
-      const m = String(first.comment || '').match(/\[([^\]]+)\]$/);
-      const name = m ? m[1] : '导入回填天象';
-      return {
-        entries: [{ name, tier: 'fantasy', scene: '来自导入的回填景象', allRegions: true, regionIds: [] }]
-      };
-    }
-  };
-  const ctx = {
-    UI,
-    host,
-    opts: {
-      api: {
-        domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [], byName: {} }) },
-        authoring: { ...createTestAuthoringApi(), ...mockAuthoring }
-      }
-    },
-    renderCodexModal: () => {}
-  };
-  const devStudio = createDevStudioController(ctx);
-  const modal = doc.createElement('div');
-  const shell = {
-    headDiv: doc.createElement('div'),
-    filtersDiv: doc.createElement('div'),
-    bodyDiv: doc.createElement('div')
-  };
-  modal.appendChild(shell.headDiv);
-  modal.appendChild(shell.filtersDiv);
-  modal.appendChild(shell.bodyDiv);
-
-  // 1. Weather mode: 15x4 heatmap + live radar
-  UI.devActiveDomain = 'weather';
-  devStudio.renderDevStudioPane(modal, shell);
-  const hm = shell.bodyDiv.querySelector('[data-aw-dev-heatmap="15x4"]');
-  assert.ok(hm, 'weather mode renders 15x4 seasonal heatmap');
-  assert.strictEqual(hm.querySelectorAll('.aw-hm-cell').length, 60, '15x4 heatmap renders 60 seasonal cells');
-  assert.ok(shell.bodyDiv.querySelector('[data-aw-dev-live-radar="weather"]'), 'weather mode renders live radar');
-  assert.deepStrictEqual(
-    Array.from(shell.bodyDiv.querySelectorAll('[data-aw-dev-domain]')).map(el => el.getAttribute('data-aw-dev-domain')),
-    ['weather', 'creature', 'phenology', 'plant', 'material', '__manifest__'],
-    'builtin authoring domains are not rediscovered as duplicate custom studio tabs'
-  );
-
-  // Export JSON & Import JSON round-trip
-  UI.devForm.name = '星辉回廊';
-  UI.devForm.scene = '星芒在夜幕连成光带';
-  const exportBtn = shell.bodyDiv.querySelector('[data-aw-dev-export-json="1"]');
-  assert.ok(exportBtn, 'export JSON button exists');
-  exportBtn.onclick({ stopPropagation() {} });
-  assert.ok(UI.devLastExportedJson && UI.devLastExportedJson.includes('星辉回廊'), 'exported JSON contains weather name');
-
-  const importToggle = shell.bodyDiv.querySelector('[data-aw-dev-import-toggle="1"]');
-  importToggle.onclick({ stopPropagation() {} });
-  const importTa = shell.bodyDiv.querySelector('[data-aw-dev-import-text="1"]');
-  assert.ok(importTa, 'import textarea visible after toggle');
-  importTa.value = JSON.stringify({ entries: { '0': { comment: '[DLC][天气][赤霞回廊]', content: '景象: 霞光映天' } } });
-  importTa.oninput();
-  const importApply = shell.bodyDiv.querySelector('[data-aw-dev-import-apply="1"]');
-  importApply.onclick({ stopPropagation() {} });
-  assert.strictEqual(UI.devForm.name, '赤霞回廊', 'reverse import populates weather form name');
-
-  // 2. Creature mode: dynamic abilities/drops + first-encounter mask silhouette preview
-  shell.bodyDiv.querySelector('[data-aw-dev-domain="creature"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(UI.devActiveDomain, 'creature');
-  UI.devCreatureForm.name = '霜冠林枭';
-  UI.devCreatureForm.imageUrl = 'https://example.com/owl.png';
-  const initAbCount = UI.devCreatureForm.abilities.length;
-  const initDrCount = UI.devCreatureForm.drops.length;
-  shell.bodyDiv.querySelector('[data-aw-dev-c-add-ability="1"]').onclick({ stopPropagation() {} });
-  shell.bodyDiv.querySelector('[data-aw-dev-c-add-drop="1"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(UI.devCreatureForm.abilities.length, initAbCount + 1, 'ability row added');
-  assert.strictEqual(UI.devCreatureForm.drops.length, initDrCount + 1, 'drop row added');
-  // Toggle mask preview to first-encounter masked silhouette
-  const maskBtn = shell.bodyDiv.querySelector('[data-aw-dev-c-mask-toggle="1"]');
-  assert.ok(maskBtn, 'creature mask preview toggle rendered');
-  if (!UI.devCreaturePreviewMasked) maskBtn.onclick({ stopPropagation() {} });
-  assert.ok(shell.bodyDiv.innerHTML.includes('aw-codex-img--silhouette'), 'first-encounter masked preview renders black silhouette class');
-  assert.ok(shell.bodyDiv.innerHTML.includes('???'), 'first-encounter masked preview masks deep fields with ???');
-
-  // 3. Phenology mode: dragging 5-slot slider triggers live active badge
-  shell.bodyDiv.querySelector('[data-aw-dev-domain="phenology"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(UI.devActiveDomain, 'phenology');
-  UI.devPhenologyForm.slotLabel = '严寒';
-  UI.devPhenologyForm.stage = '高';
-  UI.devPhenoSimSlots.cold = 30;
-  devStudio.renderDevStudioPane(modal, shell);
-  let activeBadge = shell.bodyDiv.querySelector('[data-aw-dev-pheno-active]');
-  assert.strictEqual(activeBadge.getAttribute('data-aw-dev-pheno-active'), '0', 'cold=30 does not activate high stage');
-  const coldSlider = shell.bodyDiv.querySelector('[data-aw-dev-sim-slot="cold"]');
-  assert.ok(coldSlider, 'cold simulator slider exists');
-  coldSlider.value = '92';
-  coldSlider.oninput();
-  activeBadge = shell.bodyDiv.querySelector('[data-aw-dev-pheno-active]');
-  assert.strictEqual(activeBadge.getAttribute('data-aw-dev-pheno-active'), '1', 'dragging cold slider to 92 activates phenology badge');
-
-  // 4. __manifest__ mode: domain creation form
-  shell.bodyDiv.querySelector('[data-aw-dev-domain="__manifest__"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(UI.devActiveDomain, '__manifest__');
-  assert.ok(shell.bodyDiv.querySelector('[data-aw-dev-m-inp="id"]'), 'manifest domain ID input rendered');
-  assert.ok(shell.bodyDiv.querySelector('[data-aw-dev-m-add-field="1"]'), 'manifest add-field button rendered');
-});
 
 runTest('Batch E3 :: Phenomena Rename & Alias', 'phenologyCodexPage renders 🌾 现象, accepts phenomena alias, and exposes worldbook pool policy controls', () => {
   const doc = createMockDocument();
@@ -2428,7 +2117,7 @@ runTest('Batch E3 :: ExtraAxes & Unregister Cleanup', 'mapHudPanels auto-renders
   }
 });
 
-runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 rename, codex modal drag/resize, and zero forced scroll/select reset across background ticks', () => {
+runTest('Batch E3', 'Master header, codex drag/resize and read-only system inspector', () => {
   const doc = createMockDocument();
   const store = {};
   const ls = { getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
@@ -2440,8 +2129,14 @@ runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 
     currentRegion: { id: 'imperial_heartland', name: '帝国腹地', shortName: '腹地', base: { label: '晴朗' }, candidates: [] },
     regions: {}
   };
+  let inspectorReads = 0;
+  let notify;
   const mockApi = {
-    store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe: () => () => {} },
+    store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe(keys, fn) {
+      assert.ok(keys.includes('frequency'));
+      notify = fn;
+      return () => {};
+    } },
     domains: {
       list: () => [{ id: 'weather', label: '天象', enabled: true }],
       getCatalog: () => ({ all: [], enabled: [], byName: {} }),
@@ -2450,12 +2145,11 @@ runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 
     codex: { getDomainCodex: () => ({ unlocked: {} }) },
     pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }), getGlobalPolicy: () => ({}) },
     environment: { listDimensions: () => [] },
-    authoring: {
-          ...createTestAuthoringApi(),
-      getDomainMeta: () => ({ ...createTestAuthoringApi().getDomainMeta('weather'), DEV_TIER_META: { region: { label: '大区天象', cat: '天气', prefix: '自然天象', quote: '旅人手记', area: '常见地带', season: '时令倾向' } }, COVENANT_CLAUSES: [] }),
-      listWritableBooks: () => ['《世界天象拓展》', '《魔物世界书》'],
-      previewEntry: (_id, f) => ({ title: `[DLC][天气][${f.name || '未命名'}]`, content: `${f.name || '未命名'}:\n  景象: 测试`, entry: {} }),
-      evaluateDraftLive: () => ({ regionName: '艾瑟', baseLabel: '晴', probPct: 25, syncPct: 88, poolCount: 2, inCandidatePool: true, axes: { temp: { label: '寒暑', current: 50, min: 0, max: 100, ok: true } }, gates: [], tips: [], heatmap: [] })
+    debug: {
+      getSystemInspector() {
+        inspectorReads++;
+        return Object.freeze({ sections: [{ stage: 'In', title: '运行状态', rows: [{ label: '推演', value: '等待当前楼层同步' }] }] });
+      }
     },
     cdn: { getVersionState: () => ({ showRedDot: false }), getConfig: () => ({}) }
   };
@@ -2478,14 +2172,7 @@ runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 
     assert.ok(!masterHead.innerHTML.includes('世界 Demo 前端模块总控'), 'master header removes verbose 世界 Demo 前端模块总控');
     assert.ok(masterHead.innerHTML.includes('阿斯塔利亚世界 · 模块与系统总控') && masterHead.innerHTML.includes('运行 v'), 'master header retains concise title and version');
 
-    // 2. Rename to 通用制作台
-    ctrl.renderAll(true);
-    const toggleDevBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]');
-    assert.ok(toggleDevBtn, 'toggle-dev button exists');
-    assert.strictEqual(toggleDevBtn.textContent.trim(), '通用制作台', 'toggle-dev button renamed to 通用制作台');
-    assert.ok(!ctrl.UI.codexModal.innerHTML.includes('天象创作台') && !ctrl.UI.codexModal.innerHTML.includes('天象制作台'), 'no legacy 天象创作台/天象制作台 label');
-
-    // 3. Codex modal drag & resize grip
+    // 2. Codex modal drag & resize grip
     const shell = ctrl.UI.codexModal._awShell;
     assert.ok(shell && shell.resizeGrip, 'codex modal mounts bottom-right resizeGrip');
     shell.headDiv.onmousedown({ button: 0, clientX: 400, clientY: 300, target: shell.headDiv, preventDefault() {}, stopPropagation() {} });
@@ -2500,33 +2187,96 @@ runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 
     assert.strictEqual(ctrl.UI.codexW, 880, 'dragging resize grip updates codexW');
     assert.strictEqual(ctrl.UI.codexH, 620, 'dragging resize grip updates codexH');
 
-    // 4. Open 通用制作台 -> scroll formDiv & select targetBook -> repeated renderAll(false) ticks must NOT rebuild formDiv or reset scrollTop
-    ctrl.UI.covenantSigned = true;
-    toggleDevBtn.onclick({ stopPropagation() {} });
-    const formDivBefore = ctrl.UI.codexModal.querySelector('.aw-dev-form');
-    const targetBookSelBefore = formDivBefore.querySelector('[data-aw-dev-sel="targetBook"]');
-    assert.ok(formDivBefore && targetBookSelBefore, 'Dev studio form and targetBook select rendered');
-    formDivBefore.scrollTop = 240;
-    targetBookSelBefore.value = '《魔物世界书》';
-    targetBookSelBefore.onchange({ stopPropagation() {} });
-
-    // Simulate multiple background renderAll(false) ticks
-    ctrl.renderAll(false);
-    ctrl.renderAll(false);
-    ctrl.renderAll(false);
-
-    const formDivAfter = ctrl.UI.codexModal.querySelector('.aw-dev-form');
-    const targetBookSelAfter = formDivAfter.querySelector('[data-aw-dev-sel="targetBook"]');
-    assert.strictEqual(formDivAfter, formDivBefore, 'background ticks must NOT destroy/replace .aw-dev-form DOM node');
-    assert.strictEqual(targetBookSelAfter, targetBookSelBefore, 'background ticks must NOT destroy/replace targetBook <select> DOM node');
-    assert.strictEqual(formDivAfter.scrollTop, 240, 'formDiv.scrollTop remains at 240 without jumping back to 0');
-    assert.strictEqual(targetBookSelAfter.value, '《魔物世界书》', 'targetBook selection stays preserved');
+    const inspector = shell.headDiv.querySelector('[data-aw-cx="xsm-system"]');
+    assert.ok(inspector, 'master header exposes system inspection');
+    const before = inspectorReads;
+    inspector.onclick({ stopPropagation() {} });
+    assert.ok(inspectorReads > before, 'opening the inspector reads api.debug.getSystemInspector');
+    assert.match(shell.bodyDiv.textContent, /等待当前楼层同步/);
+    const readsAfterOpen = inspectorReads;
+    notify(['frequency']);
+    assert.ok(inspectorReads > readsAfterOpen, 'an open inspector must not defer frequency refresh like the master behind it');
+    shell.headDiv.querySelector('[data-aw-cx="xsm-system"]').onclick();
+    assert.ok(shell.bodyDiv.querySelector('.aw-master-workbench'), 'return restores the master page');
   } finally {
     ctrl.destroy();
   }
 });
 
-runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: no display:block override, toggle-dev available on all domains, and edit-entry jumps & hydrates studio', () => {
+runTest('XSM inspector', 'store refresh preserves folds by stage and title, focus and scroll; rollback clears stale rows', () => {
+  const { domainFrozenDto } = require('../src/domainRegistry');
+  const doc = createMockDocument();
+  const host = { document: doc, localStorage: { getItem: () => null, setItem() {} } };
+  const section = (stage, title, value) => ({ stage, title, rows: [{ label: '推演', value }] });
+  const view = (...sections) => domainFrozenDto({ sections });
+  const status = section('In', '运行状态', '已同步');
+  const input = section('In', '候选', '原始输入');
+  const decision = section('Decide', '候选', '旧结果');
+  let dto = view(status, input, decision);
+  let notify;
+  const api = {
+    store: { subscribe(keys, fn) {
+      for (const key of ['debug', 'rollback', 'snapshot']) assert.ok(keys.includes(key), key);
+      notify = fn;
+      return () => {};
+    } },
+    debug: { getSystemInspector: () => dto }
+  };
+  const ctrl = createMapUiController(host, { api });
+  try {
+    Object.assign(ctrl.UI, { doc, codexModal: doc.createElement('div'), codexOpen: true, codexDomain: 'weather' });
+    doc.body.appendChild(ctrl.UI.codexModal);
+    ctrl.renderAll(true);
+    const shell = ctrl.UI.codexModal._awShell;
+    const button = () => shell.headDiv.querySelector('[data-aw-cx="xsm-system"]');
+    button().onclick();
+    assert.strictEqual(button().getAttribute('aria-pressed'), 'true');
+    const root = shell.bodyDiv.querySelector('[data-aw-xsm-inspector]');
+    const stage = id => root.querySelector(`[data-aw-xsm-stage="${id}"]`);
+    const fold = (id, title) => stage(id).querySelectorAll('[data-aw-xsm-section]').find(el => el.querySelector('summary').textContent === title);
+    assert.ok(stage('In').open && fold('In', '运行状态').open);
+    assert.strictEqual(stage('Decide').open, false);
+    fold('In', '运行状态').open = false;
+    stage('Decide').open = true;
+    const selected = fold('Decide', '候选');
+    selected.open = true;
+    selected.querySelector('summary').focus();
+    root.scrollTop = 73;
+    notify(['debug']);
+    assert.strictEqual(fold('Decide', '候选'), selected, 'same DTO keeps the DOM');
+    dto = view(status, input, decision);
+    notify(['snapshot']);
+    assert.strictEqual(fold('Decide', '候选'), selected, 'equivalent projection keeps the DOM');
+
+    dto = view(input, status, section('Decide', '环境', '晴'), section('Decide', '候选', '新结果'));
+    notify(['debug']);
+    assert.strictEqual(shell.bodyDiv.firstElementChild, root);
+    assert.match(root.textContent, /新结果/);
+    assert.doesNotMatch(root.textContent, /旧结果/);
+    assert.strictEqual(fold('In', '候选').open, false, 'same title in another stage remains closed');
+    assert.strictEqual(fold('Decide', '环境').open, false);
+    assert.ok(stage('Decide').open && fold('Decide', '候选').open);
+    assert.strictEqual(doc.activeElement, fold('Decide', '候选').querySelector('summary'));
+    assert.strictEqual(root.scrollTop, 73);
+
+    dto = { sections: [section('In', '未冻结', '内部数据')] };
+    notify(['rollback']);
+    assert.ok(root.querySelector('[role="status"]'));
+    assert.doesNotMatch(root.textContent, /新结果|内部数据/);
+    dto = view(status, decision);
+    notify(['snapshot']);
+    assert.strictEqual(fold('In', '运行状态').open, false);
+    assert.ok(stage('Decide').open && fold('Decide', '候选').open, 'returning section recovers its own state');
+    shell.domainTabs.querySelector('[data-aw-cx-domain="weather"]').onclick({ stopPropagation() {} });
+    assert.strictEqual(button().getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-xsm-inspector]'), null);
+    assert.strictEqual(shell.bodyDiv.getAttribute('data-aw-rendered-domain'), 'weather');
+  } finally {
+    ctrl.destroy();
+  }
+});
+
+runTest('Batch E3', 'Phenology SplitShell grid and shared system and style controls across domains', () => {
   const doc = createMockDocument();
   doc.head = doc.createElement('head');
   doc.body.appendChild(doc.head);
@@ -2593,6 +2343,14 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
     fields: { '分类': '木本', '外观特征': '针叶在月夜泛起银辉' }
   };
 
+  const authoring = createAuthoringRegistry();
+  authoring.registerAdapter('custom_flora', {
+    id: 'custom_flora', label: '植物', entryPrefix: '[DLC][植物]',
+    fields: [
+      { key: '分类', label: '分类', type: 'select', options: ['草本', '木本'] },
+      { key: '外观特征', label: '外观特征', type: 'textarea' }
+    ]
+  });
   const mockApi = {
     store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe: () => () => {} },
     domains: {
@@ -2634,28 +2392,8 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
     codex: { getDomainCodex: id => (id === 'creature' ? { unlocked: { [creatureEntry.codexId]: true } } : { unlocked: { [weatherEntry.name]: { firstAt: '第1楼', region: '帝国腹地' } } }) },
     pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }), getGlobalPolicy: () => ({}), getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {} },
     environment: { listDimensions: () => [] },
-    authoring: {
-          ...createTestAuthoringApi(),
-      getDomainMeta: id => {
-        if (id === 'custom_flora') {
-          return {
-            id: 'custom_flora',
-            label: '植物',
-            tabIcon: '🌿',
-            entryPrefix: '[DLC][植物]',
-            fields: [
-              { key: '分类', label: '分类', type: 'select', options: ['草本', '木本'] },
-              { key: '外观特征', label: '外观特征', type: 'textarea' }
-            ]
-          };
-        }
-        return { DEV_TIER_META: { celestial: { label: '星穹天象', cat: '天象', prefix: '星穹天象', quote: '星象纪要', area: '常见地带', season: '时令倾向' }, region: { label: '大区天象', cat: '天气', prefix: '自然天象', quote: '旅人手记', area: '常见地带', season: '时令倾向' } }, COVENANT_CLAUSES: [] };
-      },
-      listWritableBooks: () => ['《世界天象拓展》'],
-      previewEntry: (_id, f) => ({ title: `[DLC][${f.name || '未命名'}]`, content: `${f.name || '未命名'}:\n  景象: 测试`, entry: {} }),
-      evaluateDraftLive: () => null,
-      saveEntry: (_id, f) => Promise.resolve({ ok: true, replaced: true, entryName: f.name, bookName: '《世界天象拓展》', count: 1 })
-    },
+    authoring,
+    debug: { getSystemInspector: () => Object.freeze({ sections: [] }) },
     cdn: { getVersionState: () => ({ showRedDot: false }), getConfig: () => ({}) }
   };
 
@@ -2663,18 +2401,17 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
   try {
     ctrl.UI.doc = doc;
     ctrl.UI.snapshot = snap;
-    ctrl.UI.covenantSigned = true;
     ctrl.UI.codexModal = doc.createElement('div');
     ctrl.UI.codexModal.id = '__aw_codex_modal__';
     ctrl.UI.codexOpen = true;
     doc.body.appendChild(ctrl.UI.codexModal);
 
-    // ① Check toggle-dev presence and studio toggle across creature, phenology, and custom_flora
-    for (const domainId of ['creature', 'phenology', 'custom_flora']) {
+    const missingInspector = [];
+    for (const domainId of ['creature', 'phenology', 'custom_flora', 'weather']) {
       ctrl.setActiveTab(domainId);
-      const devBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]');
-      assert.ok(devBtn, `[${domainId}] header renders [data-aw-cx="toggle-dev"]`);
-      assert.strictEqual(devBtn.textContent.trim(), '通用制作台', `[${domainId}] toggle-dev shows 通用制作台`);
+      const header = ctrl.UI.codexModal._awShell.headDiv;
+      if (!header.querySelector('[data-aw-cx="xsm-system"]')) missingInspector.push(domainId);
+      assert.ok(ctrl.UI.codexModal.querySelector('.aw-codex-list'), `[${domainId}] split directory remains mounted`);
       assert.ok(ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-style-menu"]'), `[${domainId}] header renders shared style menu`);
 
       if (domainId === 'phenology') {
@@ -2682,78 +2419,15 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
         assert.ok(ctrl.UI.codexModal.querySelector('.aw-phenology-list'), 'phenology renders left .aw-phenology-list');
         assert.ok(ctrl.UI.codexModal.querySelector('.aw-phenology-reader'), 'phenology renders right .aw-phenology-reader');
       }
-
-      // Click toggle-dev -> opens DevStudio aligned to domainId
-      devBtn.onclick({ stopPropagation() {} });
-      assert.strictEqual(ctrl.UI.codexDevOpen, true, `[${domainId}] clicking toggle-dev opens studio`);
-      assert.strictEqual(ctrl.UI.devActiveDomain, domainId, `[${domainId}] studio auto-aligns devActiveDomain to ${domainId}`);
-      assert.ok(ctrl.UI.codexModal.querySelector('.aw-dev-form'), `[${domainId}] studio form mounted`);
-      const backBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]');
-      assert.strictEqual(backBtn.textContent.trim(), '返回图鉴', `[${domainId}] button text switches to 返回图鉴`);
-
-      // Click 返回图鉴 -> restores codex split view
-      backBtn.onclick({ stopPropagation() {} });
-      assert.strictEqual(ctrl.UI.codexDevOpen, false, `[${domainId}] clicking 返回图鉴 closes studio`);
-      assert.ok(ctrl.UI.codexModal.querySelector('.aw-codex-list'), `[${domainId}] split list restored after leaving studio`);
+      assert.ok(!ctrl.UI.codexModal.innerHTML.includes('物候'), 'codex removes deprecated 物候 naming');
     }
-
-    // ② Direct edit from Weather detail card
-    ctrl.setActiveTab('weather');
-    const weatherEditBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="edit-entry"]');
-    assert.ok(weatherEditBtn, 'weather detail card renders [data-aw-cx="edit-entry"]');
-    weatherEditBtn.onclick({ stopPropagation() {} });
-    assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking weather edit-entry opens studio');
-    assert.strictEqual(ctrl.UI.devActiveDomain, 'weather', 'studio switches to weather tab');
-    assert.strictEqual(ctrl.UI.devForm.name, '星轨极光', 'studio hydrates weather name 星轨极光');
-    assert.strictEqual(ctrl.UI.devForm.scene, '七彩极光在天幕流淌', 'studio hydrates weather scene');
-    ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
-
-    // ③ Direct edit from Phenology detail card
-    ctrl.setActiveTab('phenology');
-    const phenoEditBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="edit-entry"]');
-    assert.ok(phenoEditBtn, 'phenology detail card renders [data-aw-cx="edit-entry"]');
-    phenoEditBtn.onclick({ stopPropagation() {} });
-    assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking phenology edit-entry opens studio');
-    assert.strictEqual(ctrl.UI.devActiveDomain, 'phenology', 'studio switches to phenology tab');
-    assert.strictEqual(ctrl.UI.devPhenologyForm.name, '霜降寒潮', 'studio hydrates phenology name 霜降寒潮');
-    assert.strictEqual(ctrl.UI.devPhenologyForm.valence, '恶性', 'studio hydrates phenology valence 恶性 (from legacy 坏)');
-    assert.strictEqual(ctrl.UI.devPhenologyForm.slotLabel, '严寒', 'studio hydrates phenology slotLabel 严寒');
-    assert.strictEqual(ctrl.UI.devPhenologyForm.stage, '积压爆发', 'studio hydrates phenology stage 积压爆发 (from legacy 高)');
-    assert.strictEqual(ctrl.UI.devPhenologyForm.severity, '剧烈', 'studio hydrates phenology severity 剧烈');
-    assert.ok(ctrl.UI.devPhenologyForm.scene.includes('屋檐悬满冰棱'), 'studio hydrates phenology scene');
-    const phenoPreviewHtml = ctrl.UI.codexModal.querySelector('.aw-dev-preview').innerHTML;
-    assert.ok(phenoPreviewHtml.includes('现象五槽实时激活沙盘'), 'phenology studio uses unified 现象五槽实时激活沙盘 title');
-    assert.ok(phenoPreviewHtml.includes('0~44 低平稳定 · 45~87 趋势渐浓 · 88+ 积压爆发'), 'phenology studio gauge header uses updated 0~44/45~87/88+ bands');
-    assert.ok(!ctrl.UI.codexModal.innerHTML.includes('物候'), 'codex & studio UI removes all deprecated 物候 naming');
-    ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
-
-    // ④ Direct edit from Creature detail card
-    ctrl.setActiveTab('creature');
-    const creatureEditBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="edit-entry"]');
-    assert.ok(creatureEditBtn, 'creature detail card renders [data-aw-cx="edit-entry"]');
-    creatureEditBtn.onclick({ stopPropagation() {} });
-    assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking creature edit-entry opens studio');
-    assert.strictEqual(ctrl.UI.devActiveDomain, 'creature', 'studio switches to creature tab');
-    assert.strictEqual(ctrl.UI.devCreatureForm.name, '霜冠林枭', 'studio hydrates creature name 霜冠林枭');
-    assert.strictEqual(ctrl.UI.devCreatureForm.fields['外观特征'], '羽冠凝结着永不融化的冰晶', 'studio hydrates creature fragment field');
-    ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
-
-    // ⑤ Direct edit from Custom Domain detail card
-    ctrl.setActiveTab('custom_flora');
-    const customEditBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="edit-entry"]');
-    assert.ok(customEditBtn, 'custom domain detail card renders [data-aw-cx="edit-entry"]');
-    customEditBtn.onclick({ stopPropagation() {} });
-    assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking custom domain edit-entry opens studio');
-    assert.strictEqual(ctrl.UI.devActiveDomain, 'custom_flora', 'studio switches to custom_flora tab');
-    assert.strictEqual(ctrl.UI.devCustomForms.custom_flora.name, '月光冷杉', 'studio hydrates custom entry name 月光冷杉');
-    assert.strictEqual(ctrl.UI.devCustomForms.custom_flora.fields['外观特征'], '针叶在月夜泛起银辉', 'studio hydrates custom entry schema field');
+    assert.deepStrictEqual(missingInspector, [], 'all domain headers expose the system inspector');
   } finally {
     ctrl.destroy();
   }
 });
 
-runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手记 & 叙事钩子 top-level Chinese-colon parsing, round-trip hydration, payload output, and loreArticle formatting', () => {
-  const { parseStudioYamlFields } = require('../src/ui/studio/studioShared');
+runTest('Batch E3 :: Phenology Note & Hook Aliases', 'Chinese-colon fields, article and journal formatting', () => {
   const rawWorldbookEntry = [
     '旅人手记：“在北境，最叫人害怕的从来不是刮得人脸疼的暴风雪，而是明明身处冰原，吹过来的风却突然变得温吞潮湿。”',
     '现象分类：恶性',
@@ -2767,8 +2441,9 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
     '叙事钩子：依赖冻土与冰面通行的北境陆路商道大面积瘫痪，低洼营地与矿坑面临融冰洪水倒灌。'
   ].join('\n');
 
-  const parsed = parseStudioYamlFields(rawWorldbookEntry);
-  assert.strictEqual(parsed.fields['旅人手记'], '在北境，最叫人害怕的从来不是刮得人脸疼的暴风雪，而是明明身处冰原，吹过来的风却突然变得温吞潮湿。', 'parses top-level 旅人手记 with Chinese colon');
+  const parsed = createAuthoringRegistry().getEntryDossier('phenology', { name: '冰川消融', content: rawWorldbookEntry });
+  assert.strictEqual(parsed.travelerNoteLabel, '旅人手记');
+  assert.strictEqual(parsed.travelerNote.replace(/^“|”$/g, ''), '在北境，最叫人害怕的从来不是刮得人脸疼的暴风雪，而是明明身处冰原，吹过来的风却突然变得温吞潮湿。', 'parses top-level 旅人手记 with Chinese colon');
   assert.strictEqual(parsed.fields['现象分类'], '恶性', 'parses 现象分类');
   assert.strictEqual(parsed.fields['景象'], '反常积压的暖湿气流与地底热脉在极寒北境轰然爆发，古老冰川成片崩裂坍塌。', '景象 does not absorb 叙事钩子 or 旅人手记');
   assert.strictEqual(parsed.fields['叙事钩子'], '依赖冻土与冰面通行的北境陆路商道大面积瘫痪，低洼营地与矿坑面临融冰洪水倒灌。', 'parses top-level 叙事钩子');
@@ -2781,112 +2456,10 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
 
   const journalHtml = formatLoreJournalHtml({ name: '冰川消融', content: rawWorldbookEntry }, 'journal');
   assert.ok(journalHtml.includes('aw-mj-quote') && journalHtml.includes('aw-mj-meta') && journalHtml.includes('aw-mj-hook') && journalHtml.includes('⚑ 叙事钩子'), 'formatLoreJournalHtml renders quote, meta, and 叙事钩子 hook');
-
-  const doc = createMockDocument();
-  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'phenology' };
-  let savedPayload = null;
-  const devCtrl = createDevStudioController({
-    UI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: { list: () => [] },
-        environment: createTestEnvironmentApi(),
-        authoring: {
-          ...createTestAuthoringApi(),
-          previewEntry: (_dom, p) => ({
-            title: p.comment,
-            content: `${p.name}:\n` + Object.entries(p.fields || {}).map(([k, v]) => `  ${k}: ${v}`).join('\n')
-          }),
-          saveEntry: (_dom, p) => {
-            savedPayload = p;
-            return { ok: true, replaced: false, entryName: p.name, bookName: '测试现象书' };
-          }
-        }
-      }
-    }
-  });
-
-  const hydrated = devCtrl.applyEntryToPhenologyDraft({
-    name: '冰川消融',
-    body: rawWorldbookEntry
-  });
-  assert.strictEqual(hydrated.note, '在北境，最叫人害怕的从来不是刮得人脸疼的暴风雪，而是明明身处冰原，吹过来的风却突然变得温吞潮湿。', 'hydrates note from 旅人手记');
-  assert.strictEqual(hydrated.valence, '恶性', 'hydrates 恶性');
-  assert.strictEqual(hydrated.severity, '极端剧烈', 'hydrates 极端剧烈');
-  assert.strictEqual(hydrated.slotLabel, '炽暖', 'hydrates 主趋势：炽暖 -> 炽暖');
-  assert.strictEqual(hydrated.stage, '积压爆发', 'hydrates 积压爆发');
-  assert.ok(hydrated.secondaryTrend.includes('失衡'), 'hydrates 副趋势：失衡');
-  assert.strictEqual(hydrated.subRegionsText, '适用大区全境', 'hydrates 适用子区');
-  assert.strictEqual(hydrated.seasonCustomText, '春末至盛夏反常回暖期（4至7月）或地脉热流异常期', 'preserves full 时令倾向 phrasing without truncation');
-  assert.strictEqual(hydrated.allRegions, false, 'hydrates specific regions from 适用大区');
-  assert.ok(hydrated.regionIds.includes('nosgard'), 'hydrates current regions from 适用大区');
-  assert.strictEqual(hydrated.scene, '反常积压的暖湿气流与地底热脉在极寒北境轰然爆发，古老冰川成片崩裂坍塌。', 'hydrates scene cleanly');
-  assert.strictEqual(hydrated.hook, '依赖冻土与冰面通行的北境陆路商道大面积瘫痪，低洼营地与矿坑面临融冰洪水倒灌。', 'hydrates hook from 叙事钩子');
-
-  // Legacy format compatibility & clean reset of optional fields on switch
-  const legacyHydrated = devCtrl.applyEntryToPhenologyDraft({
-    name: '旧式微光',
-    body: [
-      '旧式微光:',
-      '  现象性质: 好',
-      '  显现时机: 魔力-低',
-      '  现象烈度: 极度剧烈',
-      '  常见地带: 全大陆',
-      '  时令: 全年',
-      '  景象: 微光浮动。',
-      '  旅途钩子: 旅人驻足。'
-    ].join('\n')
-  });
-  assert.strictEqual(legacyHydrated.valence, '良性', 'legacy 好 maps to 良性');
-  assert.strictEqual(legacyHydrated.stage, '低平稳定', 'legacy 低 maps to 低平稳定');
-  assert.strictEqual(legacyHydrated.severity, '极端剧烈', 'legacy 极度剧烈 maps to 极端剧烈');
-  assert.strictEqual(legacyHydrated.secondaryTrend, '', 'switching entry resets previous secondaryTrend');
-  assert.strictEqual(legacyHydrated.subRegionsText, '', 'switching entry resets previous subRegionsText');
-  assert.strictEqual(legacyHydrated.note, '', 'switching entry resets previous note');
-  assert.strictEqual(legacyHydrated.hook, '旅人驻足。', 'legacy 旅途钩子 maps to hook');
-
-  const bodyDiv = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  const noteTa = bodyDiv.querySelector('[data-aw-dev-p-ta="note"]');
-  const hookTa = bodyDiv.querySelector('[data-aw-dev-p-ta="hook"]');
-  const subRegInp = bodyDiv.querySelector('[data-aw-dev-p-inp="subRegionsText"]');
-  const stableTrendBtn = bodyDiv.querySelector('[data-aw-dev-p-sectrend="平稳（其余四槽在低位）"]');
-  assert.ok(noteTa, 'phenology studio form renders [data-aw-dev-p-ta="note"] textarea');
-  assert.ok(hookTa, 'phenology studio form renders [data-aw-dev-p-ta="hook"] textarea');
-  assert.ok(subRegInp, 'phenology studio form renders [data-aw-dev-p-inp="subRegionsText"] input');
-  const subRegChip = bodyDiv.querySelector('[data-aw-dev-p-subreg]');
-  assert.ok(subRegChip, 'phenology studio renders structured subregion chips');
-  assert.doesNotThrow(() => subRegChip.onclick({ stopPropagation() {} }), 'structured subregion changes resolve parents from effective geo without stale bindings');
-  assert.ok(stableTrendBtn, 'phenology studio form renders secondaryTrend chip');
-  assert.ok(bodyDiv.innerHTML.includes('旅人手记（第一视角见闻，不进正文提示词、仅作图鉴展示）'), 'renders explicit 旅人手记 label');
-  assert.ok(bodyDiv.innerHTML.includes('叙事钩子'), 'renders 叙事钩子 label');
-
-  subRegInp.value = '铁炉堡与熔铁矿区';
-  subRegInp.oninput({ stopPropagation() {} });
-  stableTrendBtn.onclick({ stopPropagation() {} });
-  noteTa.value = '“手心接住的雨滴带着微温的银光。”';
-  noteTa.oninput({ stopPropagation() {} });
-  hookTa.value = '旅人与施法者在微雨中卸下焦躁。';
-  hookTa.oninput({ stopPropagation() {} });
-  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-  assert.ok(savedPayload && savedPayload.fields, 'saveEntry receives phenology payload');
-  assert.strictEqual(savedPayload.fields['旅人手记'], '手心接住的雨滴带着微温的银光。', 'payload writes 旅人手记 into fields');
-  assert.strictEqual(savedPayload.fields['现象分类'], '良性', 'payload writes 现象分类');
-  assert.strictEqual(savedPayload.fields['显现时机'], '低平稳定', 'payload writes 显现时机: 低平稳定');
-  assert.strictEqual(savedPayload.fields['现象烈度'], '极端剧烈', 'payload writes 现象烈度: 极端剧烈');
-  assert.strictEqual(savedPayload.fields['关联趋势'], '主趋势：魔力 / 副趋势：平稳（其余四槽在低位）', 'payload writes 关联趋势 with 主趋势 and 副趋势');
-  assert.strictEqual(savedPayload.fields['适用大区'], '全大陆', 'payload writes 适用大区');
-  assert.strictEqual(savedPayload.fields['适用子区'], '铁炉堡与熔铁矿区', 'payload writes 适用子区');
-  assert.strictEqual(savedPayload.fields['时令倾向'], '全年', 'payload writes 时令倾向');
-  assert.strictEqual(savedPayload.fields['叙事钩子'], '旅人与施法者在微雨中卸下焦躁。', 'payload writes standard 叙事钩子 key into fields');
-  assert.strictEqual(savedPayload.fields['旅途钩子'], undefined, 'payload does not emit legacy 旅途钩子 key for phenology');
 });
 
-runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation', 'switching from 10/11/12月 + 晴朗 entry to 虚海倒影 resets stale months/weatherPremise, preserves subRegionIds, and produces non-zero 15x4 heatmap', () => {
+runTest('Batch E3 :: Weather catalog', 'unrestricted season and sky retain the original subregion scope', () => {
   const { parseLoreEntries, expandWorldbookPackRows } = require('../src/loreScanner');
-  const { computeWorldWeather } = require('../src/engine');
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
   const fs = require('fs');
   const path = require('path');
   const legacyWbPath = path.join(__dirname, '../worldbooks/[DLC][拓展][世界天象拓展].json');
@@ -2901,60 +2474,17 @@ runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation'
       }
     ];
   const catalog = parseLoreEntries(wbRows);
-  const snap = computeWorldWeather({ seed: 'astaria-default', worldLocation: '奥古斯提姆帝国', loreCatalog: catalog });
-  const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => catalog);
-
-  const doc = createMockDocument();
-  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'weather', snapshot: snap };
-  const devCtrl = createDevStudioController({
-    UI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: {
-          list: () => [],
-          getCatalog: id => (id === 'weather' ? catalog : null)
-        },
-        authoring
-      }
-    }
-  });
-
-  // First load a 10/11/12月 + clear entry
-  devCtrl.applyEntryToDevDraft({
-    name: '冬夜晴霜',
-    tier: 'region',
-    months: [10, 11, 12],
-    periods: ['night'],
-    weatherCondition: 'clear',
-    summary: '冬夜简介',
-    imageUrl: 'https://i.ibb.co/test.png',
-    content: '自然天象-冬夜晴霜:\n  源头: 寒潮\n  旅人手记: "冬夜记录"\n  景象: 冬夜晴空\n  旅途钩子: 冬夜钩子'
-  });
-  assert.strictEqual(UI.devForm.monthsText, '10/11/12月');
-  assert.strictEqual(UI.devForm.periodId, 'night');
-  assert.strictEqual(UI.devForm.weatherPremise, '晴朗');
-
-  // Now switch to 虚海倒影 (months: null, periods: null, weatherCondition: 'any', subRegionIds: [...])
   const xuhai = catalog.byName['虚海倒影'];
   assert.ok(xuhai, '虚海倒影 exists in weather catalog');
-  devCtrl.applyEntryToDevDraft(xuhai);
-  assert.strictEqual(UI.devForm.name, '虚海倒影');
-  assert.strictEqual(UI.devForm.monthsText, '全年皆可', 'resets monthsText to 全年皆可 when entry.months is null');
-  assert.strictEqual(UI.devForm.periodId, 'all', 'resets periodId to all when entry.periods is null');
-  assert.strictEqual(UI.devForm.weatherPremise, '任意', 'maps weatherCondition any -> 任意');
-  assert.strictEqual(UI.devForm.imageUrl, '', 'resets imageUrl when new entry has none');
-  assert.ok(UI.devForm.rule && UI.devForm.rule.geo && Array.isArray(UI.devForm.rule.geo.subRegionIds) && UI.devForm.rule.geo.subRegionIds.includes('augustium_forge'), 'preserves rule.geo.subRegionIds across syncWeatherFormRule');
-
-  const bodyDiv = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  const live = authoring.evaluateDraftLive('weather', UI.devForm);
-  assert.ok(live && Array.isArray(live.heatmap), 'evaluateDraftLive returns heatmap for hydrated 虚海倒影');
-  const nonZeroRegions = live.heatmap.filter(r => r.seasons.some(p => p > 0)).map(r => r.regionId);
-  assert.ok(nonZeroRegions.includes('augustium') && nonZeroRegions.includes('bernes_fog') && nonZeroRegions.includes('solentis'), `hydrated 虚海倒影 heatmap has non-zero regions (${nonZeroRegions.join(',')})`);
+  assert.strictEqual(xuhai.months, null);
+  assert.strictEqual(xuhai.periods, null);
+  assert.strictEqual(xuhai.weatherCondition, 'any');
+  assert.ok(xuhai.geoScope.subRegionIds.includes('augustium_forge'));
+  assert.ok(xuhai.geoScope.subRegionIds.includes('bernes_port'));
+  assert.ok(xuhai.geoScope.wholeRegionIds.includes('solentis'));
 });
 
-runTest('Batch E3 :: Structural Arbitrary TravelerNote & Studio Label Preservation', 'recognizes arbitrary 1st non-system note labels (未知留名 / 街角传单) in loreArticleUnit and preserves them on studio round-trip save', () => {
+runTest('Batch E3 :: Structural Arbitrary TravelerNote', 'codex, text float and dossier retain non-system labels', () => {
   const { readLoreDossier } = require('../src/loreScanner');
   const customPhenoRaw = [
     '未知留名：“在街角捡到的字条，上面写着今晚的露水是甜的。”',
@@ -2979,7 +2509,7 @@ runTest('Batch E3 :: Structural Arbitrary TravelerNote & Studio Label Preservati
     '  叙事钩子: 船长下令封舱静默。'
   ].join('\n');
 
-  // 1. Codex & TextFloat article unit renders arbitrary note labels into quote box without leaking into scene
+  // Codex & TextFloat article unit renders arbitrary note labels into quote box without leaking into scene
   const phenoLoreHtml = formatLoreSections(customPhenoRaw, '甜露之夜', '', 'journal', { id: 'phenology:甜露之夜' });
   assert.ok(phenoLoreHtml.includes('aw-lore-quote') && phenoLoreHtml.includes('✦ 未知留名'), 'phenology formatLoreSections renders 未知留名 in quote box');
   assert.ok(phenoLoreHtml.includes('◈ 景象') && !phenoLoreHtml.includes('草叶格外清甜。未知留名'), 'phenology 景象 does not merge with 未知留名');
@@ -2990,294 +2520,15 @@ runTest('Batch E3 :: Structural Arbitrary TravelerNote & Studio Label Preservati
   const floatJournalHtml = formatLoreJournalHtml({ name: '迷雾夜航', content: customWeatherRaw }, 'journal');
   assert.ok(floatJournalHtml.includes('aw-mj-quote') && floatJournalHtml.includes('✦ 街角传单'), 'formatLoreJournalHtml renders 街角传单 in quote box');
 
-  // 2. Phenology & Weather studios hydrate and preserve custom note labels at exact structural positions
-  const doc = createMockDocument();
-  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'phenology' };
-  let lastSavedDomain = '';
-  let lastSavedPayload = null;
-  const devCtrl = createDevStudioController({
-    UI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: { list: () => [] },
-        authoring: {
-          ...createTestAuthoringApi(),
-          previewEntry: (dom, p) => ({
-            title: p.comment || `[DLC][天气][${p.name}]`,
-            content: p.content || (`${p.name}:\n` + Object.entries(p.fields || {}).map(([k, v]) => `  ${k}: ${v}`).join('\n'))
-          }),
-          saveEntry: (dom, p) => {
-            lastSavedDomain = dom;
-            lastSavedPayload = p;
-            return { ok: true, replaced: true, entryName: p.name, bookName: '测试书', count: 1 };
-          }
-        }
-      }
-    }
-  });
-
-  const pf = devCtrl.applyEntryToPhenologyDraft({ name: '甜露之夜', body: customPhenoRaw });
-  assert.strictEqual(pf.travelerNoteLabel, '未知留名', 'phenology studio remembers travelerNoteLabel 未知留名');
-  assert.strictEqual(pf.note, '在街角捡到的字条，上面写着今晚的露水是甜的。', 'phenology studio hydrates note text');
-  const bodyDiv = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(lastSavedDomain, 'phenology');
-  assert.strictEqual(Object.keys(lastSavedPayload.fields)[0], '未知留名', 'phenology payload preserves 未知留名 as the 1st field');
-  assert.strictEqual(lastSavedPayload.fields['未知留名'], '在街角捡到的字条，上面写着今晚的露水是甜的。');
-
-  UI.devActiveDomain = 'weather';
-  const wf = devCtrl.applyEntryToDevDraft({ name: '迷雾夜航', tier: 'region', content: customWeatherRaw });
-  assert.strictEqual(wf.travelerNoteLabel, '街角传单', 'weather studio remembers travelerNoteLabel 街角传单');
-  assert.strictEqual(wf.quote, '雾里有钟声，切勿应答。', 'weather studio hydrates quote text');
-  assert.strictEqual(wf.hook, '船长下令封舱静默。', 'weather studio compatibly hydrates 叙事钩子');
-  assert.strictEqual(wf.hookLabel, '叙事钩子', 'weather studio remembers original hookLabel 叙事钩子');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  bodyDiv.querySelector('[data-aw-dev="save"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(lastSavedDomain, 'weather');
-  const reParsedWeather = readLoreDossier(lastSavedPayload.content, 'weather', '迷雾夜航');
-  assert.strictEqual(reParsedWeather.travelerNoteLabel, '街角传单', 'saved weather content places 街角传单 immediately after 天象分类 so readLoreDossier re-parses it identically');
-  assert.ok(reParsedWeather.travelerNote.includes('雾里有钟声，切勿应答。'));
+  assert.strictEqual(readLoreDossier(customPhenoRaw, 'phenology', '甜露之夜').travelerNoteLabel, '未知留名');
+  const weather = readLoreDossier(customWeatherRaw, 'weather', '迷雾夜航');
+  assert.strictEqual(weather.travelerNoteLabel, '街角传单');
+  assert.ok(weather.travelerNote.includes('雾里有钟声，切勿应答。'));
+  assert.strictEqual(weather.fields['叙事钩子'], '船长下令封舱静默。');
 });
 
-runTest('Batch E3 :: Studio Load Entry Search Filter', 'filters by keyword/multi-token without rebuilding shell, preserves origIdx, guards IME composition & empty value="", isolates domains, and unlocks on openAndLoadEntry', () => {
-  const doc = createMockDocument();
-  const phenoCatalog = [
-    { id: 'phenology:冬夜晴霜', name: '冬夜晴霜', categoryLabel: '中性', severityLabel: '轻度', body: '现象分类：中性\n关联趋势：主趋势：严寒\n适用大区：诺斯加德\n景象：冬夜微霜。' },
-    { id: 'phenology:沙海融化', name: '沙海融化', categoryLabel: '恶性', severityLabel: '剧烈', body: '现象分类：恶性\n关联趋势：主趋势：炽暖\n适用大区：暴风沙漠\n景象：沙海玻璃化。' },
-    { id: 'phenology:冰川消融', name: '冰川消融', categoryLabel: '恶性', severityLabel: '极端剧烈', body: '现象分类：恶性\n关联趋势：主趋势：炽暖\n适用大区：永冻冰原\n景象：万年冰壁崩塌。' },
-    { id: 'phenology:天之泪雨·平息', name: '天之泪雨·平息', categoryLabel: '中性', severityLabel: '中度', body: '现象分类：中性\n关联趋势：主趋势：魔力\n适用大区：全大陆\n景象：温润泪雨平息争端。' },
-    { id: 'phenology:天之泪雨·哀伤', name: '天之泪雨·哀伤', categoryLabel: '恶性', severityLabel: '剧烈', body: '现象分类：恶性\n关联趋势：主趋势：失衡\n适用大区：全大陆\n景象：苦涩冷雨笼罩原野。' }
-  ];
-  const weatherCatalog = [
-    { name: '暴风雪', tier: 'region', regionIds: ['nosgard'], summary: '北境暴雪', content: '自然天象-暴风雪:\n  景象: 暴雪漫天。' },
-    { name: '虚海倒影', tier: 'region', regionIds: ['augustium'], summary: '异界倒影', content: '奇幻天象-虚海倒影:\n  景象: 高空涟漪。' }
-  ];
-  const creatureCatalog = [
-    { id: 'c_1', name: '霜冠林枭', classification: '自然魔物', body: '霜冠林枭:\n  生物分类: 自然魔物' },
-    { id: 'c_2', name: '熔岩火蜥', classification: '元素生物', body: '熔岩火蜥:\n  生物分类: 元素生物' }
-  ];
-
-  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'phenology' };
-  const devCtrl = createDevStudioController({
-    UI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: {
-          list: () => [],
-          getCatalog: dom => {
-            if (dom === 'weather') return { all: weatherCatalog, enabled: weatherCatalog };
-            if (dom === 'creature') return { all: creatureCatalog, entries: creatureCatalog };
-            if (dom === 'phenology') return { all: phenoCatalog };
-            return { all: [] };
-          },
-          getEvaluatedState: dom => (dom === 'phenology' ? { entries: phenoCatalog } : null)
-        },
-        authoring: {
-          ...createTestAuthoringApi(),
-          previewEntry: (_dom, p) => ({ title: p.comment || p.name, content: p.content || '' })
-        }
-      }
-    }
-  });
-
-  const bodyDiv = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-
-  const formDivRef = bodyDiv.querySelector('.aw-dev-form');
-  const searchInp = bodyDiv.querySelector('[data-aw-dev-load-search="1"]');
-  const clearBtn = bodyDiv.querySelector('[data-aw-dev-load-clear="1"]');
-  const loadSel = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]');
-  assert.ok(searchInp && clearBtn && loadSel, 'renders .aw-dev-load-group with search input, clear button, and select');
-
-  // 1 & 2. Typing filters in-place without rebuilding formDiv/searchInp, preserves draft & maps origIdx
-  UI.devPhenologyForm.name = '未保存新草稿';
-  searchInp.value = '泪雨';
-  searchInp.oninput({ stopPropagation() {} });
-  assert.strictEqual(bodyDiv.querySelector('.aw-dev-form'), formDivRef, 'formDiv DOM reference is not rebuilt during search input');
-  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-load-search="1"]'), searchInp, 'searchInp DOM reference is preserved');
-  assert.strictEqual(UI.devPhenologyForm.name, '未保存新草稿', 'unsaved draft name is untouched by filtering');
-
-  const optsAfterFilter = loadSel.querySelectorAll('option');
-  assert.strictEqual(optsAfterFilter.length, 3, 'select has 1 header + 2 matched options');
-  assert.ok(optsAfterFilter[0].textContent.includes('2 / 5'), 'header option shows 2 / 5 matched count');
-  assert.strictEqual(optsAfterFilter[1].getAttribute('value'), '3', '1st matched option preserves origIdx="3"');
-  assert.strictEqual(optsAfterFilter[2].getAttribute('value'), '4', '2nd matched option preserves origIdx="4"');
-
-  // Empty value="" selection must NOT load index 0
-  loadSel.value = '';
-  loadSel.onchange({ stopPropagation() {} });
-  assert.strictEqual(UI.devPhenologyForm.name, '未保存新草稿', 'selecting value="" does not accidentally load index 0');
-
-  // Selecting value="4" loads index 4 (天之泪雨·哀伤), not index 1
-  loadSel.value = '4';
-  loadSel.onchange({ stopPropagation() {} });
-  assert.strictEqual(UI.devPhenologyForm.name, '天之泪雨·哀伤', 'selecting origIdx 4 hydrates 天之泪雨·哀伤');
-  assert.strictEqual(UI.devPhenologyForm.scene, '苦涩冷雨笼罩原野。');
-
-  // 3. Chinese IME composition guard
-  const searchInp2 = bodyDiv.querySelector('[data-aw-dev-load-search="1"]');
-  const loadSel2 = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]');
-  const fireEvt = (el, type, extra) => {
-    const list = (el._listeners && el._listeners[type]) || [];
-    list.forEach(fn => fn(Object.assign({ stopPropagation() {}, preventDefault() {} }, extra)));
-  };
-  fireEvt(searchInp2, 'compositionstart');
-  searchInp2.value = 'bing';
-  searchInp2.oninput({ stopPropagation() {}, isComposing: true });
-  assert.strictEqual(loadSel2.querySelectorAll('option').length, 3, 'options do not jump during IME composition');
-  searchInp2.value = '冰';
-  fireEvt(searchInp2, 'compositionend');
-  const iceOpts = loadSel2.querySelectorAll('option');
-  assert.strictEqual(iceOpts.length, 2, 'compositionend triggers filter for 冰 (1 match + header)');
-  assert.strictEqual(iceOpts[1].getAttribute('value'), '2', '冰 matches origIdx 2 (冰川消融)');
-
-  // 4. Per-domain isolation across domain tabs
-  bodyDiv.querySelector('[data-aw-dev-domain="creature"]').onclick({ stopPropagation() {} });
-  const creatureSearchInp = bodyDiv.querySelector('[data-aw-dev-load-search="1"]');
-  const creatureSel = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]');
-  assert.strictEqual(creatureSearchInp.getAttribute('value'), '', 'creature domain search starts empty');
-  assert.strictEqual(creatureSel.querySelectorAll('option').length, 3, 'creature domain shows all 2 creatures + header');
-
-  bodyDiv.querySelector('[data-aw-dev-domain="phenology"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-load-search="1"]').getAttribute('value'), '冰', 'phenology domain restores its saved search query 冰');
-
-  // 5. Empty result state + clear button & Escape recovery
-  const searchInp3 = bodyDiv.querySelector('[data-aw-dev-load-search="1"]');
-  const loadSel3 = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]');
-  const clearBtn3 = bodyDiv.querySelector('[data-aw-dev-load-clear="1"]');
-  searchInp3.value = '不存在的XYZ';
-  searchInp3.oninput({ stopPropagation() {} });
-  const emptyOpts = loadSel3.querySelectorAll('option');
-  assert.strictEqual(emptyOpts.length, 1, 'empty match renders only disabled warning option');
-  assert.ok(emptyOpts[0].textContent.includes('0 / 5'), 'warning option shows 0 / 5');
-  assert.strictEqual(clearBtn3.style.display, '', 'clear button is visible when query is non-empty');
-
-  fireEvt(searchInp3, 'keydown', { key: 'Escape' });
-  assert.strictEqual(searchInp3.value, '', 'Escape clears search input value');
-  assert.strictEqual(loadSel3.querySelectorAll('option').length, 6, 'Escape restores all 5 phenology options + header');
-
-  searchInp3.value = '沙漠 剧烈';
-  searchInp3.oninput({ stopPropagation() {} });
-  assert.strictEqual(loadSel3.querySelectorAll('option').length, 2, 'multi-token AND query matches 沙海融化');
-  clearBtn3.onclick({ stopPropagation() {} });
-  assert.strictEqual(loadSel3.querySelectorAll('option').length, 6, 'clicking clear button restores all options');
-
-  // 6. openAndLoadEntry auto-unlocks mismatched domain filter
-  UI.devLoadSearchByDomain.weather = '暴雪';
-  devCtrl.openAndLoadEntry('weather', '虚海倒影');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  assert.strictEqual(UI.devLoadSearchByDomain.weather, '', 'openAndLoadEntry clears incompatible weather search filter');
-  const weatherSelOpts = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]').querySelectorAll('option');
-  assert.strictEqual(weatherSelOpts.length, 3, 'all weather options are visible after openAndLoadEntry unlock');
-});
-
-runTest('Batch E3 :: Phenology Studio 5-Slot Explicit Gates, Weight & 0..155 Sandbox', 'supports dual sliders/number inputs 0..155, single-card weight, lossless explicitRule hydration with travelerNoteLabel, pure-text zero pollution, and in-place DOM updates', () => {
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+runTest('Batch E3 :: Phenology', 'explicit gates override prose without leaking into the dossier', () => {
   const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
-  const { computeWorldWeather } = require('../src/engine');
-  const snap = computeWorldWeather({ seed: 'regression', worldLocation: '诺斯加德-白港' });
-  const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => null);
-
-  const doc = createMockDocument();
-  const UI = {
-    doc,
-    codexTheme: 'journal',
-    devActiveDomain: 'phenology',
-    devPhenoSimSlots: { heat: 132, cold: 40, drought: 25, mana: 80, imbalance: 20 }
-  };
-  let savedPayload = null;
-  const devCtrl = createDevStudioController({
-    UI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: { list: () => [] },
-        authoring: {
-          ...createTestAuthoringApi(),
-          previewEntry: (dom, p) => authoring.previewEntry(dom, p),
-          evaluateDraftLive: (dom, p, opt) => authoring.evaluateDraftLive(dom, p, opt),
-          saveEntry: (_dom, p) => {
-            savedPayload = p;
-            return { ok: true, replaced: false, entryName: p.name, bookName: '现象测试书' };
-          }
-        }
-      }
-    }
-  });
-
-  // 4. Pure-text legacy entry zero-pollution check first
-  const legacyEntry = parsePhenomenaEntries([{
-    comment: '[DLC][现象][借势的炉火]',
-    content: [
-      '旅人手记：“炉火借着暖流蹿得老高。”',
-      '现象分类：良性',
-      '显现时机：趋势渐浓',
-      '现象烈度：轻度',
-      '关联趋势：主趋势：炽暖',
-      '适用大区：全大陆',
-      '适用子区：适用大区全境',
-      '时令倾向：全年',
-      '景象：工坊炉火格外旺盛。',
-      '叙事钩子：铁匠铺效率倍增。'
-    ].join('\n')
-  }])[0];
-  devCtrl.applyEntryToPhenologyDraft(legacyEntry);
-  const bodyDiv = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(savedPayload.rule, undefined, 'pure-text entry without explicit edits does not emit payload.rule');
-  assert.ok(!bodyDiv.querySelector('.aw-dev-raw').textContent.includes('astaria-phenology-rules:v1'), 'raw preview has no <%# astaria-phenology-rules:v1 %> tail for pure-text entry');
-
-  // 1, 2 & 5. Dual sliders / number inputs + weight + 0..155 sandbox + zero focus loss
-  const heatNumMin = bodyDiv.querySelector('[data-aw-dev-p-gate-num-min="heat"]');
-  const heatSliderMax = bodyDiv.querySelector('[data-aw-dev-p-gate-max="heat"]');
-  const coldNumMin = bodyDiv.querySelector('[data-aw-dev-p-gate-num-min="cold"]');
-  const coldNumMax = bodyDiv.querySelector('[data-aw-dev-p-gate-num-max="cold"]');
-  const weightInp = bodyDiv.querySelector('[data-aw-dev-p-weight="1"]');
-  assert.ok(heatNumMin && heatSliderMax && coldNumMin && coldNumMax && weightInp, 'phenology rule box renders 5-slot number/slider controls and weight input');
-
-  heatNumMin.value = '98';
-  heatNumMin.oninput({ stopPropagation() {} });
-  heatSliderMax.value = '155';
-  heatSliderMax.oninput({ stopPropagation() {} });
-
-  coldNumMin.value = '0';
-  coldNumMin.oninput({ stopPropagation() {} });
-  coldNumMax.value = '55';
-  coldNumMax.oninput({ stopPropagation() {} });
-
-  weightInp.value = '0.06';
-  weightInp.oninput({ stopPropagation() {} });
-
-  // Verify DOM references did not rebuild on input (zero focus loss)
-  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-p-gate-num-min="heat"]'), heatNumMin, 'heat number input reference preserved across oninput');
-  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-p-weight="1"]'), weightInp, 'weight input reference preserved across oninput');
-  assert.ok(bodyDiv.querySelector('[data-aw-dev-p-gate-lbl="heat"]').textContent.includes('[98..155+)'), 'heat label displays [98..155+)');
-  assert.ok(bodyDiv.querySelector('[data-aw-dev-p-gate-lbl="cold"]').textContent.includes('[0..55)'), 'cold label displays [0..55)');
-
-  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-  assert.ok(savedPayload.rule, 'explicit slot edits produce payload.rule');
-  assert.strictEqual(savedPayload.rule.weight, 0.06, 'payload.rule.weight equals 0.06');
-  assert.deepStrictEqual(savedPayload.rule.slotGates, [
-    { slot: 'heat', stage: 'high', min: 98 },
-    { slot: 'cold', stage: 'custom', min: 0, max: 55 }
-  ], 'slotGates omits max when 155 and uses stage custom for [0..55)');
-  assert.ok(bodyDiv.querySelector('.aw-dev-raw').textContent.includes('astaria-phenology-rules:v1'), 'raw preview includes <%# astaria-phenology-rules:v1 %>');
-
-  // Check 0..155 supercritical sandbox activation (heat=132 in [98..155+), cold=40 in [0..55))
-  const badgeActive = bodyDiv.querySelector('[data-aw-dev-pheno-active]');
-  assert.strictEqual(badgeActive.getAttribute('data-aw-dev-pheno-active'), '1', 'sandbox lights up active badge at supercritical heat=132 & cold=40');
-  assert.ok(bodyDiv.querySelector('.aw-dev-preview').textContent.includes('0.06'), 'sandbox preview reflects custom baseWeight 0.06');
-
-  const coldSimSlider = bodyDiv.querySelector('[data-aw-dev-sim-slot="cold"]');
-  coldSimSlider.value = '60';
-  coldSimSlider.oninput({ stopPropagation() {} });
-  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-pheno-active]').getAttribute('data-aw-dev-pheno-active'), '0', 'sliding cold to 60 (>=55) immediately deactivates sandbox badge');
-
-  // 3. Lossless hydration of entry with explicitRule + custom travelerNoteLabel + preserved extra rule keys
   const parsedExplicitEntry = parsePhenomenaEntries([{
     comment: '[DLC][现象][星渊夜涌]',
     content: [
@@ -3300,22 +2551,14 @@ runTest('Batch E3 :: Phenology Studio 5-Slot Explicit Gates, Weight & 0..155 San
       '%>'
     ].join('\n')
   }])[0];
-
-  const hydratedExplicit = devCtrl.applyEntryToPhenologyDraft(parsedExplicitEntry);
-  assert.strictEqual(hydratedExplicit.travelerNoteLabel, '未知留名', 'preserves arbitrary travelerNoteLabel 未知留名');
-  assert.strictEqual(hydratedExplicit.note, '测试引言手记', 'hydrates note text');
-  assert.strictEqual(hydratedExplicit._ruleUi.slots.mana.enabled, true, 'mana slot enabled from explicitRule');
-  assert.strictEqual(hydratedExplicit._ruleUi.slots.mana.min, 70, 'mana min=70 not overwritten by 趋势渐浓 text');
-  assert.strictEqual(hydratedExplicit._ruleUi.slots.mana.max, 95, 'mana max=95 not overwritten by 趋势渐浓 text');
-  assert.strictEqual(hydratedExplicit._ruleUi.slots.heat.enabled, false, 'other 4 slots remain disabled');
-  assert.strictEqual(hydratedExplicit._ruleUi.weight, '0.12', 'hydrates explicit weight 0.12');
-
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(savedPayload.fields['未知留名'], '测试引言手记', 'round-trip preserves 未知留名');
-  assert.strictEqual(savedPayload.rule.nightOnly, true, 'round-trip preserves _preservedRuleBase.nightOnly');
-  assert.strictEqual(savedPayload.rule.weight, 0.12, 'round-trip preserves explicit weight 0.12');
-  assert.deepStrictEqual(savedPayload.rule.slotGates, [{ slot: 'mana', stage: 'custom', min: 70, max: 95 }], 'round-trip preserves exact [70..95) gate');
+  const { rule, body } = parsedExplicitEntry;
+  assert.strictEqual(rule.nightOnly, true);
+  assert.strictEqual(rule.weight, 0.12);
+  assert.deepStrictEqual(rule.slotGates, [{ slot: 'mana', stage: 'custom', min: 70, max: 95 }]);
+  assert.doesNotMatch(body, /astaria-phenology-rules/);
+  const dossier = createAuthoringRegistry().getEntryDossier('phenology', parsedExplicitEntry);
+  assert.strictEqual(dossier.travelerNoteLabel, '未知留名');
+  assert.match(dossier.travelerNote, /测试引言手记/);
 });
 
 runTest('Batch E3 :: Stage 2B Declarative Journal Layout Engine & 7 Safe Slots', 'renders 7 slots (excluding prompt-only), groups directory by groupByField, filters via topbar chips, infers layout for legacy manifests, and supports hideWhenLocked & showNDimRadar', () => {
@@ -3402,7 +2645,7 @@ runTest('Batch E3 :: Stage 2B Declarative Journal Layout Engine & 7 Safe Slots',
   assert.ok(!articleHtml.includes('SECRET_PROMPT_ONLY_DO_NOT_SHOW_IN_READER') && !articleHtml.includes('后台暗线'), 'prompt-only slot is excluded from reader HTML');
   assert.ok(!articleHtml.includes('<script>alert(1)</script>') && articleHtml.includes('&lt;script&gt;'), 'all field values are HTML-escaped');
 
-  // 3. CodexPageRegistry integration: grouped directory tree, topbar filter chips, NDim radar & edit button
+  // 3. CodexPageRegistry integration: grouped directory tree, topbar filter chips, NDim radar
   const doc = createMockDocument();
   const catalogEntries = [
     sampleEntry,
@@ -3425,7 +2668,7 @@ runTest('Batch E3 :: Stage 2B Declarative Journal Layout Engine & 7 Safe Slots',
           getEvaluatedState: id => (id === 'custom_relic' ? { pickedIds: ['星盘残片'] } : null)
         },
         authoring: {
-          ...createTestAuthoringApi(),
+          ...createAuthoringRegistry(),
           getDomainMeta: id => (id === 'custom_relic' ? sevenSlotManifest : null)
         },
         pool: {
@@ -3460,132 +2703,21 @@ runTest('Batch E3 :: Stage 2B Declarative Journal Layout Engine & 7 Safe Slots',
   assert.ok(readerAfterFilter.innerHTML.includes('锈蚀铜铃') && !readerAfterFilter.innerHTML.includes('data-aw-cd-ndim="polygon-radar"'), 'filtering to 凡品 selects 锈蚀铜铃 and auto-skips ndim radar when entry has no range gates');
 });
 
-runTest('Batch E3 :: Stage 2C Studio Signal Selector, Presets, Custom Rules & Live Journal Preview', 'supports __manifest__ signal presets/checkboxes + slot/layout round-trip, custom_* dynamic range/enum-multi/keyword-any controls with astaria-custom-rules:v1, and [表单结构 | 手账实景] preview switcher', () => {
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
-  const { computeWorldWeather } = require('../src/engine');
-  const snap = computeWorldWeather({ seed: 'regression', worldLocation: '诺斯加德-白港' });
-  const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => null, () => ({
-    recentChatText: '旅人弯腰在雪林间采摘冰晶草。'
-  }));
-
-  let customMeta = {
-    id: 'custom_flora',
-    label: '植物',
-    tabIcon: '🌿',
-    entryPrefix: '[DLC][植物]',
-    maxItemsPerTurn: 1,
-    promptHeader: '当地可见植物风物',
-    enabledSignals: ['geo.regions', 'axis.temperature', 'context.chatKeywords'],
-    dependsOnDomains: [],
-    layout: {
-      preset: 'parchment-journal',
-      groupByField: '分类',
-      subtitleField: '分布地带',
-      showNDimRadar: 'auto',
-      hideWhenLocked: false
-    },
-    fields: [
-      { key: '分类', label: '分类', type: 'select', options: ['草本', '木本'], injectOnHere: false, slot: 'pill' },
-      { key: '分布地带', label: '分布地带', type: 'text', options: [], injectOnHere: false, slot: 'meta-grid' },
-      { key: '外观特征', label: '外观特征', type: 'textarea', options: [], injectOnHere: true, slot: 'section' },
-      { key: '暗线备注', label: '暗线备注', type: 'textarea', options: [], injectOnHere: true, slot: 'prompt-only' }
-    ]
-  };
-  authoring.registerAdapter('custom_flora', customMeta);
-
-  const doc = createMockDocument();
-  const UI = { doc, codexTheme: 'journal', devActiveDomain: '__manifest__' };
-  let savedManifestContent = '';
-  let savedCustomPayload = null;
-  const devCtrl = createDevStudioController({
-    UI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: { list: () => [{ id: 'custom_flora', label: '植物', capabilities: ['codex'] }] },
-        authoring: Object.assign({}, authoring, {
-          saveEntry: (dom, p) => {
-            if (p.uid === 0) savedManifestContent = p.content;
-            else savedCustomPayload = p;
-            return { ok: true, replaced: true, entryName: p.name, bookName: '植物测试书' };
-          }
-        })
-      }
-    }
-  });
-
-  const bodyDiv = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-
-  // 1. __manifest__ signal preset button + slot selector + layout config + preview mode switcher
-  const presetBtn = bodyDiv.querySelector('[data-aw-dev-m-preset="五槽现象与跨系统伴生"]');
-  assert.ok(presetBtn, 'renders DOMAIN_SIGNAL_PRESETS one-click buttons');
-  presetBtn.onclick({ stopPropagation() {} });
-  assert.ok(UI.devManifestForm.enabledSignals.includes('slot.mana') && UI.devManifestForm.enabledSignals.includes('context.chatKeywords'), 'clicking preset populates enabledSignals');
-  assert.ok(UI.devManifestForm.dependsOnDomains.includes('phenology') && UI.devManifestForm.dependsOnDomains.includes('weather'), 'automatically derives dependsOnDomains [phenology, weather]');
-
-  const slotSel0 = bodyDiv.querySelector('[data-aw-dev-m-fslot="0"]');
-  assert.ok(slotSel0, 'renders per-field slot selector dropdown');
-  slotSel0.value = 'quote';
-  slotSel0.onchange({ stopPropagation() {} });
-  assert.strictEqual(UI.devManifestForm.fields[0].slot, 'quote', 'changing slot dropdown updates field.slot');
-
-  // Toggle right-pane preview mode between journal and form
-  assert.ok(bodyDiv.querySelector('[data-aw-dev-preview-pane="journal"]'), 'defaults to Hand-Journal live preview');
-  bodyDiv.querySelector('[data-aw-dev-preview-mode="form"]').onclick({ stopPropagation() {} });
-  assert.ok(bodyDiv.querySelector('[data-aw-dev-preview-pane="form"]'), 'switches to Form Structure preview');
-  bodyDiv.querySelector('[data-aw-dev-preview-mode="journal"]').onclick({ stopPropagation() {} });
-  assert.ok(bodyDiv.querySelector('[data-aw-dev-preview-pane="journal"]'), 'switches back to Hand-Journal live preview');
-
-  bodyDiv.querySelector('[data-aw-dev-manifest-save="1"]').onclick({ stopPropagation() {} });
-  assert.ok(savedManifestContent.includes('"enabledSignals"') && savedManifestContent.includes('"dependsOnDomains"') && savedManifestContent.includes('"layout"') && savedManifestContent.includes('"slot": "quote"'), 'saved uid:0 manifest persists enabledSignals, dependsOnDomains, layout, and field slots');
-
-  // 2. custom_flora entry editing: dynamic range / enum-multi / keyword-any controls & astaria-custom-rules:v1
-  bodyDiv.querySelector('[data-aw-dev-domain="custom_flora"]').onclick({ stopPropagation() {} });
-  const tempNumMax = bodyDiv.querySelector('[data-aw-dev-x-sig-num-max="axis.temperature"]');
-  const regChip = bodyDiv.querySelector('[data-aw-dev-x-sig-val="nosgard"]');
-  const kwInp = bodyDiv.querySelector('[data-aw-dev-x-sig-tags="context.chatKeywords"]');
-  const weightInp = bodyDiv.querySelector('[data-aw-dev-x-weight="1"]');
-  assert.ok(tempNumMax && regChip && kwInp && weightInp, 'custom_flora dynamically renders only its enabled signals (axis.temperature, geo.regions, context.chatKeywords) + weight');
-  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-x-sig-min="slot.heat"]'), null, 'disabled signals (like slot.heat) are not rendered');
-
-  const nameInp = bodyDiv.querySelector('[data-aw-dev-x-inp="name"]');
-  nameInp.value = '霜脉冰晶草';
-  nameInp.oninput({ stopPropagation() {} });
-
-  tempNumMax.value = '65';
-  tempNumMax.oninput({ stopPropagation() {} });
-  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-x-sig-num-max="axis.temperature"]'), tempNumMax, 'range number input updates in-place without losing focus');
-
-  regChip.onclick({ stopPropagation() {} });
-  kwInp.value = '采摘, 挖掘';
-  kwInp.oninput({ stopPropagation() {} });
-  weightInp.value = '1.8';
-  weightInp.oninput({ stopPropagation() {} });
-
-  const rawText = bodyDiv.querySelector('.aw-dev-raw').textContent;
-  assert.ok(rawText.includes('astaria-custom-rules:v1'), 'preview serializes <%# astaria-custom-rules:v1 %>');
-  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-x-active]').getAttribute('data-aw-dev-x-active'), '1', 'live signal evaluation lights up active badge when nosgard + temp + chatKeyword match');
-
-  bodyDiv.querySelector('[data-aw-dev-x-save="1"]').onclick({ stopPropagation() {} });
-  assert.ok(savedCustomPayload && savedCustomPayload.rule, 'saving custom entry outputs payload.rule');
-  assert.strictEqual(savedCustomPayload.rule.weight, 1.8);
-  assert.deepStrictEqual(savedCustomPayload.rule.ranges['axis.temperature'], [0, 65]);
-  assert.deepStrictEqual(savedCustomPayload.rule.in['geo.regions'], ['nosgard']);
-  assert.deepStrictEqual(savedCustomPayload.rule.upstream['context.chatKeywords'], ['采摘', '挖掘']);
-
-  // Verify legacy axes.temp round-trip hydration into new ranges['axis.temperature']
-  const legacyHydrated = devCtrl.applyEntryToCustomDraft('custom_flora', {
-    name: '老版火绒草',
-    fields: { '分类': '草本' },
-    rule: { axes: { temp: [30, 90] } }
-  }, customMeta);
-  assert.strictEqual(legacyHydrated._signalUi.ranges['axis.temperature'].enabled, true);
-  assert.strictEqual(legacyHydrated._signalUi.ranges['axis.temperature'].min, 30);
-  assert.strictEqual(legacyHydrated._signalUi.ranges['axis.temperature'].max, 90);
+runTest('Batch E3 :: Custom signal SDK', 'legacy axes, geography and chat keywords use runtime predicates', () => {
+  const api = createAuthoringRegistry();
+  const rule = api.normalizeCustomRuleValue({ axes: { temp: [0, 65] }, weight: 1.8,
+    in: { 'geo.regions': ['nosgard'] }, upstream: { 'context.chatKeywords': ['采摘', '挖掘'] } });
+  assert.deepStrictEqual(rule.ranges['axis.temperature'], [0, 65]);
+  const envView = { axes: { temperature: 50 }, location: { regionId: 'nosgard' } };
+  const evaluate = recentChatText => api.evaluateCustomRule('custom_flora', { rule }, { envView, recentChatText, onMissingSignal: 'fail' });
+  const result = evaluate('前去采摘');
+  assert.strictEqual(result.active, true);
+  assert.strictEqual(result.weight, 1.8);
+  assert.strictEqual(result.results.length, 3);
+  assert.strictEqual(evaluate('离开').active, false);
 });
 
-runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignment', 'aligns 5 tiers (常见/偶见/罕见/奇珍/传说) across studio dropdown, legacy 少见/稀有 hydration, codex Morandi capsules & filter chips, and textFloat meta', () => {
+runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignment', 'legacy names, codex Morandi capsules and filter chips', () => {
   const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
   const { buildCombinedUiStylesheet } = require('../src/ui/styles/uiStyles');
@@ -3596,14 +2728,18 @@ runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignme
     assert.ok(css.includes(`[data-aw-rarity-tier="${tier}"]`), `stylesheet defines Morandi color rule for ${tier}`);
   });
 
-  // 2. Studio creature plugin: 5-tier options, 生态频度 label & output, and legacy 少见->偶见 / 稀有->罕见 lossless hydration
+  const { parseCreatureEntries } = require('../src/creatures');
+  for (const [label, tier] of [['少见', '偶见'], ['稀有', '罕见']]) {
+    const [entry] = parseCreatureEntries([{ comment: '[DLC][魔物][旧称兽]', content: `稀有度: ${label}` }]);
+    assert.strictEqual(entry.rarityLabel, tier);
+  }
+
   const doc = createMockDocument();
   const UI = {
     doc,
     codexOpen: true,
     codexDomain: 'creature',
     codexTheme: 'journal',
-    devActiveDomain: 'creature',
     creatureCodex: {
       subtab: 'monster',
       category: 'all',
@@ -3618,52 +2754,19 @@ runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignme
       peekFields: new Set()
     }
   };
-  let savedCreaturePayload = null;
-  const devCtrl = createDevStudioController({
-    UI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: { list: () => [] },
-        authoring: {
-          ...createTestAuthoringApi(),
-          previewEntry: (_dom, p) => ({ title: p.comment, content: p.content }),
-          saveEntry: (_dom, p) => {
-            savedCreaturePayload = p;
-            return { ok: true, replaced: false, entryName: p.name, bookName: '魔物书' };
-          }
-        }
-      }
-    }
-  });
-
-  const bodyDiv = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  const raritySel = bodyDiv.querySelector('[data-aw-dev-c-sel="rarity"]');
-  assert.ok(raritySel, 'renders creature rarity select');
-  const rarityOpts = raritySel.querySelectorAll('option').map(o => o.getAttribute('value'));
-  assert.deepStrictEqual(rarityOpts, ['常见', '偶见', '罕见', '奇珍', '传说'], 'creature studio dropdown offers exact 5 ecological frequency tiers');
-  assert.ok(bodyDiv.querySelector('.aw-dev-form').innerHTML.includes('生态频度'), 'creature studio labels field as 生态频度');
-
-  // Legacy '少见' and '稀有' map cleanly to '偶见' and '罕见'
-  const c1 = devCtrl.applyEntryToCreatureDraft({ name: '旧少见兽', body: '旧少见兽:\n  生物分类: 自然魔物\n  稀有度: 少见' });
-  assert.strictEqual(c1.rarity, '偶见', 'legacy 少见 maps to 偶见');
-  const c2 = devCtrl.applyEntryToCreatureDraft({ name: '旧稀有龙', body: '旧稀有龙:\n  生物分类: 自然魔物-亚龙类\n  稀有度: 稀有' });
-  assert.strictEqual(c2.rarity, '罕见', 'legacy 稀有 maps to 罕见');
-
-  c2.rarity = '奇珍';
-  devCtrl.renderDevStudioPane({ bodyDiv });
-  bodyDiv.querySelector('[data-aw-dev-c-save="1"]').onclick({ stopPropagation() {} });
-  assert.ok(savedCreaturePayload.content.includes('  生态频度: 奇珍'), 'saved creature entry writes 生态频度: 奇珍');
-
-  // 3. Creature codex page: 5-tier filter chips & data-aw-rarity-tier capsule
+  // 2. Both filters and detail capsules must consume the public normalization API.
+  const rarityCalls = [];
   const mockCreatures = [
     { codexId: 'c_common', name: '林间灰兔', subdomain: 'monster', category: '自然', classification: '自然魔物', lifeLevel: { min: 1, max: 1 }, lifeLevels: [1], rarityLabel: '常见', geography: { regionIds: [] }, fragments: [] },
-    { codexId: 'c_curio', name: '晶冠亚龙', subdomain: 'monster', category: '亚龙', classification: '自然魔物-亚龙类', lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍', geography: { regionIds: [] }, fragments: [] }
+    { codexId: 'c_curio', name: '晶冠亚龙', subdomain: 'monster', category: '亚龙', classification: '自然魔物-亚龙类', lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '外部频度', geography: { regionIds: [] }, fragments: [] }
   ];
   const creatureCtx = {
     UI,
     opts: {
+      api: { authoring: { ...createAuthoringRegistry(), normalizeCreatureRarity(value) {
+        rarityCalls.push(value);
+        return value === '外部频度' ? '奇珍' : value;
+      } } },
       getCreatureState: () => ({
         enabled: true,
         entries: mockCreatures,
@@ -3692,11 +2795,12 @@ runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignme
   shell.filtersDiv.querySelector('[data-aw-cx-menu="rarity"]').onclick({ stopPropagation() {} });
   const raritySelect = shell.filtersDiv.querySelector('[data-aw-creature-rarity-filter="奇珍"]');
   raritySelect.onclick({ stopPropagation() {} });
+  assert.ok(rarityCalls.includes('外部频度'));
   assert.strictEqual(UI.creatureCodex.selected, 'c_curio', 'selecting 奇珍 in 生态频度 dropdown filters creature list to 晶冠亚龙');
   assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-rarity-tier="奇珍" data-aw-creature-rarity="1">奇珍</span>'), 'filtered detail card renders 奇珍 Morandi capsule');
 });
 
-runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldown/Volume/Badges & R2 Signals', 'renders >100 .is-supercritical gauges with clamped bar height, phenology cooldown/volume pills & filter chips, 4-state directory badges (本轮命中/达标待抽/冷却中/蓄压), and runtime R2 signals in studio', () => {
+runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldown/Volume/Badges & R2 Signals', 'renders >100 .is-supercritical gauges with clamped bar height, phenology cooldown/volume pills & filter chips, 4-state directory badges (本轮命中/达标待抽/冷却中/蓄压), and runtime R2 signals via API', () => {
   const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
   const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
 
@@ -3881,79 +2985,13 @@ runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldow
   const filteredReaderHtml = pShell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
   assert.ok(filteredReaderHtml.includes('魔力·精确区间 / 失衡·未盛[0..65)'), 'renders custom & unguarded stage labels');
 
-  // 3. Stage U2: current runtime axes promoted to the studio
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
-  const { computeWorldWeather } = require('../src/engine');
-  const snap = computeWorldWeather({ seed: 'regression', worldLocation: '诺斯加德-白港' });
-  const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => null);
-  const r2Meta = {
-    id: 'custom_fauna',
-    label: '生灵',
-    tabIcon: '🦌',
-    entryPrefix: '[DLC][生灵]',
-    enabledSignals: ['axis.temperature', 'axis.moisture', 'axis.mana'],
-    fields: [{ key: '习性', label: '习性', type: 'textarea', slot: 'section' }]
-  };
-  authoring.registerAdapter('custom_fauna', r2Meta);
-
-  const studioUI = { doc, codexTheme: 'journal', devActiveDomain: '__manifest__' };
-  let savedFaunaPayload = null;
-  const devCtrl = createDevStudioController({
-    UI: studioUI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: { list: () => [{ id: 'custom_fauna', label: '生灵' }] },
-        authoring: Object.assign({}, authoring, {
-          saveEntry: (_dom, p) => {
-            savedFaunaPayload = p;
-            return { ok: true, replaced: false, entryName: p.name, bookName: '生灵书' };
-          }
-        })
-      }
-    }
+  const signals = createAuthoringRegistry();
+  const ranges = { 'axis.temperature': [40, 100], 'axis.moisture': [0, 35], 'axis.mana': [0, 60] };
+  const evaluate = mana => signals.evaluateCustomRule('custom_fauna', { rule: { ranges } }, {
+    envView: { axes: { temperature: 40, moisture: 35, mana } }, onMissingSignal: 'fail'
   });
-  const studioBody = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv: studioBody });
-
-  // Verify the 3 current axes appear in __manifest__ selector
-  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="axis.temperature"]'), '__manifest__ exposes axis.temperature checkbox');
-  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="axis.moisture"]'), '__manifest__ exposes axis.moisture checkbox');
-  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="axis.mana"]'), '__manifest__ exposes axis.mana checkbox');
-
-  // Switch to custom_fauna and verify range controls + round-trip hydration for all 3 axes
-  studioBody.querySelector('[data-aw-dev-domain="custom_fauna"]').onclick({ stopPropagation() {} });
-  const tempMin = studioBody.querySelector('[data-aw-dev-x-sig-num-min="axis.temperature"]');
-  const moistureMax = studioBody.querySelector('[data-aw-dev-x-sig-num-max="axis.moisture"]');
-  const manaMax = studioBody.querySelector('[data-aw-dev-x-sig-num-max="axis.mana"]');
-  assert.ok(tempMin && moistureMax && manaMax, 'custom_fauna renders range controls for temperature, moisture, and mana (0..100)');
-  assert.strictEqual(manaMax.getAttribute('max'), '100', 'axis.mana max attribute is 100');
-
-  const faunaName = studioBody.querySelector('[data-aw-dev-x-inp="name"]');
-  faunaName.value = '风原雪鹿';
-  faunaName.oninput({ stopPropagation() {} });
-  tempMin.value = '40';
-  tempMin.oninput({ stopPropagation() {} });
-  moistureMax.value = '35';
-  moistureMax.oninput({ stopPropagation() {} });
-  manaMax.value = '60';
-  manaMax.oninput({ stopPropagation() {} });
-
-  studioBody.querySelector('[data-aw-dev-x-save="1"]').onclick({ stopPropagation() {} });
-  assert.deepStrictEqual(savedFaunaPayload.rule.ranges, {
-    'axis.temperature': [40, 100],
-    'axis.moisture': [0, 35],
-    'axis.mana': [0, 60]
-  }, 'saves exact ranges for temperature, moisture, and mana');
-
-  const hydratedFauna = devCtrl.applyEntryToCustomDraft('custom_fauna', {
-    name: '回填雪鹿',
-    fields: { '习性': '喜静怕风' },
-    rule: savedFaunaPayload.rule
-  }, r2Meta);
-  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['axis.temperature'], { enabled: true, min: 40, max: 100 });
-  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['axis.moisture'], { enabled: true, min: 0, max: 35 });
-  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['axis.mana'], { enabled: true, min: 0, max: 60 });
+  assert.strictEqual(evaluate(60).active, true);
+  assert.strictEqual(evaluate(61).active, false);
 });
 
 runTest('Batch E3 :: SubRegion Map Range Highlight & Dev Lasso Tool (5 Quantitative Redlines)', 'validates <1e-4 round-trip coordinate math across 5 transforms x 20 pts, 0/1/2/collinear3/5-pt envelope geometry, concave pointInPolygon with 1.5e-4 edge tolerance, lossless duplicate-stem UI.mapMarkers, orphan+conflict audit & 白港/挽歌堡/内苍白海 4-col diff, 0 floating balls, and Player/Dev bundle physical isolation', () => {
@@ -4498,35 +3536,9 @@ runTest('Batch E3 :: Seamless 50-SubRegion Voronoi Tiling, OverlayHost-Null Reco
   assert.strictEqual(draftsMapRef[createdId], undefined, 'deleting custom subregion permanently removes it from draftsMap');
 });
 
-runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Slider & Codex Dynamic Safety Display', 'supports safetyMin/safetyMax (0..100, presets, clear), entry-switch reset, text/JSON round-trip, sandbox opt.safety live evaluation with safetyGate & ruleError, and codex axes.safety + safetyEquilibrium + gateMode display with missing-field fallback', () => {
-  const { computeWorldWeather } = require('../src/engine');
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+runTest('Batch E3 :: Stage R2.5 Phenology Codex', 'dynamic safety, aftermath, provisional time and missing readings', () => {
   const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
 
-  const snap = computeWorldWeather({ seed: 'astaria-r25-fe', worldLocation: '奥古斯提姆帝国' });
-  const evalCalls = [];
-  const baseAuthoring = createAuthoringRegistry({}, () => {}, () => snap, () => ({ all: [], enabled: [] }));
-  const authoring = Object.assign({}, baseAuthoring, {
-    evaluateDraftLive(domain, form, opt) {
-      evalCalls.push({ domain, form, opt });
-      return baseAuthoring.evaluateDraftLive(domain, form, opt);
-    }
-  });
-
-  const doc = createMockDocument();
-  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'phenology', snapshot: snap };
-  const devCtrl = createDevStudioController({
-    UI,
-    host: { document: doc },
-    opts: {
-      api: {
-        domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [] }) },
-        authoring
-      }
-    }
-  });
-
-  // 1. Hydrate an entry with explicit safety bounds & aftermath, then switch to an unbounded entry -> zero stale leakage
   const firstEntry = parsePhenomenaEntries([{
     comment: '[DLC][现象][夜巡灯火]',
     content: [
@@ -4550,10 +3562,6 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
     ].join('\n')
   }])[0];
 
-  devCtrl.applyEntryToPhenologyDraft(firstEntry);
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '40', 'hydrates safetyMin=40');
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '85', 'hydrates safetyMax=85');
-
   const secondEntry = parsePhenomenaEntries([{
     comment: '[DLC][现象][微风晴草]',
     content: [
@@ -4570,86 +3578,10 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
     ].join('\n')
   }])[0];
 
-  devCtrl.applyEntryToPhenologyDraft(secondEntry);
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '', 'switching entry resets safetyMin to empty');
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '', 'switching entry resets safetyMax to empty');
+  assert.deepStrictEqual([firstEntry.rule.safetyMin, firstEntry.rule.safetyMax], [40, 85]);
+  assert.strictEqual(secondEntry.rule.safetyMin, undefined);
+  assert.strictEqual(secondEntry.rule.safetyMax, undefined);
 
-  // 2. Mount phenology studio pane and test safetyMin/safetyMax inputs (including 0, 100, presets, clear) & round-trip
-  devCtrl.applyEntryToPhenologyDraft(firstEntry);
-  const bodyDiv = doc.createElement('div');
-  devCtrl.renderDevStudioPane({ bodyDiv });
-
-  const sMinInp = bodyDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
-  const sMaxInp = bodyDiv.querySelector('[data-aw-dev-p-safety-max="1"]');
-  const simSafetySlider = bodyDiv.querySelector('[data-aw-dev-sim-safety="1"]');
-  const simSafetyNum = bodyDiv.querySelector('[data-aw-dev-sim-safety-num="1"]');
-  assert.ok(sMinInp && sMaxInp && simSafetySlider && simSafetyNum, 'renders safetyMin/safetyMax inputs and sandbox 0..100 slider + number box');
-
-  // Test boundary values 0 and 100
-  sMinInp.value = '0';
-  sMinInp.oninput({ stopPropagation() {} });
-  sMaxInp.value = '100';
-  sMaxInp.oninput({ stopPropagation() {} });
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '0', '0 is accepted as valid safetyMin');
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '100', '100 is accepted as valid safetyMax');
-
-  // Test preset [安稳 ≥65]
-  const calmPresetBtn = bodyDiv.querySelector('[data-aw-dev-p-safety-preset="calm"]');
-  assert.ok(calmPresetBtn, 'renders [安稳 ≥65] preset button');
-  calmPresetBtn.onclick({ stopPropagation() {} });
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '65', 'calm preset sets safetyMin=65');
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '', 'calm preset clears safetyMax');
-
-  // Drag sandbox safety slider to 0 -> passes opt.safety = 0 to evaluateDraftLive and fails ≥65 gate
-  simSafetySlider.value = '0';
-  simSafetySlider.oninput({ stopPropagation() {} });
-  const lastCallAt0 = evalCalls[evalCalls.length - 1];
-  assert.strictEqual(lastCallAt0.opt.safety, 0, 'sandbox safety slider passes opt.safety = 0 to evaluateDraftLive');
-  const gateChipAt0 = bodyDiv.querySelector('[data-aw-dev-pheno-safety-gate]');
-  assert.ok(gateChipAt0 && gateChipAt0.getAttribute('data-aw-dev-pheno-safety-gate') === '0', 'safetyGate chip shows unmet (0) when safety=0 < 65');
-
-  // Drag sandbox safety slider to 80 -> passes opt.safety = 80 and meets ≥65 gate
-  simSafetySlider.value = '80';
-  simSafetySlider.oninput({ stopPropagation() {} });
-  const lastCallAt80 = evalCalls[evalCalls.length - 1];
-  assert.strictEqual(lastCallAt80.opt.safety, 80, 'sandbox safety slider passes opt.safety = 80 to evaluateDraftLive');
-  const gateChipAt80 = bodyDiv.querySelector('[data-aw-dev-pheno-safety-gate]');
-  assert.ok(gateChipAt80 && gateChipAt80.getAttribute('data-aw-dev-pheno-safety-gate') === '1', 'safetyGate chip shows met (1) when safety=80 >= 65');
-
-  // Test reversed interval ruleError display (safetyMin=80 > safetyMax=30)
-  sMinInp.value = '80';
-  sMinInp.oninput({ stopPropagation() {} });
-  sMaxInp.value = '30';
-  sMaxInp.oninput({ stopPropagation() {} });
-  const ruleErrEl = bodyDiv.querySelector('[data-aw-dev-pheno-rule-error="1"]');
-  assert.ok(ruleErrEl && ruleErrEl.textContent.includes('安全度区间反向'), 'renders evaluated.ruleError when safetyMin > safetyMax');
-
-  // Test valid interval [50, 90] export & import round-trip preserving 旅人手记 and 跨槽改写
-  sMinInp.value = '50';
-  sMinInp.oninput({ stopPropagation() {} });
-  sMaxInp.value = '90';
-  sMaxInp.oninput({ stopPropagation() {} });
-  const exportBtn = bodyDiv.querySelector('[data-aw-dev-export-json="1"]');
-  exportBtn.onclick({ stopPropagation() {} });
-  assert.ok(UI.devLastExportedJson.includes('"安全度: [50, 90]"') || UI.devLastExportedJson.includes('安全度: [50, 90]'), 'exported worldbook JSON contains 安全度: [50, 90]');
-  assert.ok(UI.devLastExportedJson.includes('跨槽改写: 安全度·小幅抬升'), 'exported worldbook JSON preserves 跨槽改写');
-  const importedObj = authoring.importWorldbook('phenology', UI.devLastExportedJson);
-  devCtrl.applyEntryToPhenologyDraft(importedObj.entries[0]);
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '50', 'round-trip import preserves safetyMin=50');
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '90', 'round-trip import preserves safetyMax=90');
-  assert.strictEqual(UI.devPhenologyForm.note, '城墙火把彻夜不熄。', 'round-trip import preserves 旅人手记');
-
-  // Test [不限] preset clears safety bounds (re-query after export rebuild)
-  const unboundBtn = bodyDiv.querySelector('[data-aw-dev-p-safety-preset="unbounded"]');
-  unboundBtn.onclick({ stopPropagation() {} });
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '', 'unbounded preset clears safetyMin');
-  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '', 'unbounded preset clears safetyMax');
-  const clearedRule = bodyDiv.querySelector('.aw-dev-raw')
-    ? bodyDiv.querySelector('.aw-dev-raw').textContent
-    : '';
-  assert.ok(!clearedRule.includes('安全度: [50, 90]'), 'unbounded preset removes text 安全度 line from raw preview');
-
-  // 3. Phenology Codex Page: dynamic safety monitor (axes.safety + safetyEquilibrium + gateMode), missing-field fallback, and entry safetyGate badge
   const codexDoc = createMockDocument();
   const codexUI = {
     doc: codexDoc,
@@ -4715,33 +3647,16 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
   assert.ok(!fallbackMonitorText.includes('NaN') && !fallbackMonitorText.includes('0'), 'never renders NaN or false 0 for missing safety');
 });
 
-runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chinese/Alias) & 4-Domain Studio Round-Trip', 'validates 16/17 threshold, baigang/bg/白港/沙 & custom alias pinyin search, view-only filter & visible-only batch select, migrated/unresolved badges, 4-domain save->import->evaluate, and unsaved draft preservation across geoRevision', () => {
+runTest('Batch E3 :: Stage M1 Effective subregions', 'dynamic signal options, narrow creature gate and phenology union', () => {
   const { applyEffectiveGeoPatches } = require('../src/effectiveGeo');
   const { resolveSignalOptions } = require('../src/domainSignals');
   const { computeWorldWeather } = require('../src/engine');
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
   const { parseLoreEntries } = require('../src/loreScanner');
   const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
   const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
 
   try {
     applyEffectiveGeoPatches([], null);
-    const doc = createMockDocument();
-
-    // 1. 16 vs 17 threshold & tuple/object compatibility
-    const opts16 = Array.from({ length: 16 }, (_, i) => [`opt_${i}`, `选项${i}`]);
-    const opts17 = Array.from({ length: 17 }, (_, i) => [`opt_${i}`, `选项${i}`]);
-    const box16 = doc.createElement('div');
-    box16.innerHTML = renderSchemaFormHtml([{ key: 's16', type: 'multiselect', label: '16项', options: opts16 }], { s16: ['opt_1'] });
-    assert.strictEqual(box16.querySelector('[data-aw-sf-enhanced="0"]') !== null, true, '<=16 ungrouped options renders flat mode');
-    assert.strictEqual(box16.querySelector('[data-aw-sf-search-inp="s16"]'), null, '<=16 ungrouped options does not render search input');
-
-    const box17 = doc.createElement('div');
-    box17.innerHTML = renderSchemaFormHtml([{ key: 's17', type: 'multiselect', label: '17项', options: opts17 }], { s17: ['opt_2'] });
-    assert.strictEqual(box17.querySelector('[data-aw-sf-enhanced="1"]') !== null, true, '17 options activates enhanced grouped mode');
-    assert.ok(box17.querySelector('[data-aw-sf-group-name="全部"]'), 'ungrouped >16 options use default group 全部');
-
-    // 2. Pinyin full-spelling (baigang), initials (bg), Chinese (白港 / 沙), custom alias, view-only filter & visible-only batch select
     applyEffectiveGeoPatches([{
       book: 'geo-test',
       uid: 1,
@@ -4765,130 +3680,16 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
     assert.ok(subOpts.some(o => o.value === 'augustium_custom_54'), 'resolveSignalOptions includes dynamic 54th subregion');
     assert.ok(!subOpts.some(o => o.value === 'frost_ridge_whitestone'), 'resolveSignalOptions hides deleted subregion');
 
-    const sfBox = doc.createElement('div');
-    const sfSchema = [{
-      key: 'subIds',
-      type: 'multiselect',
-      label: '子区选择',
-      options: subOpts
-    }];
-    const sfVals = { subIds: ['bernes_academy', 'frost_ridge_whitestone', 'augustium_capital'] };
-    sfBox.innerHTML = renderSchemaFormHtml(sfSchema, sfVals, { environment: createTestEnvironmentApi() });
-
-    // Check migrated & unresolved yellow badges
-    const migratedBadge = sfBox.querySelector('[data-aw-sf-migrated="bernes_academy"]');
-    assert.ok(migratedBadge && migratedBadge.textContent.includes('已迁移'), 'renders yellow 已迁移 badge for redirected old ID bernes_academy');
-    const unresolvedChip = sfBox.querySelector('[data-aw-sf-unresolved="1"]');
-    assert.ok(unresolvedChip && unresolvedChip.getAttribute('data-aw-sf-val') === 'frost_ridge_whitestone' && unresolvedChip.textContent.includes('已移除'), 'renders yellow 已移除 chip for deleted ID without redirect');
-
-    let changeCount = 0;
-    bindSchemaFormEvents(sfBox, sfSchema, sfVals, () => { changeCount++; });
-
-    const searchInp = sfBox.querySelector('[data-aw-sf-search-inp="subIds"]');
-    for (const q of ['baigang', 'bg', '白港']) {
-      searchInp.value = q;
-      searchInp.oninput({ stopPropagation() {} });
-      const wpChip = sfBox.querySelector('[data-aw-sf-val="nosgard_whiteport"]');
-      assert.strictEqual(wpChip.getAttribute('data-aw-sf-hidden'), '0', `query "${q}" matches nosgard_whiteport`);
-      const capChip = sfBox.querySelector('[data-aw-sf-val="augustium_capital"]');
-      assert.strictEqual(capChip.getAttribute('data-aw-sf-hidden'), '1', `query "${q}" hides augustium_capital`);
-    }
-
-    // Hidden selected item (augustium_capital) must NOT be lost when extracting values during active search filter!
-    const extractedDuringSearch = extractSchemaFormValues(sfBox, sfSchema, sfVals);
-    assert.ok(extractedDuringSearch.subIds.includes('augustium_capital'), 'view filter never drops hidden selected items');
-    assert.ok(extractedDuringSearch.subIds.includes('bernes_port'), 'redirected bernes_academy normalizes to canonical bernes_port');
-    assert.ok(extractedDuringSearch.subIds.includes('frost_ridge_whitestone'), 'unresolved deleted ID stays in draft until explicitly removed');
-
-    // Search "沙" & custom Chinese alias "紫晶渡口"
-    searchInp.value = '沙';
-      searchInp.oninput({ stopPropagation() {} });
-    assert.strictEqual(sfBox.querySelector('[data-aw-sf-val="storm_desert_behemoth"]').getAttribute('data-aw-sf-hidden'), '0', 'query "沙" matches desert subregion');
-    searchInp.value = '紫晶渡口';
-    searchInp.oninput({ stopPropagation() {} });
-    assert.strictEqual(sfBox.querySelector('[data-aw-sf-val="augustium_custom_54"]').getAttribute('data-aw-sf-hidden'), '0', 'query "紫晶渡口" matches newly added custom alias');
-
-    // Group select-all while filtered to "紫晶渡口" only selects visible item (augustium_custom_54) in 帝国腹地 and fires onChange once
-    const beforeChanges = changeCount;
-    const augAllBtn = sfBox.querySelector('[data-aw-sf-group-target="帝国腹地"]');
-    augAllBtn.onclick({ stopPropagation() {}, preventDefault() {} });
-    assert.strictEqual(changeCount, beforeChanges + 1, 'batch group select fires onChange exactly once');
-    assert.ok(sfVals.subIds.includes('augustium_custom_54'), 'visible item in group is selected');
-    assert.ok(!sfVals.subIds.includes('augustium_chiyuan'), 'hidden item in group is not selected by filtered group-all');
-
-    // Click unresolved chip to explicitly remove it
-    unresolvedChip.onclick({ stopPropagation() {} });
-    assert.ok(!sfVals.subIds.includes('frost_ridge_whitestone'), 'clicking unresolved chip removes it from draft');
-
-    // 3. Four Studio Domains Round-Trip & Unsaved Draft Preservation across geoRevision
-    const snap = computeWorldWeather({ seed: 'm1-studio', worldTime: '复兴纪元488年-3月-15日-星期一-14:00', worldLocation: '奥古斯提姆帝国' });
-    const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => ({ all: [], enabled: [], byName: {} }));
-    authoring.registerAdapter('custom_herbs', {
-      id: 'custom_herbs',
-      label: '草药',
-      tabIcon: '🌿',
-      entryPrefix: '[DLC][草药]',
-      enabledSignals: ['geo.subRegions'],
-      fields: [{ key: '功效', label: '功效', type: 'text', slot: 'section' }]
-    });
-
-    let geoListeners = [];
-    const studioUI = { doc, codexOpen: true, codexDevOpen: true, codexTheme: 'journal', devActiveDomain: 'weather', snapshot: snap };
-    const devCtrl = createDevStudioController({
-      UI: studioUI,
-      host: { document: doc },
-      opts: {
-        api: {
-          store: {
-            subscribe(topics, fn) {
-              geoListeners.push(fn);
-              return () => { geoListeners = geoListeners.filter(x => x !== fn); };
-            }
-          },
-          environment: {
-          ...createTestEnvironmentApi(),
-            getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
-            getGeoRevision: () => require('../src/effectiveGeo').getGeoRevision()
-          },
-          domains: { list: () => [{ id: 'custom_herbs', label: '草药' }], getCatalog: () => ({ all: [], enabled: [], byName: {} }) },
-          authoring
-        }
-      }
-    });
-
-    const bodyDiv = doc.createElement('div');
-    devCtrl.renderDevStudioPane({ bodyDiv });
-
-    // (a) Weather studio: select augustium_custom_54, export -> import -> evaluate, then clear and verify baseGeo is cleared
-    studioUI.devForm.name = '曜金晴岚';
-    studioUI.devForm.allRegions = false;
-    studioUI.devForm.regionIds = ['augustium'];
-    studioUI.devForm.subRegionIds = ['augustium_custom_54'];
-    devCtrl.renderDevStudioPane({ bodyDiv });
-    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
-    const wImported = authoring.importWorldbook('weather', studioUI.devLastExportedJson);
-    assert.deepStrictEqual(wImported.entries[0].rule.geo.subRegionIds, ['augustium_custom_54'], 'weather round-trip preserves subRegionIds');
-    const wParsed = parseLoreEntries([wImported.entries[0].rawEntry]);
+    const wParsed = parseLoreEntries([{
+      comment: '[DLC][天气][曜金晴光]',
+      content: '景象: 金光\n<%# astaria-rules:v1 {"geo":{"regionIds":["augustium"],"subRegionIds":["augustium_custom_54"]}} %>'
+    }]);
     assert.ok(wParsed.all[0].geoScope.subRegionIds.includes('augustium_custom_54'), 'parsed weather entry narrows geoScope to augustium_custom_54');
 
-    // Clear weather subRegionIds -> must clear _ruleUi.baseGeo.subRegionIds and not resurrect
-    devCtrl.applyEntryToDevDraft(wImported.entries[0]);
-    studioUI.devForm.subRegionIds = [];
-    devCtrl.renderDevStudioPane({ bodyDiv });
-    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
-    const wCleared = authoring.importWorldbook('weather', studioUI.devLastExportedJson);
-    assert.strictEqual(wCleared.entries[0].rule?.geo?.subRegionIds, undefined, 'clearing weather subRegionIds removes geo.subRegionIds without resurrection');
-
-    // (b) Creature studio: pick augustium_custom_54 in augustium -> another subregion in augustium (augustium_capital) has 0 weight!
-    bodyDiv.querySelector('[data-aw-dev-domain="creature"]').onclick({ stopPropagation() {} });
-    studioUI.devCreatureForm.name = '曜金岩蜥';
-    studioUI.devCreatureForm.regionIds = ['augustium'];
-    studioUI.devCreatureForm.subRegionIds = ['augustium_custom_54'];
-    devCtrl.renderDevStudioPane({ bodyDiv });
-    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
-    const cImported = authoring.importWorldbook('creature', studioUI.devLastExportedJson);
-    assert.deepStrictEqual(cImported.entries[0].rule.subRegionIds, ['augustium_custom_54'], 'creature round-trip saves rule.subRegionIds');
-    const cParsed = parseCreatureEntries([cImported.entries[0].rawEntry])[0];
+    const [cParsed] = parseCreatureEntries([{
+      comment: '[DLC][魔物][曜金岩蜥]',
+      content: '真名: 曜金岩蜥\n<%# astaria-creature-rules:v1 {"regionIds":["augustium"],"subRegionIds":["augustium_custom_54"]} %>'
+    }]);
     const snapInCustom54 = computeWorldWeather({ seed: 'm1-c', worldTime: '复兴纪元488年-3月-15日-星期一-14:00', worldLocation: '奥古斯提姆·曜金谷' });
     const snapInCapital = computeWorldWeather({ seed: 'm1-c', worldTime: '复兴纪元488年-3月-15日-星期一-14:00', worldLocation: '奥古斯提姆·阿斯塔利亚帝都' });
     const radarIn54 = evaluateCreature(cParsed, snapInCustom54);
@@ -4897,53 +3698,28 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
     assert.strictEqual(radarInCap.gates.find(g => g.label === '地貌大区').ok, false, 'creature hard-fails region gate in sibling subregion augustium_capital');
     assert.strictEqual(radarInCap.weight, 0, 'creature weight is strictly 0 in sibling subregion augustium_capital');
 
-    // (c) Phenology studio: macro region augustium + outside leaf storm_desert_behemoth -> union scope
-    bodyDiv.querySelector('[data-aw-dev-domain="phenology"]').onclick({ stopPropagation() {} });
-    studioUI.devPhenologyForm.name = '金沙共鸣';
-    studioUI.devPhenologyForm.allRegions = false;
-    studioUI.devPhenologyForm.regionIds = ['augustium'];
-    studioUI.devPhenologyForm.subRegionIds = ['storm_desert_behemoth'];
-    studioUI.devPhenologyForm.subRegionIdsEdited = true;
-    devCtrl.renderDevStudioPane({ bodyDiv });
-    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
-    const pImported = authoring.importWorldbook('phenology', studioUI.devLastExportedJson);
-    const pParsed = parsePhenomenaEntries([pImported.entries[0].rawEntry])[0];
+    const [pParsed] = parsePhenomenaEntries([{
+      comment: '[DLC][现象][金沙共鸣]',
+      content: '景象: 金沙共鸣\n<%# astaria-phenology-rules:v1 {"regions":["augustium"],"subRegions":["storm_desert_behemoth"]} %>'
+    }]);
     assert.ok(pParsed.rule.geoScope.wholeRegionIds.includes('augustium'), 'un-narrowed macro region augustium stays wholeRegion');
     assert.ok(pParsed.rule.geoScope.subRegionIds.includes('storm_desert_behemoth'), 'outside leaf storm_desert_behemoth is included in union');
 
-    // (d) Custom domain studio: geo.subRegions saves into rule.in['geo.subRegions']
-    bodyDiv.querySelector('[data-aw-dev-domain="custom_herbs"]').onclick({ stopPropagation() {} });
-    const herbChip = bodyDiv.querySelector('[data-aw-dev-x-subreg="augustium_custom_54"]');
-    assert.ok(herbChip, 'custom_herbs renders grouped subregion chip for augustium_custom_54');
-    herbChip.onclick({ stopPropagation() {} });
-    studioUI.devCustomForms.custom_herbs.name = '紫晶灵草';
-    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
-    const xImported = authoring.importWorldbook('custom_herbs', studioUI.devLastExportedJson);
-    assert.deepStrictEqual(xImported.entries[0].rule.in['geo.subRegions'], ['augustium_custom_54'], 'custom domain writes rule.in["geo.subRegions"]');
-    assert.strictEqual(xImported.entries[0].rule.signals, undefined, 'custom domain does not duplicate into rule.signals');
-
-    // (e) Unsaved draft & search query preserved across geoRevision change
-    const sfSearch = bodyDiv.querySelector('[data-aw-sf-search-inp="geo.subRegions"]');
-    sfSearch.value = '曜金';
-    sfSearch.oninput({ stopPropagation() {} });
-    applyEffectiveGeoPatches([], null); // triggers geoRevision increment back to 50 subregions
-    studioUI._devForceRebuildNext = true;
-    devCtrl.renderDevStudioPane({ bodyDiv });
-    assert.strictEqual(studioUI.devCustomForms.custom_herbs.name, '紫晶灵草', 'unsaved custom draft name preserved across geoRevision change');
-    assert.strictEqual(bodyDiv.querySelector('[data-aw-sf-search-inp="geo.subRegions"]').value, '曜金', 'search query preserved across geoRevision rebuild');
+    const api = createAuthoringRegistry();
+    const rule = api.normalizeCustomRuleValue({ signals: { 'geo.subRegions': ['augustium_custom_54'] } });
+    assert.deepStrictEqual(rule.in['geo.subRegions'], ['augustium_custom_54']);
+    assert.strictEqual(rule.signals, undefined);
+    const matches = snap => api.evaluateCustomRule('custom_herbs', { rule }, { envView: snap.environment }).active;
+    assert.strictEqual(matches(snapInCustom54), true);
+    assert.strictEqual(matches(snapInCapital), false);
   } finally {
     applyEffectiveGeoPatches([], null);
   }
 });
 
-
-// Stage G: real authoring registry + studio DOM. node:test awaits host writes and
-// keeps these async groups independent of the synchronous legacy runner above.
+// Stage G: production parsers, runtime gates and rule-free codex prose.
 {
   const stageGTest = require('node:test');
-  const { setImmediate: nextTurn } = require('node:timers/promises');
-  const { createAuthoringRegistry } = require('../src/authoringRegistry');
-  const { createDevStudioController } = require('../src/ui/studio/devStudioSubview');
   const { formatLoreSections, formatLoreJournalHtml, extractLoreFragmentList, formatLoreFragmentSections } = require('../src/ui/units/loreArticleUnit');
   const { parseLoreEntries } = require('../src/loreScanner');
   const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
@@ -4951,54 +3727,13 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
   const { resolveLocation } = require('../src/regions');
   const { computeWorldWeather, matchEntryCondition } = require('../src/engine');
   const { readSite } = require('../src/phenology');
-  const { xsmYamlComparable } = require('../src/xsmYamlCompiler');
-  const event = { stopPropagation() {} };
+  const { compileXsmNaturalYaml } = require('../src/xsmYamlCompiler');
+  const { getEffectiveGeo } = require('../src/effectiveGeo');
   const tag = { weather: '天气', creature: '魔物', phenology: '现象' };
   const fixture = (domain, name, content) => ({ uid: 9, comment: `[DLC][${tag[domain]}][${name}]`, content, key: ['保留宿主键'] });
-  function studio() {
-    let hostWrites = 0;
-    const books = new Map(), catalogs = new Map();
-    const host = {
-      async getWorldbook(name) { return structuredClone(books.get(name) || []); },
-      async createOrReplaceWorldbook(name, rows) { hostWrites++; books.set(name, structuredClone(rows)); }
-    };
+  stageGTest('Stage G :: YAML, EJS and mixed rules reach the same runtime gates', () => {
     const snap = computeWorldWeather({ seed: 'f1-verify', worldTime: '复兴纪元489年-6月-8日-星期三-18:00', worldLocation: '风语草原' });
-    const authoring = createAuthoringRegistry(host, () => {}, () => snap, d => catalogs.get(d) || { all: [], enabled: [] });
-    const doc = createMockDocument();
-    const UI = { doc, codexOpen: true, codexTheme: 'journal', devActiveDomain: 'weather', snapshot: snap };
-    const opts = { api: { domains: { list: () => [], getCatalog: d => catalogs.get(d) }, authoring } };
-    const devCtrl = createDevStudioController({ UI, host, opts });
-    const bodyDiv = doc.createElement('div');
-    const render = () => devCtrl.renderDevStudioPane({ bodyDiv });
-    const form = d => UI[{ weather: 'devForm', creature: 'devCreatureForm', phenology: 'devPhenologyForm' }[d]];
     const parse = (d, r) => d==='weather'?parseLoreEntries([r]).all[0]:d==='creature'?parseCreatureEntries([r])[0]:parsePhenomenaEntries([r])[0];
-    function load(d, r, ingress='import', target='测试书') {
-      UI.devActiveDomain = d;
-      if(ingress==='codex') {
-        const parsed=parse(d,r); catalogs.set(d,{all:[parsed],enabled:[parsed]});
-        assert.ok(devCtrl.openAndLoadEntry(d,parsed.name), '图鉴直接编辑打开制作台');
-      } else {
-        const imported=authoring.importWorldbook(d,{entries:{[r.uid??0]:r}}).entries[0];
-        devCtrl[{weather:'applyEntryToDevDraft',creature:'applyEntryToCreatureDraft',phenology:'applyEntryToPhenologyDraft'}[d]](imported);
-      }
-      form(d).targetBook=target;render();
-    }
-    return {UI,doc,devCtrl,authoring,bodyDiv,host,books,snap,parse,render,load,form,writes:()=>hostWrites};
-  }
-  function stageGClick(root, selector) {
-    const el=root.querySelector(selector);
-    assert.ok(el, selector);
-    el.onclick(event);
-  }
-  function stageGInput(root, selector, value) {
-    const el=root.querySelector(selector);
-    assert.ok(el, selector);
-    el.value=String(value);
-    el.oninput(event);
-  }
-
-  stageGTest("Stage G :: 27 format round trips via each ingress (54 saves)", async () => {
-    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
     const matrixCases = [
       {
         domain: 'weather',
@@ -5006,14 +3741,8 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
         yaml: '自然天象-矩阵天象:\n  景象: 矩阵霞光。\n  环境条件:\n    寒暑: 25~75\n    水汽: 30~80',
         ejs: '自然天象-矩阵天象:\n  景象: 矩阵霞光。\n<%# astaria-rules:v1 {"axes":{"temp":[25,75],"moist":[30,80]}} %>',
         mixed: '自然天象-矩阵天象:\n  景象: 矩阵霞光。\n  环境条件:\n    寒暑: 25~75\n<%# astaria-rules:v1 {"axes":{"moist":[30,80]}} %>',
-        edit(bDiv) {
-          const inp = bDiv.querySelector('[data-aw-dev-rule-min="temp"]');
-          inp.value = '40';
-          inp.oninput({ stopPropagation() {} });
-        },
-        saveSel: '[data-aw-dev="save"]',
         checkRule(r) {
-          assert.deepEqual(r.axes.temp, [40, 75]);
+          assert.deepEqual(r.axes.temp, [25, 75]);
           assert.deepEqual(r.axes.moist, [30, 80]);
         }
       },
@@ -5023,14 +3752,8 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
         yaml: '真名: 矩阵魔物\n生物分类: 自然魔物\n生命层级: 第二层级\n栖息地: 奥古斯丁\n生态偏好:\n  生境安全: 20~70\n  魔力: 30~85',
         ejs: '真名: 矩阵魔物\n生物分类: 自然魔物\n生命层级: 第二层级\n栖息地: 奥古斯丁\n<%# astaria-creature-rules:v1 {"ecologicalProfile":{"preferences":{"safety":[20,70],"mana":[30,85]}}} %>',
         mixed: '真名: 矩阵魔物\n生物分类: 自然魔物\n生命层级: 第二层级\n栖息地: 奥古斯丁\n生态偏好:\n  生境安全: 20~70\n<%# astaria-creature-rules:v1 {"ecologicalProfile":{"preferences":{"mana":[30,85]}}} %>',
-        edit(bDiv) {
-          const inp = bDiv.querySelector('[data-aw-dev-c-rule-min="safety"]');
-          inp.value = '35';
-          inp.oninput({ stopPropagation() {} });
-        },
-        saveSel: '[data-aw-dev-c-save="1"]',
         checkRule(r) {
-          assert.deepEqual(r.ecologicalProfile.preferences.safety, [35, 70]);
+          assert.deepEqual(r.ecologicalProfile.preferences.safety, [20, 70]);
           assert.deepEqual(r.ecologicalProfile.preferences.mana, [30, 85]);
           assert.equal(r.preferences, undefined, 'no top-level preferences mirror');
         }
@@ -5041,22 +3764,14 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
         yaml: '景象：矩阵暖雾。\n环境条件：\n  安全度：25~75\n抽选调度：\n  基础权重：1.4',
         ejs: '景象：矩阵暖雾。\n<%# astaria-phenology-rules:v1 {"safetyMin":25,"safetyMax":75,"weight":1.4} %>',
         mixed: '景象：矩阵暖雾。\n环境条件：\n  安全度：25~75\n<%# astaria-phenology-rules:v1 {"weight":1.4} %>',
-        edit(bDiv) {
-          const inp = bDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
-          inp.value = '40';
-          inp.oninput({ stopPropagation() {} });
-        },
-        saveSel: '[data-aw-dev-p-save="1"]',
         checkRule(r) {
-          assert.equal(r.safetyMin, 40);
+          assert.equal(r.safetyMin, 25);
           assert.equal(r.safetyMax, 75);
           assert.equal(r.weight, 1.4);
         }
       }
     ];
 
-
-    const expectedEdits={weather:r=>{r.axes.temp=[40,75];},creature:r=>{r.ecologicalProfile.preferences.safety=[35,70];},phenology:r=>{r.safetyMin=40;}};
     function assertLive(domain,entry) {
       assert.ok(entry);
       if(domain==='weather') {
@@ -5070,45 +3785,17 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
         assert.equal(at(55).siteMatches,true);assert.equal(at(10).siteMatches,false);
       }
     }
-    let combos=0;
     for (const mc of matrixCases) {
-      assertLive(mc.domain,parse(mc.domain,fixture(mc.domain,mc.name,mc.yaml)));
-      for (const source of ['yaml','ejs','mixed']) for(const target of ['preserve','yaml','ejs']) {
-        // Run both public ingress paths for every cell, each with an independent host record.
-        for(const ingress of ['import','codex']) {
-          const label=`${mc.domain} ${source}→${target} (${ingress})`;
-          const row=fixture(mc.domain,mc.name,mc[source]);
-          const book=`矩阵书${combos}`;books.set(book,[row]);
-          const expected=structuredClone(authoring.inspectEntry(mc.domain,row).explicitRule);expectedEdits[mc.domain](expected);
-          load(mc.domain,row,ingress,book);
-          assert.equal(bodyDiv.querySelector('.aw-dev-raw').textContent,row.content,label);
-          stageGClick(bodyDiv,`[data-aw-dev-rule-format="${target}"]`);
-          mc.edit(bodyDiv);
-          const preview=bodyDiv.querySelector('.aw-dev-raw').textContent;
-          stageGClick(bodyDiv,'[data-aw-dev-export-json="1"]');
-          const exported=JSON.parse(UI.devLastExportedJson).entries[0];
-          assert.equal(exported.content,preview,label);
-          assert.deepEqual(exported.key,row.key,label);
-          const before=writes();stageGClick(bodyDiv,mc.saveSel);await nextTurn();
-          assert.equal(writes(),before+1,label);
-          const [saved]=books.get(book);assert.equal(saved.content,preview,label);assert.deepEqual(saved.key,row.key,label);
-          const parsed=authoring.inspectEntry(mc.domain,saved);
-          assert.deepEqual(parsed.diagnostics,[],label);
-          const format=target==='preserve'?source:target;assert.equal(parsed.sourceFormat,format,label);
-          if(format==='yaml')assert.doesNotMatch(saved.content,/<%#/,label);
-          assert.deepEqual(xsmYamlComparable(mc.domain,parsed.explicitRule),xsmYamlComparable(mc.domain,expected),label);
-          mc.checkRule(parsed.explicitRule);
-          if(format==='ejs')assertLive(mc.domain,parse(mc.domain,saved));
-          combos++;
-        }
+      for (const format of ['yaml', 'ejs', 'mixed']) {
+        const entry = parse(mc.domain, fixture(mc.domain, mc.name, mc[format]));
+        assertLive(mc.domain, entry);
+        assert.deepStrictEqual(entry.diagnostics || [], [], `${mc.domain}: ${format}`);
+        mc.checkRule(entry.rule);
       }
     }
-    assert.equal(combos,54);
   });
 
-  stageGTest("Stage G :: creature A/B reset and nested preferences", async () => {
-    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
-    UI.devActiveDomain='creature';
+  stageGTest('Stage G :: creature ecology and narrative fields stay scoped to one entry', () => {
     const cCardA = parseCreatureEntries([{
       comment: '[DLC][魔物][霜爪狼]',
       content: [
@@ -5148,31 +3835,18 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
       ].join('\n')
     }])[0];
 
-    devCtrl.applyEntryToCreatureDraft(cCardA);
-    assert.equal(UI.devCreatureForm.abilities.length, 1);
-    assert.equal(UI.devCreatureForm.drops.length, 1);
-    assert.deepEqual(UI.devCreatureForm.subRegionIds, ['nosgard_whiteport']);
-    assert.equal(UI.devCreatureForm.safetyMin, 10);
-    assert.equal(UI.devCreatureForm.safetyMax, 40);
-
-
-    devCtrl.applyEntryToCreatureDraft(cCardB);
-    assert.deepEqual([UI.devCreatureForm.abilities.length,UI.devCreatureForm.drops.length],[0,0]);
-    assert.equal(UI.devCreatureForm.fields['核心定义'],'');assert.deepEqual(UI.devCreatureForm.subRegionIds,[]);
-    devCtrl.applyEntryToCreatureDraft(cCardA);
-    UI.devCreatureForm.targetBook='魔物测试书';render();
-    stageGInput(bodyDiv,'[data-aw-dev-c-rule-min="mana"]',50);
-    stageGClick(bodyDiv,'[data-aw-dev-rule-format="ejs"]');
-    stageGClick(bodyDiv,'[data-aw-dev-c-save="1"]');await nextTurn();assert.equal(writes(),1);
-    const saved=authoring.inspectEntry('creature',books.get('魔物测试书')[0]);
-    assert.equal(saved.explicitRule.preferences,undefined);
-    assert.deepEqual(saved.explicitRule.ecologicalProfile.preferences.mana,[50,95]);
-    assert.equal(saved.explicitRule.trophicRole,'predator');assert.deepEqual(saved.explicitRule.companion_pull,{axis:'temperature',offset:-15});
-    assert.match(saved.narrativeContent,/霜袭/);assert.match(saved.narrativeContent,/霜狼牙/);
+    assert.deepStrictEqual(cCardA.rule.subRegionIds, ['nosgard_whiteport']);
+    assert.deepStrictEqual(cCardA.rule.ecologicalProfile.preferences, { safety: [10, 40], mana: [60, 95] });
+    assert.strictEqual(cCardA.rule.preferences, undefined);
+    assert.strictEqual(cCardA.rule.trophicRole, 'predator');
+    assert.deepStrictEqual(cCardA.rule.companion_pull, { axis: 'temperature', offset: -15 });
+    assert.match(cCardA.body, /霜袭/);
+    assert.match(cCardA.body, /霜狼牙/);
+    assert.doesNotMatch(cCardB.body, /霜袭|霜狼牙|寒原狼王/);
+    assert.strictEqual(cCardB.rule.companion_pull, undefined);
   });
 
-  stageGTest("Stage G :: 55℃, multi-period rain_light and half-open slot order", async () => {
-    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
+  stageGTest('Stage G :: 55℃, multi-period rain_light and half-open slot order', () => {
     const wYamlContent = [
       '自然天象-绯烬焚风:',
       '  天象层级: 大区',
@@ -5193,14 +3867,9 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
       '    寒暑偏移: +12',
       '    槽位推力: {炽暖: 中升}'
     ].join('\n');
-    const wRow = { uid: 1, comment: '[DLC][天气][绯烬焚风]', content: wYamlContent };
-
-    load('weather',wRow,'codex');
-    assert.equal(UI.devForm._ruleUi.celsiusMax,55);assert.equal(UI.devForm.periodId,'noon,dusk');assert.equal(UI.devForm.weatherPremise,'小雨');
-    stageGInput(bodyDiv,'[data-aw-dev-rule-min="temp"]',35);
-    stageGClick(bodyDiv,'[data-aw-dev-export-json="1"]');
-    const rule=authoring.importWorldbook('weather',UI.devLastExportedJson).entries[0].explicitRule;
-    assert.deepEqual(rule.axes,{celsius:[-20,55],temp:[35,90]});assert.deepEqual(rule.time.periods,['noon','dusk']);
+    const rule = compileXsmNaturalYaml(wYamlContent, 'weather', getEffectiveGeo()).patch;
+    assert.deepStrictEqual(rule.axes, { celsius: [-20, 55], temp: [20, 90] });
+    assert.deepStrictEqual(rule.time.periods, ['noon', 'dusk']);
     assert.equal(rule.sky.weatherCondition,'rain_light');assert.deepEqual(rule.effects,{axisDeltas:{temp:12},slotPulses:{heat:.16}});
     const pYamlContent = [
       '巡山人手记：雪化作白雾。',
@@ -5215,66 +3884,19 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
       '    魔力：[45, 155)',
       '    严寒：>=88'
     ].join('\n');
-    const pRow = { uid: 2, comment: '[DLC][现象][暖泉白雾]', content: pYamlContent };
-
-    load('phenology',pRow);
-    assert.deepEqual(UI.devPhenologyForm._ruleUi.slotOrder,['mana','cold']);
-    stageGInput(bodyDiv,'[data-aw-dev-p-safety-min="1"]',30);
-    stageGClick(bodyDiv,'[data-aw-dev-rule-format="ejs"]');
-    stageGClick(bodyDiv,'[data-aw-dev-export-json="1"]');
-    const p=authoring.importWorldbook('phenology',UI.devLastExportedJson).entries[0].explicitRule;
-    assert.equal(p.safetyMin,30);assert.deepEqual(p.slotGates,[{slot:'mana',stage:'custom',min:45,max:155},{slot:'cold',stage:'high',min:88}]);
+    const p = compileXsmNaturalYaml(pYamlContent, 'phenology', getEffectiveGeo()).patch;
+    assert.strictEqual(p.safetyMin, 25);
+    assert.deepStrictEqual(p.slotGates, [{ slot: 'mana', stage: 'custom', min: 45, max: 155 }, { slot: 'cold', stage: 'high', min: 88 }]);
   });
 
-  stageGTest("Stage G :: source-line diagnosis, blocked writes and online repair", async () => {
-    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
-    UI.devActiveDomain='phenology';
+  stageGTest('Stage G :: invalid interval and reserved field diagnostics retain source lines', () => {
     const errRow = {
       uid: 3,
       comment: '[DLC][现象][错误测试卡]',
       content: '景象：测试。\n环境条件：\n  安全度：95~20'
     };
-    const errImported = authoring.importWorldbook('phenology', { entries: { 3: errRow } }).entries[0];
-    devCtrl.applyEntryToPhenologyDraft(errImported);
-    UI.devPhenologyForm.targetBook = '现象测试书';
-    devCtrl.renderDevStudioPane({ bodyDiv });
-
-    const diagBox = bodyDiv.querySelector('[data-aw-dev-diagnostics="1"]');
-    assert.ok(diagBox, 'renders diagnostics container');
-    const diagItem = diagBox.querySelector('[data-aw-dev-diag-code="INTERVAL_REVERSED"]');
-    assert.ok(diagItem, 'renders INTERVAL_REVERSED diagnostic item on load');
-    assert.equal(diagItem.getAttribute('data-aw-dev-diag-line'), '3', 'diagnostic points to exact line 3');
-
-    // Click diagnostic item -> focuses raw editor on line 3
-    const rawEditor = bodyDiv.querySelector('[data-aw-dev-raw-editor="1"]');
-    let selected; rawEditor.setSelectionRange=(from,to)=>{selected=[from,to];};
-    diagItem.onclick(event);
-    assert.equal(rawEditor.value.slice(...selected).trim(),'安全度：95~20');
-    assert.equal(rawEditor.getAttribute('data-aw-focused-line'), '3', 'clicking diagnostic focuses line 3 in raw editor');
-
-    // Attempt save while error is present -> 0 host writes
-    const writesBeforeErrSave = writes();
-    bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-    await nextTurn();
-    assert.equal(writes(), writesBeforeErrSave, 'save is blocked with 0 host writes when error exists');
-
-    assert.throws(()=>authoring.exportWorldbook('phenology',[{name:'错误测试卡',content:errRow.content}]),{code:'INVALID_DRAFT'});
-    // Attempt export while error is present -> caught and reported in status
-    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
-    assert.match(UI.devPhenologyForm.statusMsg, /导出失败/, 'export catches INVALID_DRAFT and shows error status');
-
-    // Fix error in raw editor -> diagnostics clear -> save succeeds (1 host write)
-    rawEditor.value = '景象：测试。\n环境条件：\n  安全度：20~95';
-    rawEditor.oninput({ stopPropagation() {} });
-    assert.equal(bodyDiv.querySelector('[data-aw-dev-diagnostics="1"]').getAttribute('data-aw-dev-diag-count'), '0', 'fixing raw editor clears error diagnostics');
-    bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-    await nextTurn();
-    assert.equal(writes(), writesBeforeErrSave + 1, 'save writes 1 time after error is fixed');
-  });
-
-  stageGTest("Stage G :: reserved warnings, lossy conversion, manifest and custom preservation", async () => {
-    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
-    UI.devActiveDomain='phenology';
+    const [bad] = parsePhenomenaEntries([errRow]);
+    assert.ok(bad.diagnostics.some(d => d.code === 'INTERVAL_REVERSED' && d.line === 3 && d.severity === 'error'));
     const warnContent = [
       '景象：带预留字段的现象。',
       '环境条件：',
@@ -5282,51 +3904,13 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
       '  寒暑：30~70'
     ].join('\n');
     const warnRow = { uid: 10, comment: '[DLC][现象][预留告警卡]', content: warnContent };
-    devCtrl.applyEntryToPhenologyDraft(authoring.importWorldbook('phenology', { entries: { 10: warnRow } }).entries[0]);
-    UI.devPhenologyForm.targetBook = '现象测试书';
-    devCtrl.renderDevStudioPane({ bodyDiv });
-
-    const warnDiag = bodyDiv.querySelector('[data-aw-dev-diag-code="UNIMPLEMENTED_ENGINE_CAPABILITY"]');
-    assert.ok(warnDiag, 'renders UNIMPLEMENTED_ENGINE_CAPABILITY warning on load');
-    assert.equal(warnDiag.getAttribute('data-aw-dev-diag-severity'), 'warning');
-
-    // Edit safetyMin under preserve -> warning does NOT block save and reserved line 寒暑: 30~70 is NOT swallowed!
-    const pMinWarn = bodyDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
-    pMinWarn.value = '35';
-    pMinWarn.oninput({ stopPropagation() {} });
-    const warnPreserveRaw = bodyDiv.querySelector('.aw-dev-raw').textContent;
-    assert.match(warnPreserveRaw, /安全度: 35~80/, 'updates 安全度 under preserve');
-    assert.match(warnPreserveRaw, /寒暑[:：]\s*30~70/, 'preserve mode does not swallow reserved 寒暑 declaration');
-    const wBeforeWarn = writes();
-    bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-    await nextTurn();
-    assert.equal(writes(), wBeforeWarn + 1, 'warning does not block save in preserve mode');
-
-    // Attempting to convert card with reserved declaration to EJS must report LOSSY_FORMAT_CONVERSION error and keep original text
-    bodyDiv.querySelector('[data-aw-dev-rule-format="ejs"]').onclick({ stopPropagation() {} });
-    const lossyDiag = bodyDiv.querySelector('[data-aw-dev-diag-code="LOSSY_FORMAT_CONVERSION"]');
-    assert.ok(lossyDiag, 'converting reserved card to ejs produces LOSSY_FORMAT_CONVERSION error');
-    const wBeforeLossy = writes();
-    bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
-    await nextTurn();
-    assert.equal(writes(), wBeforeLossy, 'lossy format conversion error blocks save (0 host writes)');
-
-    // Switch to clean card -> old diagnostics are completely cleared
-    assert.equal(bodyDiv.querySelector('.aw-dev-raw').textContent,warnContent,'failed conversion retains original bytes');
-    load('phenology',fixture('phenology','清洁卡','景象：清光。'));
-    devCtrl.renderDevStudioPane({ bodyDiv });
-    assert.equal(bodyDiv.querySelector('[data-aw-dev-diagnostics="1"]').getAttribute('data-aw-dev-diag-count'), '0', 'switching cards clears all old diagnostics');
-
-
-    const manifest={id:'custom_stageg',label:'集成自定义域',enabledSignals:['axis.temperature']};
-    authoring.registerAdapter(manifest.id,{entryPrefix:'[DLC][集成域]'});
-    const book=authoring.exportWorldbook(manifest.id,[{name:'样例',rule:{ranges:{'axis.temperature':[20,80]}}}],manifest);
-    assert.match(book.entries[0].content,/<%# astaria-domain-manifest:v1/);
-    assert.match(book.entries[1].content,/<%# astaria-custom-rules:v1/);
-    assert.deepEqual(authoring.importWorldbook(manifest.id,book).entries[0].rule,{ranges:{'axis.temperature':[20,80]}});
+    const [warn] = parsePhenomenaEntries([warnRow]);
+    assert.ok(warn.diagnostics.some(d => d.code === 'UNIMPLEMENTED_ENGINE_CAPABILITY' && d.line === 4 && d.severity === 'warning'));
+    assert.deepStrictEqual([warn.rule.safetyMin, warn.rule.safetyMax], [20, 80]);
   });
 
-  stageGTest("Stage G :: four themes, two prose renderers, fragments and empty prose", async () => {
+  stageGTest('Stage G :: four themes, two prose renderers, fragments and empty prose', () => {
+    const { resolveCodexEntryPresentation } = require('../src/ui/units/loreArticleUnit');
     const sentinelText = [
       '自然天象-哨兵测试:',
       '  旅人手记: "正常手记内容"',
@@ -5339,9 +3923,13 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
       '  环境修正:',
       '    星穹横幅注记: 绝密规则哨兵_GAMMA'
     ].join('\n');
+    // Bind the runtime prose API through the same presentation path as the codex.
+    const entry = { name: '哨兵测试', content: sentinelText, domain: 'weather' };
+    const presentation = resolveCodexEntryPresentation({ authoring: createAuthoringRegistry() }, 'weather', entry);
+    assert.strictEqual(presentation.ref.entryId, entry.name);
     for (const theme of ['journal', 'parchment', 'archive', 'minimal']) {
       const h1 = formatLoreSections(sentinelText, '哨兵测试', '', theme, 'weather');
-      const h2 = formatLoreJournalHtml({ name: '哨兵测试', content: sentinelText, domain: 'weather' }, theme);
+      const h2 = formatLoreJournalHtml(entry, theme);
       for (const h of [h1, h2]) {
         assert.ok(h.includes('正常景象内容'), `theme ${theme} retains normal prose`);
         assert.doesNotMatch(h, /绝密规则哨兵|环境条件|抽选调度|环境修正|30~79/, `theme ${theme} has zero rule/sentinel leakage`);
@@ -6200,9 +4788,6 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Red Line & Li
 });
 
 runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Alignment, Weather cand&&!unl Mask Guard, Per-Section Peek, Single-Entry Reset Only, Rarity Select & 魔造生物)', () => {
-  const { CREATURE_STUDIO_CATEGORIES } = require('../src/ui/studio/creatureStudioPlugin');
-  assert.ok(CREATURE_STUDIO_CATEGORIES.includes('魔造生物'), 'creatureStudioPlugin includes 魔造生物 preset category');
-
   const doc = createMockDocument();
   const mapPage = doc.createElement('div');
   mapPage.setAttribute('data-page', 'map');
@@ -6474,29 +5059,19 @@ runTest('plant probability frontend :: backend fractions use the unified 本区�
   assert.ok(!material.label.includes('%'), 'material never shows random probability');
 });
 
-runTest('creature authoring rarity :: weight and inferred labels never backfill authored frequency', 'read-only preview preserves the original explicit numeric weight through narrative rebuild', () => {
-  const { creatureAuthoringCreateDefaultForm, creatureAuthoringApplyEntryToDraft, creatureAuthoringBuildPayload } = require('../src/ui/studio/creatureAuthoringAdapter');
-  for (const source of ['weight', 'inferred']) {
-    let draft = creatureAuthoringCreateDefaultForm({});
-    draft = creatureAuthoringApplyEntryToDraft({
-      name: source === 'weight' ? '显痕兽' : '推导兽', body: `${source === 'weight' ? '显痕兽' : '推导兽'}:\n  生物分类: 自然魔物${source === 'weight' ? '\n  稀有权重: 0.08' : ''}`,
-      rarityLabel: source === 'weight' ? '奇珍' : '偶见', rarityLabelSource: source,
-      explicitRarityWeight: source === 'weight' ? .08 : null
-    }, () => draft, { api: { authoring: createTestAuthoringApi() } });
-    assert.strictEqual(draft.rarity, '', source + ' label must not populate the editable authored frequency');
-    assert.strictEqual(draft.rarityLabelSource, source);
-    assert.strictEqual(draft.rarityPreview, source === 'weight' ? '奇珍' : '常见');
-    if (source === 'weight') assert.strictEqual(draft._explicitRarityWeight, .08, 'explicit weight retains its original numeric value');
-    draft.fields['核心定义'] = '编辑后的定义。';
-    const payload = creatureAuthoringBuildPayload(draft, false, { api: { authoring: createTestAuthoringApi() } });
-    assert.ok(!payload.content.includes('生态频度:'), source + ' save must not fabricate an authored frequency');
-    if (source === 'weight') assert.ok(payload.content.includes('稀有权重: 0.08'), 'save preserves explicit 0.08 instead of replacing it with a tier base');
+runTest('creature rarity sources', 'numeric weights and inferred tiers never become authored frequency', () => {
+  const { parseCreatureEntries } = require('../src/creatures');
+  for (const [fields, source, tier, weight] of [
+    ['稀有权重: 0.08', 'weight', '奇珍', 0.08],
+    ['核心定义: 测试。', 'inferred', '常见', undefined],
+    ['生态频率: 传说\n稀有权重: 0.07', 'authored', '传说', 0.07]
+  ]) {
+    const [entry] = parseCreatureEntries([{ comment: '[DLC][魔物][显痕兽]', content: `真名: 显痕兽\n生物分类: 自然魔物\n${fields}` }]);
+    assert.strictEqual(entry.rarityLabelSource, source);
+    assert.strictEqual(entry.rarityLabel, tier);
+    assert.strictEqual(entry.explicitRarityWeight, weight);
+    if (source !== 'authored') assert.doesNotMatch(entry.body, /生态频[度率]:/);
   }
-  let authored = creatureAuthoringCreateDefaultForm({});
-  authored = creatureAuthoringApplyEntryToDraft({ name: '作者兽', body: '作者兽:\n  生物分类: 自然魔物\n  生态频率: 传说\n  稀有权重: 0.07', rarityLabel: '传说', rarityLabelSource: 'authored', explicitRarityWeight: .07 }, () => authored, { api: { authoring: createTestAuthoringApi() } });
-  assert.strictEqual(authored.rarity, '传说', 'authored label still backfills normally');
-  const payload = creatureAuthoringBuildPayload(authored, false, { api: { authoring: createTestAuthoringApi() } });
-  assert.ok(/生态频[度率]: 传说/.test(payload.content) && payload.content.includes('稀有权重: 0.07'));
 });
 
 runTest('W3 frontend :: reversible cue queue never mutates discovery or memo, ask fills host input', 'real prepare/ack contract and anti-spoiler input directive', () => {
@@ -7619,11 +6194,6 @@ runTest('W3 R3.5 :: empty mobile directory auto-opens and master mode retires dr
   assert.strictEqual(modal.getAttribute('data-aw-book-view'), 'master');
   assert.strictEqual(UI.codexMobileDrawerOpen, false, 'master mode force-closes the entry drawer');
   assert.strictEqual(modal.getAttribute('data-aw-mobile-drawer'), 'closed');
-
-  UI.codexDomain = 'weather';
-  UI.codexDevOpen = true;
-  shell.syncTabs();
-  assert.strictEqual(modal.getAttribute('data-aw-book-view'), 'studio', 'dev studio is a single-page book view');
 });
 
 runTest('W3 R3.5 :: responsive book styling contract', 'Desktop spread, mobile drawer, four themes, and reduced-motion guards are present', () => {
@@ -7718,9 +6288,8 @@ runTest('W3 R3.5 fix :: filter toolbar labels and mobile filter height are measu
   assert.strictEqual(bookSpread.style.getPropertyValue('--aw-mobile-filters-h'), '220px');
 });
 
-runTest('W3 R3.5 fix :: book shell CSS enforces grid, weighted tabs, scrollbar isolation, and symmetric studio', 'Open-state inline flex cannot defeat the book grid and host scrollbars cannot bleed through', () => {
+runTest('W3 R3.5 fix :: book shell CSS enforces grid, weighted tabs and scrollbar isolation', 'Open-state inline flex cannot defeat the book grid and host scrollbars cannot bleed through', () => {
   const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
-  const { getAwStudioCss } = require('../src/ui/styles/studioStyles');
   const css = getAwCodexCss();
   assert.ok(css.includes('color-scheme: light;'));
   assert.ok(!css.includes('#__aw_codex_modal__:not([style*="none"])'));
@@ -7730,11 +6299,6 @@ runTest('W3 R3.5 fix :: book shell CSS enforces grid, weighted tabs, scrollbar i
   assert.ok(css.includes('#__aw_codex_modal__ ::-webkit-scrollbar-thumb'));
   assert.ok(css.includes('#__aw_codex_modal__ label { color: var(--aw-book-muted); margin: 0; }'));
   assert.ok(css.includes('top: var(--aw-mobile-filters-h, 112px)'));
-  assert.ok(css.includes('[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"] { display: flex; flex-direction: column;'));
-  const studio = getAwStudioCss();
-  assert.ok(studio.includes('grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)'));
-  assert.ok(!studio.includes('grid-template-columns: minmax(0, 1.15fr)'));
-  assert.ok(studio.includes('padding: 12px 18px 16px 14px') && studio.includes('padding: 12px 14px 16px 18px'));
 });
 
 runTest('W3 R3.5 fix :: master columns, markup, inputs, and frontend API fallbacks', 'Master workbench has two independent page stacks and no dead occult/frequency controls', () => {
@@ -7963,43 +6527,18 @@ runTest('W3 R3.5 sort unit :: grouped trees preserve group shell and membership'
   assert.deepStrictEqual(groups[0].items.map(item => item.id), ['b', 'a']);
 });
 
-runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item panel, silent ask-story dialog, native script button, covenant version re-sign & zero Demo', 'verifies §1 & §2 frontend unification contracts', () => {
-  const { SCRIPT_VERSION } = require('../src/versioning');
-  const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('../src/devEditor');
-  const { createInitialUiState, loadUiPrefs, isCovenantSignedForCurrentVersion } = require('../src/ui/host/domUtils');
+runTest('W3 V2.1 Frontend Unification', 'admission badges, 12-item wake quota, silent ask-story dialog, native script button and zero Demo', () => {
+  const { createInitialUiState } = require('../src/ui/host/domUtils');
   const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
-  const { createStudioCovenantHelper } = require('../src/ui/studio/covenantSubview');
   const { toggleCodexCue, isCodexCueActive, askCodexInStory } = require('../src/ui/host/overlayManager');
 
-  // 1. Covenant clauses, dedication, and versioned re-sign
-  assert.strictEqual(AUTHOR_DEDICATION.line1, '你已经可以在我们的世界留下足迹，这里是你的第一个舞台。');
-  assert.strictEqual(AUTHOR_DEDICATION.line2, '请带着爱去创作吧。');
-  assert.strictEqual(AUTHOR_DEDICATION.author, '蛋黄鸟派 & 鼠鼠剧终');
-  assert.strictEqual(COVENANT_CLAUSES[0].title, '尊重原著与双创作者署名');
-  assert.ok(COVENANT_AUTHOR_TIP.includes('本《阿斯塔利亚 · 世界》相关内容及后续更新将不再更新'));
-
-  const uiVerTest = createInitialUiState('『』');
-  const fakeHostOldVer = {
-    localStorage: {
-      getItem: () => JSON.stringify({ covenantSigned: true, covenantSignedVersion: '1.9.0' }),
-      setItem: () => {}
-    }
-  };
-  loadUiPrefs(fakeHostOldVer, uiVerTest, {});
-  assert.strictEqual(uiVerTest.covenantSigned, false, 'stale covenantSignedVersion forces re-signing on new release');
-  assert.strictEqual(isCovenantSignedForCurrentVersion(uiVerTest), false);
-
+  const cueUI = createInitialUiState('『』');
   const doc = createMockDocument();
   doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
   const modal = doc.createElement('div');
   doc.body.appendChild(modal);
-  const covHelper = createStudioCovenantHelper({ UI: uiVerTest, savePrefs: () => {} });
-  const covBody = doc.createElement('div');
-  covHelper.renderCovenantPane({ bodyDiv: covBody });
-  assert.ok(covBody.innerHTML.includes('《阿斯塔利亚 · 世界共创公约》'));
-  assert.ok(covBody.innerHTML.includes('喜欢这份内容的话，记得给我们的帖子和创意工坊版本点个心！这很重要！'));
 
-  // 2. 5-domain monster id !== codexId cue symmetry & silent ask-story dialog
+  // 1. 5-domain monster id !== codexId cue symmetry & silent ask-story dialog
   const cueRows = [];
   const monsterEntry = { id: '99337', codexId: 'creature:苔背芽兽', name: '苔背芽兽', subkind: 'monster', domain: 'creature' };
   const cueApi = {
@@ -8018,13 +6557,13 @@ runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item pa
     }
   };
   const cueOpts = { api: cueApi, getPureChassisMode: () => false };
-  assert.strictEqual(toggleCodexCue(uiVerTest, cueOpts, 'creature', monsterEntry.codexId, 'monster'), true);
+  assert.strictEqual(toggleCodexCue(cueUI, cueOpts, 'creature', monsterEntry.codexId, 'monster'), true);
   assert.strictEqual(isCodexCueActive(cueOpts, 'creature', monsterEntry.codexId, 'monster'), true, 'monster cue active when entry.id !== entry.codexId');
-  assert.strictEqual(toggleCodexCue(uiVerTest, cueOpts, 'creature', monsterEntry.codexId, 'monster'), false, 'monster cue cleanly toggles off');
+  assert.strictEqual(toggleCodexCue(cueUI, cueOpts, 'creature', monsterEntry.codexId, 'monster'), false, 'monster cue cleanly toggles off');
   assert.strictEqual(isCodexCueActive(cueOpts, 'creature', monsterEntry.codexId, 'monster'), false);
 
-  uiVerTest.codexModal = modal;
-  assert.strictEqual(askCodexInStory(uiVerTest, cueOpts, { domain: 'creature', id: monsterEntry.codexId, subkind: 'monster', name: '苔背芽兽' }), true);
+  cueUI.codexModal = modal;
+  assert.strictEqual(askCodexInStory(cueUI, cueOpts, { domain: 'creature', id: monsterEntry.codexId, subkind: 'monster', name: '苔背芽兽' }), true);
   const askDialog = modal.querySelector('[data-aw-codex-ask-dialog="1"]');
   assert.ok(askDialog, 'askCodexInStory opens lightweight in-modal ask dialog');
   const askInput = askDialog.querySelector('[data-aw-codex-ask-input="1"]');
@@ -8033,7 +6572,7 @@ runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item pa
   assert.strictEqual(modal.querySelector('[data-aw-codex-ask-dialog="1"]'), null, 'submitting ask dialog closes dialog');
   assert.ok(cueApi.injection.getNextTurnCues().some(r => r.question && r.question.includes('请问向导哪里见过苔背芽兽？')));
 
-  // 3. Master Control 12-item aw_wake_quota_v1 panel (including capBook) & conflict error handling
+  // 2. Master Control 12-item aw_wake_quota_v1 panel (including capBook) & conflict error handling
   let quotaState = {
     version: 1,
     revision: 2,
@@ -9908,10 +8447,6 @@ runTest('Frontend teardown closure', 'UI remount keeps subscriptions and SDK han
       _awCleanupViewportClamp() { viewportCleanups += 1; },
       _awThemeSyncCleanup() { themeCleanups += 1; }
     });
-    let disposed = 0;
-    sdk.registerStudioPlugin({ id: 'custom_teardown_probe', plugin: { mountPane() {}, dispose() { disposed += 1; } } });
-    assert.strictEqual(sdk.unregisterStudioPlugin('custom_teardown_probe'), true, 'public studio plugin unregister succeeds');
-    assert.strictEqual(disposed, 1, 'unregister invokes plugin dispose exactly once');
     let pageDisposed = 0;
     let pageSecondaryDisposed = 0;
     sdk.registerCodexPage({ id: 'custom_teardown_page', label: '清理探针', order: 999, capabilities: [], render() {}, destroy() { pageDisposed += 1; }, dispose() { pageSecondaryDisposed += 1; } });
@@ -9923,11 +8458,9 @@ runTest('Frontend teardown closure', 'UI remount keeps subscriptions and SDK han
     assert.strictEqual(sdk.registerHudApplet({ id: 'post_destroy_applet', elementId: 'post_destroy_applet' }), false, 'destroyed SDK rejects applet registration');
     assert.strictEqual(sdk.registerChatPortal({ id: 'post_destroy_portal' }), false, 'destroyed SDK rejects portal registration');
     assert.strictEqual(sdk.registerCodexPage({ id: 'post_destroy_page' }), false, 'destroyed SDK rejects page registration');
-    assert.strictEqual(sdk.registerStudioPlugin({ id: 'post_destroy_studio' }), false, 'destroyed SDK rejects studio registration');
     assert.strictEqual(sdk.unregisterHudApplet('post_destroy_applet'), false, 'destroyed SDK rejects applet unregister');
     assert.strictEqual(sdk.unregisterChatPortal('post_destroy_portal'), false, 'destroyed SDK rejects portal unregister');
     assert.strictEqual(sdk.unregisterCodexPage('post_destroy_page'), false, 'destroyed SDK rejects page unregister');
-    assert.strictEqual(sdk.unregisterStudioPlugin('post_destroy_studio'), false, 'destroyed SDK rejects studio unregister');
     assert.strictEqual(ctrl.openCodexForTerm('post_destroy_term', 'creature'), null, 'destroyed controller cannot mount a codex page');
     assert.strictEqual(activeSubscriptions, 0, `cycle ${cycle} releases the UI store subscription`);
     assert.strictEqual(shellObserverDisconnects, 1, `cycle ${cycle} disconnects the codex shell observer`);
@@ -10096,40 +8629,6 @@ runTest('Frontend teardown closure', 'MemoBook and TextFloat remount without lis
   assert.strictEqual(totalUnsubscriptions, 6);
   assert.strictEqual(hostAdds, hostRemoves, 'every host-level MemoBook listener is removed');
   assert.ok(docAdds >= 3 && docRemoves >= 3, 'document listeners are repeatedly bound and removed');
-});
-
-runTest('Catalog API boundary', 'creature rarity and resource biome normalization prefer astariaApi wrappers', () => {
-  const { creaturePreviewRender } = require('../src/ui/studio/creaturePreviewUnit');
-  const { createW3ResourceStudioPlugin } = require('../src/ui/studio/resourceStudioPlugin');
-  let rarityCalls = 0;
-  let resolveCalls = 0;
-  let scanCalls = 0;
-  const opts = { api: {
-    authoring: {
-      normalizeCreatureRarity(value) { rarityCalls += 1; return value === '少见' ? '接口稀有档' : value; },
-      previewEntry(_domain, payload) { return { title: payload.comment, content: payload.content, diagnostics: [], canSave: true }; }
-    },
-    environment: {
-      biomeLexResolve(value) { resolveCalls += 1; return `api_${value}`; },
-      biomeLexScan(value) { scanCalls += 1; return value === '森林' ? ['api_scan_forest'] : []; }
-    }
-  } };
-  const previewEl = createMockDocument().createElement('div');
-  const form = { name: '接口归一兽', category: '自然', lifeLevel: '第二层级', rarity: '少见', abilities: [], drops: [], materials: [], fragments: [], fields: { '外形': '测试外形' } };
-  creaturePreviewRender(previewEl, form, { codexTheme: 'journal', devCreatureMaskPreview: false }, opts, () => ({ comment: '接口归一兽', content: '接口归一兽' }), () => {});
-  assert.strictEqual(rarityCalls, 1, 'creature preview calls the public rarity wrapper');
-  assert.ok(previewEl.innerHTML.includes('接口稀有档') && !previewEl.innerHTML.includes('data-aw-rarity-tier="偶见"'), 'preview renders the API-normalized rarity instead of the backend fallback');
-
-  const UI = {};
-  const deps = { getUI: () => UI, getOpts: () => opts, getHost: () => ({}), syncSavedEntryToCodex() {}, setActiveStatus() {}, triggerRender() {} };
-  const resolvePlugin = createW3ResourceStudioPlugin('plant', deps);
-  resolvePlugin.applyEntryToDraft({ name: '解析地貌草', fields: { '出现地貌': '森林' }, biomeIds: ['forest'] });
-  assert.deepStrictEqual(resolvePlugin.ensureDraft().terrains, ['api_forest'], 'resource hydration uses biomeLexResolve through the API');
-  const scanPlugin = createW3ResourceStudioPlugin('material', deps);
-  scanPlugin.applyEntryToDraft({ name: '扫描地貌晶', fields: { '出现地貌': '森林' }, biomeIds: [] });
-  assert.deepStrictEqual(scanPlugin.ensureDraft().terrains, ['api_scan_forest'], 'resource fallback uses biomeLexScan through the API');
-  assert.strictEqual(resolveCalls, 1);
-  assert.strictEqual(scanCalls, 1);
 });
 
 runTest('v2.1.5 tt-tavern font blur & image fallback contracts', 'verifies --aw-font-scale modal injection, text-rendering:auto, codex image error fallback without DOM removal/spoiler leak, and markdown/html image extraction', () => {
@@ -10874,7 +9373,7 @@ runTest('V2.2 bookReadBannerUnit :: mid-prose inline <world_book_read>, <br>/sam
         subscribe: () => () => {}
       },
       environment: createTestEnvironmentApi(),
-      authoring: createTestAuthoringApi(),
+      authoring: createAuthoringRegistry(),
       domains: {
         list: () => [{ id: 'book', label: '书籍' }],
         getCatalog: d => (d === 'book' ? { all: [bookRow], books: [bookRow], enabled: [bookRow], byId: { '002': bookRow } } : { all: [], enabled: [] }),

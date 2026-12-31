@@ -109,7 +109,7 @@ function createMapCustomLandmarkPopoverRenderer(deps) {
               <button type="button" class="aw-chip ${state.importMode === 'replace' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="replace">替换</button>
             </div>
           </div>
-          <textarea class="aw-dev-ta" data-aw-lm-import-ta="1" placeholder="粘贴导出的 astaria.landmarks.v1 JSON…" style="min-height:68px;font-family:Consolas,monospace;font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.importText)}</textarea>
+          <textarea class="aw-map-field" data-aw-lm-import-ta="1" placeholder="粘贴导出的 astaria.landmarks.v1 JSON…" style="min-height:68px;font-family:Consolas,monospace;font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.importText)}</textarea>
           <div style="display:flex;gap:5px">
             <button type="button" class="aw-chip aw-chip--on" data-aw-lm-act="preview-import">预览导入影响</button>
             <button type="button" class="aw-chip" data-aw-lm-act="toggle-import">收起</button>
@@ -129,7 +129,7 @@ function createMapCustomLandmarkPopoverRenderer(deps) {
         ${state.statusMsg ? `<div class="aw-note-muted" data-aw-lm-status="1" style="font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.statusMsg)}</div>` : ''}
         ${importBoxHtml}
         <div style="display:flex;flex-direction:column;gap:5px;max-height:310px;overflow-y:auto" data-aw-lm-book-list="1">${listContent}</div>
-        ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lm-export-ta="1" readonly style="min-height:74px;font-family:Consolas,monospace;font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.exportText)}</textarea>` : ''}
+        ${state.exportText ? `<textarea class="aw-map-field" data-aw-lm-export-ta="1" readonly style="min-height:74px;font-family:Consolas,monospace;font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.exportText)}</textarea>` : ''}
       </div>`;
     } else {
       const d = state.draft;
@@ -176,11 +176,11 @@ function createMapCustomLandmarkPopoverRenderer(deps) {
         <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:5px">
           <div>
             <label style="font-size:calc(10px * var(--aw-font-scale, 1));font-weight:700">地标名称 (1..24字)*</label>
-            <input type="text" class="aw-dev-inp" maxlength="24" placeholder="如：灰苇哨所营地" value="${esc(d.name)}" data-aw-lm-inp="name">
+            <input type="text" class="aw-map-field" maxlength="24" placeholder="如：灰苇哨所营地" value="${esc(d.name)}" data-aw-lm-inp="name">
           </div>
           <div>
             <label style="font-size:calc(10px * var(--aw-font-scale, 1));font-weight:700">简称/别名 (最多4个，顿号分隔)</label>
-            <input type="text" class="aw-dev-inp" placeholder="如：灰苇营地、芦苇哨所" value="${esc(d.aliasesText)}" data-aw-lm-inp="aliases">
+            <input type="text" class="aw-map-field" placeholder="如：灰苇营地、芦苇哨所" value="${esc(d.aliasesText)}" data-aw-lm-inp="aliases">
           </div>
         </div>
         <div>
@@ -198,7 +198,7 @@ function createMapCustomLandmarkPopoverRenderer(deps) {
             <button type="button" class="aw-chip ${d.geoMode !== 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="auto">自动坐标归属</button>
             <button type="button" class="aw-chip ${d.geoMode === 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="manual">手动指定子区</button>
           </div>
-          ${d.geoMode === 'manual' ? `<select class="aw-dev-sel" data-aw-lm-manual-sub="1"><option value="">-- 请选择有效归属子区 --</option>${manualSelectOpts}</select>` : ''}
+          ${d.geoMode === 'manual' ? `<select class="aw-map-field" data-aw-lm-manual-sub="1"><option value="">-- 请选择有效归属子区 --</option>${manualSelectOpts}</select>` : ''}
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap">
@@ -212,7 +212,7 @@ function createMapCustomLandmarkPopoverRenderer(deps) {
           </div>
           ${d.safetyMode !== 'inherit' ? `<div style="display:flex;align-items:center;gap:6px">
             <input type="range" class="aw-slider" min="${d.safetyMode === 'delta' ? -30 : 5}" max="${d.safetyMode === 'delta' ? 35 : 95}" step="1" value="${d.safetyValue}" data-aw-lm-safety-slider="1" style="flex:1">
-            <input type="number" class="aw-dev-inp" min="${d.safetyMode === 'delta' ? -30 : 5}" max="${d.safetyMode === 'delta' ? 35 : 95}" step="1" value="${d.safetyValue}" data-aw-lm-safety-val="1" style="width:62px">
+            <input type="number" class="aw-map-field" min="${d.safetyMode === 'delta' ? -30 : 5}" max="${d.safetyMode === 'delta' ? 35 : 95}" step="1" value="${d.safetyValue}" data-aw-lm-safety-val="1" style="width:62px">
           </div>` : ''}
           <label style="display:inline-flex;align-items:center;gap:5px;font-size:calc(10.5px * var(--aw-font-scale, 1));cursor:pointer">
             <input type="checkbox" data-aw-lm-chk="sanctuary" ${d.sanctuary || d.kind === 'sanctuary' ? 'checked' : ''} ${d.kind === 'sanctuary' ? 'disabled' : ''}>
@@ -224,7 +224,7 @@ function createMapCustomLandmarkPopoverRenderer(deps) {
             <span class="aw-lore-lbl">一句话驻点环境注记（上限 45 字）</span>
             <span class="aw-note-muted" data-aw-lm-note-count="1" style="font-size:calc(10px * var(--aw-font-scale, 1))">${noteChars}/45 字 · 约 ${estTokens} Tokens</span>
           </div>
-          <input type="text" class="aw-dev-inp" maxlength="45" placeholder="如：高坡木栅与驱虫篝火，夜间可避沼瘴" value="${esc(d.notes)}" data-aw-lm-inp="notes">
+          <input type="text" class="aw-map-field" maxlength="45" placeholder="如：高坡木栅与驱虫篝火，夜间可避沼瘴" value="${esc(d.notes)}" data-aw-lm-inp="notes">
           <label style="display:inline-flex;align-items:center;gap:5px;font-size:calc(10.5px * var(--aw-font-scale, 1));cursor:pointer">
             <input type="checkbox" data-aw-lm-chk="pinToPrompt" ${d.pinToPrompt !== false ? 'checked' : ''}>
             <span>身处此地时注入正文背景（不在场时 0 Token）</span>

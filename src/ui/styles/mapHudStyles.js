@@ -609,6 +609,18 @@ function getAwMapHudCss() {
         border-color: #d97706 !important;
         box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.35), 0 4px 12px rgba(217, 119, 6, 0.14);
       }
+      .aw-map-field {
+        width: 100%; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; font: inherit; font-size: calc(11px * var(--aw-font-scale, 1));
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 80%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      textarea.aw-map-field { min-height: 52px; resize: vertical; line-height: 1.5; }
+      .aw-map-raw {
+        white-space: pre-wrap; font-family: "Consolas", "Noto Sans SC", monospace; font-size: calc(10px * var(--aw-font-scale, 1)); line-height: 1.5;
+        padding: 7px 9px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
+      }
       .aw-geo-dev-dock {
         --aw-window-width: 376px;
         --aw-window-height: 520px;

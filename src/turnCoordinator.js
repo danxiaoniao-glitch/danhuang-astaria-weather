@@ -36,7 +36,7 @@ function turnSplitCreatureAndQuestAssistantWire(creatureEcologyRaw, questAssista
   const questAssistantBody = `\n${qaRaw}`;
   return { creatureTextRaw, creatureText, creatureEcologyRaw: baseRaw, creatureEcologyBody, questAssistantRaw: qaRaw, questAssistantBody };
 }
-function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, turnCtx) {
+function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, turnCtx, inspection) {
   if (!modifiers) return {envView,blackboard,effects:[]};
   const permitted = new Set(spec.modifierAxes || (spec.id === 'creature'
     ? ['axis.temperature','axis.moisture','axis.mana','axis.intensity','axis.safety','ecology.multiplier'] : []));
@@ -47,12 +47,16 @@ function turnW3ApplyModifiers(spec, modifiers, envView, blackboard, snapshot, tu
     const axis = `axis.${key}`;
     if (Number.isFinite(value) && permitted.has(axis) && isEnvironmentCrossTickAxis(axis)) {
       axes[key] = Math.min(100, Math.max(0, value));
+      inspection?.overrides.push({ domain: spec.id, key, before: envView.axes[key], value, after: axes[key] });
       changed = true;
     }
   }
   if (changed) envView = domainFrozenDto(projectSiteSafety({ ...envView, axes }, axes.safety));
   const ecology = { ...blackboard.ecology, ...envView.ecology };
-  if (Number.isFinite(ecologyMultiplier)&&permitted.has('ecology.multiplier')) ecology.multiplier=Math.min(10,Math.max(.05,ecologyMultiplier));
+  if (Number.isFinite(ecologyMultiplier)&&permitted.has('ecology.multiplier')) {
+    ecology.multiplier=Math.min(10,Math.max(.05,ecologyMultiplier));
+    inspection?.overrides.push({ domain: spec.id, key: 'multiplier', value: ecologyMultiplier, after: ecology.multiplier });
+  }
   blackboard=Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,environment:envView}),ecology:Object.freeze(ecology)});
   const effects = [];
   const slot = envView.time?.totalSlots;
@@ -110,7 +114,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     }
     return collectImpactContributions(sourceRows, impactIndex, { location: snapshot.location, appliesAtSlot: snapshot.time?.totalSlots }).contributions;
   }
-  function evaluateDomains(turnCtx, envView, history, vars, snapshot) {
+  function evaluateDomains(turnCtx, envView, history, vars, snapshot, inspection) {
     const pressureWrites = new Map();
     const mergePressure = (pressure, slots, provider) => {
       for (const [slot, reading] of Object.entries(slots)) {
@@ -126,8 +130,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
     const crossTickEffects = [];
     let activeImpacts = [];
     history = (history || []).filter(row=>row && (!Number.isSafeInteger(turnCtx.msgId) || row.msgId == null || Number(row.msgId)<turnCtx.msgId));
-    let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
+    let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history,inspection});
     let currentEnvView = blackboard.base.environment;
+    if (inspection) inspection.boardAxes = currentEnvView.axes;
     const preparedPressure = new Map();
     // Pressure is a declared capability, not a singleton phenology role. Keep the
     // legacy `preparedReplay` DTO for each provider while merging their exported
@@ -215,6 +220,12 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         bookHistory: Array.isArray(vars?.astaria_weather_history) ? vars.astaria_weather_history : history,
         nextTurnCues });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
+      if (inspection && !silent && has(spec, 'pressureProvider')) {
+        args.observePool = stats => { inspection.pressure.set(spec.id, stats); };
+      }
+      if (inspection && !silent && has(spec, 'bookShop')) {
+        args.observeShelf = stats => { inspection.shelves.set(spec.id, stats); };
+      }
       const blocked = canEvaluate(spec) && silent;
       const result = blocked ? undefined : silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
@@ -230,7 +241,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           return [name, value === catalog || value === outputs[spec.id] ? value : domainFrozenDto(value)];
         }));
         const modifiers = spec.applyModifiers?.(outputs[spec.id],Object.freeze({blackboard,envView:currentEnvView}));
-        const applied = turnW3ApplyModifiers(spec,modifiers,currentEnvView,blackboard,snapshot,turnCtx);
+        const applied = turnW3ApplyModifiers(spec,modifiers,currentEnvView,blackboard,snapshot,turnCtx,inspection);
         currentEnvView = applied.envView;
         blackboard = applied.blackboard;
         crossTickEffects.push(...applied.effects);
@@ -238,7 +249,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       journals[spec.id] = { state:journalState, policy, silent };
     }
     const delivery = projectTurnDelivery({ turnCtx, history, rawHistory: readWeatherHistory(vars || {}), snapshot, currentEnvView, catalogs, active, policies,
-      outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled });
+      outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled, inspection });
     const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
       ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
     const pressureSlotConflicts = Array.from(pressureWrites).filter(([, writers]) => writers.size > 1)
@@ -247,7 +258,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       diagnostics: domainFrozenDto({ pressureSlotConflicts })};
   }
   function projectTurnDelivery({ turnCtx, history, rawHistory, snapshot, currentEnvView, catalogs, active, policies,
-    outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled }) {
+    outputs, journals, activeImpacts, metadata, nextTurnCues, occultEnabled, inspection }) {
     const weatherId = active.find(spec => has(spec, 'weatherImpactSource'))?.id;
     const phenomenonId = active.find(spec => has(spec, 'phenologyImpactSource'))?.id;
     const monsterId = active.find(spec => has(spec, 'monsterDisclosure'))?.id;
@@ -339,7 +350,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       const siteTags = Array.isArray(location.siteTags) ? location.siteTags : [...(safetySite.tags || [])];
       const siteBiomes = Array.isArray(location.biomes) ? location.biomes : (safetySite.biomes || []);
       const creatureYieldRule = resolveCreatureYieldRule({ ...snapshot, environment: currentEnvView }, turnCtx.pureChassisMode);
-      const virtual = runVirtualGreenLightTurn({ frequency: turnCtx.frequency, catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
+      const virtual = runVirtualGreenLightTurn({ inspection, frequency: turnCtx.frequency, catalogRows,history,config,metadata,cues:nextTurnCues,occupied,
         calendarState: snapshot.time, site: { ...location, gateMode: currentEnvView?.ecology?.gateMode ?? safetySite.gateMode,
           siteTags, biomes: siteBiomes,
           landmarkTerms: [location.landmark?.name, ...(location.landmark?.aliases || []), location.city, location.siteName].filter(Boolean) },
@@ -626,7 +637,7 @@ function createAstariaApi({ version, buildToken, namespaces, frozenResultMethods
       typeof method !== 'function' ? (name==='landmarks'&&method?wrapMethods(method):method) : (...args) => {
         const value = method(...args);
         if (trustedFrozenResults.has(method)) return value;
-        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions'||name==='createDefaultDevForm')return value;
+        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions')return value;
         return value?.then ? value.then(domainFrozenDto) : domainFrozenDto(value);
       }])));
   }

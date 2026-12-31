@@ -720,7 +720,6 @@ function createBookCodexPage(_ctx) {
     label: '书籍',
     title: '书籍图鉴',
     order: 45,
-    resolveStudioDomain: (_pageState, liveCtx) => (liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain) || 'weather'),
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('book') !== false : true;
@@ -1011,8 +1010,6 @@ function createBookCodexPage(_ctx) {
               const nextHere = !Boolean(targetUI.codexHereOnly);
               targetUI.codexHereOnly = nextHere;
               targetUI.phenologyOnlyHere = nextHere;
-              if (c && c.pageRegistry?.clearSubviews) c.pageRegistry.clearSubviews();
-              else { targetUI.codexDevOpen = false; targetUI.codexCovenantOpen = false; }
             }
             if (c && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
             else if (c && typeof c.requestRender === 'function') c.requestRender(true);
@@ -1209,7 +1206,6 @@ function createBookCodexPage(_ctx) {
         return {
           entry: d.selectedEntry,
           entryId: d.curKey,
-          hideEditBtn: true,
           title: parts.titleText,
           titleHtml: parts.titleHtml,
           tagPillsHtml: parts.tagPillsHtml,

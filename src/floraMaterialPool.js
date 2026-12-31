@@ -1,6 +1,6 @@
 'use strict';
 
-const { classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory, expandWorldbookPackRows } = require('./loreScanner');
+const { classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, rememberLoreCompilation, normalizeMacroCategory, expandWorldbookPackRows } = require('./loreScanner');
 const { memoStorageBracketedLoreEntries, memoStorageExtractNarrativeBody } = require('./memoStorage');
 const { parseWorldAppearAndBooksInfoTags, ecologyPublicFeature } = require('./creatures');
 const { readVisibleDossierText, extractAcquiredItemsFromMessage, matchAcquiredLoreEntries } = require('./dossierParser');
@@ -9,7 +9,7 @@ const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant 
 // Resource gates and deterministic outdoor plant sampling; prompt rendering stays in the coordinator.
 const { GEO_BIOME_LABELS, biomeLexResolve, GEO_COMMISSION_RANGES } = require('./catalog/geoCatalog');
 const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, PLANT_WILD_SIGHTING_SLICES } = require('./catalog/creatureEcologyCatalog');
-const { createW3ResourcePersistence } = require('./devEditor');
+const { createW3ResourcePersistence } = require('./domainPersistence');
 const { rand01, pickPoolRow, poolModeMultiplier, drawWithoutReplacement } = require('./poolKernel');
 const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { readAstariaRuleBlock } = require('./weatherRuleEngine');
@@ -470,6 +470,7 @@ function parseW3ResourceEntries(rows) {
     const authored = mergeThreeLayerRules(entry.rule, { ...legacy, ...(legacyWeight !== undefined ? { baseWeight: legacyWeight } : {}) }, natural);
     const rule = authored.rule;
     entry.rule = rule;
+    rememberLoreCompilation(raw, domain, entry.xsm, legacy, natural, authored.diagnostics);
     entry.diagnostics.push(...authored.diagnostics);
     entry.geoDenied = natural.geoDenied || entry.geoDenied || entry.xsm?.geoDenied;
     if(natural.hasErrors||entry.xsm?.hasErrors||entry.geoDenied)entry.admission=xsmFailClosedAdmission(entry.admission);

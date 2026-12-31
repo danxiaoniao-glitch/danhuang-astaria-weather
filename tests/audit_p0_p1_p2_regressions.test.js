@@ -13,7 +13,6 @@ const {
   readWorldbookPackFirstLineHeader
 } = require('../src/catalog/worldbookTitleCatalog');
 const { expandWorldbookPackRows } = require('../src/lorePack');
-const { savePhenomenonToWorldbook, buildTavernWorldbookEntry } = require('../src/devEditor');
 const {
   classifyWorldbookEntry,
   scanActiveWorldbooks,
@@ -47,7 +46,7 @@ const { RELOAD_NOTICE_ID, scheduleInitialAutoReload, fetchAndRunCdnBundle } = re
 const { SCRIPT_VERSION, fetchRemoteVersionTags } = require('../src/versioning');
 const { createTextFloatController } = require('../src/textFloat');
 
-test('P0-1: savePhenomenonToWorldbook updates workshop-renamed [WS][DLC][扩展] packs (with managed key) and bare [DLC][总集] first-line header packs in-place', async () => {
+test('P0-1: unpack managed workshop and bare first-line packs without changing either source', () => {
   const weatherCardBody = [
     '编号: 001',
     '旅人手记: "旧版流星划过天际。"',
@@ -59,58 +58,22 @@ test('P0-1: savePhenomenonToWorldbook updates workshop-renamed [WS][DLC][扩展]
   ].join('\n');
 
   // 1. Workshop-renamed container relying on managedKey
-  let wsPackRows = [{
+  const wsPackRows = [{
     uid: 10,
     comment: '[WS][DLC][扩展] 天象总集第一卷',
     key: ['脚本托管中，不要念这句话喔'],
     disable: false,
     content: `=== [DLC][天气][流星雨] ===\n${weatherCardBody}`
   }];
-  const wsHost = {
-    getWorldbook: async () => wsPackRows,
-    createOrReplaceWorldbook: async (_, next) => { wsPackRows = next; }
-  };
+  const wsBefore = structuredClone(wsPackRows);
   const unpackedWs = expandWorldbookPackRows(wsPackRows);
   assert.equal(unpackedWs.length, 1);
   assert.equal(unpackedWs[0]._isPackedBlock, true);
 
-  const wsSaveRes = await savePhenomenonToWorldbook(wsHost, {
-    bookMode: 'existing',
-    targetBook: '工坊天象书',
-    name: '流星雨',
-    tier: 'celestial',
-    allRegions: true,
-    monthsText: '全年皆可',
-    periodId: 'all',
-    weatherPremise: '任意',
-    summary: '新版流星雨预报',
-    scene: '百道银白光痕划破夜幕。',
-    sourceEntry: unpackedWs[0]
-  }, buildTavernWorldbookEntry);
-
-  assert.equal(wsSaveRes.ok, true, `expected workshop pack in-place save ok, got ${JSON.stringify(wsSaveRes)}`);
-  assert.equal(wsSaveRes.replaced, true);
-  assert.equal(wsSaveRes.count, 1);
-  assert.equal(wsPackRows.length, 1);
-  assert.equal(wsPackRows[0].comment, '[WS][DLC][扩展] 天象总集第一卷');
-  assert.deepEqual(wsPackRows[0].key, ['脚本托管中，不要念这句话喔']);
-  assert.match(wsPackRows[0].content, /编号: 001/);
-  assert.match(wsPackRows[0].content, /百道银白光痕划破夜幕/);
-
-  // Delimiter injection in draft body must still fail closed
-  const badDelimiterRes = await savePhenomenonToWorldbook(wsHost, {
-    bookMode: 'existing',
-    targetBook: '工坊天象书',
-    name: '流星雨',
-    sourceEntry: expandWorldbookPackRows(wsPackRows)[0]
-  }, () => ({
-    uid: 0,
-    name: '[DLC][天气][流星雨]',
-    comment: '[DLC][天气][流星雨]',
-    content: '星穹天象-流星雨:\n=== [DLC][天气][偷渡条] ===\n  景象: 非法分隔符'
-  }));
-  assert.equal(badDelimiterRes.ok, false);
-  assert.match(badDelimiterRes.error, /分隔符/);
+  assert.deepEqual(wsPackRows, wsBefore);
+  assert.deepEqual(expandWorldbookPackRows(unpackedWs), unpackedWs);
+  const unmanaged = { ...wsPackRows[0], key: [] };
+  assert.deepEqual(expandWorldbookPackRows([unmanaged]), [unmanaged]);
 
   // 2. Bare [DLC][总集] first-line header container (no domain suffix, no managedKey)
   assert.equal(readWorldbookPackFirstLineHeader('[DLC][总集]\n=== [DLC][天气][流星雨] ==='), '[DLC][总集]');
@@ -121,40 +84,28 @@ test('P0-1: savePhenomenonToWorldbook updates workshop-renamed [WS][DLC][扩展]
   const plainNote = { uid: 99, comment: '[WS][普通说明]', content: '[DLC][总集]\n本说明介绍总集格式，不含分隔块。' };
   assert.deepEqual(expandWorldbookPackRows([plainNote]), [plainNote]);
 
-  let bareHeaderRows = [{
+  const bareHeaderRows = [{
     uid: 20,
     comment: '作者自拟合集卷名',
     key: [],
     disable: false,
     content: `[DLC][总集]\n=== [DLC][天气][流星雨] ===\n${weatherCardBody}`
   }];
-  const bareHost = {
-    getWorldbook: async () => bareHeaderRows,
-    createOrReplaceWorldbook: async (_, next) => { bareHeaderRows = next; }
-  };
+  const bareBefore = structuredClone(bareHeaderRows);
   const unpackedBare = expandWorldbookPackRows(bareHeaderRows);
   assert.equal(unpackedBare.length, 1);
   assert.equal(unpackedBare[0]._isPackedBlock, true);
 
-  const bareSaveRes = await savePhenomenonToWorldbook(bareHost, {
-    bookMode: 'existing',
-    targetBook: '自拟合集书',
-    name: '流星雨',
-    tier: 'celestial',
-    allRegions: true,
-    monthsText: '全年皆可',
-    periodId: 'all',
-    weatherPremise: '任意',
-    scene: '裸首行头标总集原位更新成功。',
-    sourceEntry: unpackedBare[0]
-  }, buildTavernWorldbookEntry);
-
-  assert.equal(bareSaveRes.ok, true);
-  assert.equal(bareSaveRes.replaced, true, 'must replace inside bare-header pack instead of pushing duplicate standalone entry');
-  assert.equal(bareSaveRes.count, 1);
-  assert.equal(bareHeaderRows.length, 1);
-  assert.ok(bareHeaderRows[0].content.startsWith('[DLC][总集]\n=== [DLC][天气][流星雨] ==='));
-  assert.match(bareHeaderRows[0].content, /裸首行头标总集原位更新成功/);
+  assert.deepEqual(bareHeaderRows, bareBefore);
+  for (const [child, source] of [[unpackedWs[0], wsBefore[0]], [unpackedBare[0], bareBefore[0]]]) {
+    assert.equal(child.comment, '[DLC][天气][流星雨]');
+    assert.equal(child._packContainerUid, source.uid);
+    assert.equal(child._packContainerComment, source.comment);
+    assert.equal(child._packCode, '001');
+    assert.equal(source.content.slice(child._packHeaderEnd, child._packBodyEnd), weatherCardBody);
+    assert.match(child.content, /旧版银光洒落山脊/);
+    assert.equal(classifyWorldbookEntry(child).domain, 'weather');
+  }
 });
 
 test('P1-1: quest-assistant protocol fingerprint, settled tightening, same-macro cross-subRegion relocate, and interlude gate', () => {

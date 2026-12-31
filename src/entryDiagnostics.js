@@ -3,7 +3,7 @@ const { parseImpactDirectives } = require('./impactBridge');
 const { getLoreAuthorSource } = require('./loreScanner');
 
 // Validate against the entire installed directory, not just this turn's enabled candidates.
-function entryCatalogDiagnostics(getCatalog, draft) {
+function entryCatalogDiagnostics(getCatalog) {
   if (typeof getCatalog !== 'function') return [];
   const groups = new Map(), issues = [];
   for (const domain of ['weather', 'phenology', 'creature', 'material', 'book']) {
@@ -14,17 +14,10 @@ function entryCatalogDiagnostics(getCatalog, draft) {
       groups.set(domain, all.filter(e => e.subkind !== 'plant'));
     } else groups.set(domain, all);
   }
-  if (draft?.entry) {
-    const { domain, entry } = draft;
-    const same = e => e === entry || (entry.legacyW3Id && entry.legacyW3Id === e.legacyW3Id)
-      || (e.name === entry.name && e.sourceWorld === entry.sourceWorld && e.sourceUid === entry.sourceUid);
-    groups.set(domain, [...(groups.get(domain) || []).filter(e => !same(e)), entry]);
-  }
   for (const [domain, entries] of groups) {
     const codes = new Map();
     for (const row of entries) if (row.code) codes.set(row.code, (codes.get(row.code) || 0) + 1);
     for (const entry of entries) {
-      if (draft && entry !== draft.entry) continue;
       const issue = (code, fieldPath, token) => {
         const raw = getLoreAuthorSource(entry);
         const sourceLines = String(raw?.content || '').split(/\r?\n/);

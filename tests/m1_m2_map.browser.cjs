@@ -5,10 +5,7 @@ const assert = require('assert/strict');
 
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
-const RAW_PATCH_PATH = path.join(ROOT, 'roming', 'geo-revamp-4c', 'patch_raw.json');
-const WB_WEATHER_PATH = path.join(ROOT, 'worldbooks', '[DLC][拓展][世界天象拓展].json');
-const WB_CREATURE_PATH = path.join(ROOT, 'worldbooks', '魔物世界书.json');
-const WB_PHENO_PATH = path.join(ROOT, 'worldbooks', '[DLC][现象][世界现象].json');
+const WB_PATH = path.join(ROOT, 'worldbooks', '世界的世界书.json');
 
 function resolvePlaywright() {
   const candidates = [
@@ -54,19 +51,6 @@ function buildMapHtml() {
   </body></html>`;
 }
 
-function loadWorldbookRows(filePath) {
-  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  return Object.values(raw.entries || {}).map(e => ({
-    uid: e.uid,
-    comment: e.comment || e.name || '',
-    content: e.content || '',
-    disable: Boolean(e.disable),
-    enabled: !e.disable,
-    constant: Boolean(e.constant),
-    key: Array.isArray(e.key) ? e.key : []
-  }));
-}
-
 async function runBrowserAcceptanceForEdition(browser, edition) {
   const isDev = edition === 'dev';
   const bundleFile = isDev ? 'astaria-weather.dev.bundle.js' : 'astaria-weather.bundle.js';
@@ -75,12 +59,10 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
   const bundleCode = fs.readFileSync(bundlePath, 'utf8');
   const sha256 = crypto.createHash('sha256').update(bundleCode).digest('hex');
 
-  const weatherRows = loadWorldbookRows(WB_WEATHER_PATH);
-  const creatureRows = loadWorldbookRows(WB_CREATURE_PATH);
-  const phenoRows = loadWorldbookRows(WB_PHENO_PATH);
-  const rawPatchObj = fs.existsSync(RAW_PATCH_PATH)
-    ? JSON.parse(fs.readFileSync(RAW_PATCH_PATH, 'utf8'))
-    : { augustium_capital: { regionId: 'augustium', name: '帝都核心圈', polygon: [[0.45, 0.45], [0.55, 0.45], [0.55, 0.55], [0.45, 0.55]] } };
+  const worldRows = Object.values(JSON.parse(fs.readFileSync(WB_PATH, 'utf8')).entries);
+  const rawPatchObj = {
+    augustium_capital: { regionId: 'augustium', name: '帝都核心圈', polygon: [[0.45, 0.45], [0.55, 0.45], [0.55, 0.55], [0.45, 0.55]] }
+  };
   const geoRows = [{
     uid: 901,
     comment: '[DLC][地理] 阿斯塔利亚53子区校准包',
@@ -102,7 +84,7 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
   });
 
   await page.setContent(buildMapHtml());
-  await page.evaluate(({ markers, weatherRows, creatureRows, phenoRows, geoRows }) => {
+  await page.evaluate(({ markers, worldRows, geoRows }) => {
     window.fetch = async () => ({ ok: true, status: 200, json: async () => ([]), text: async () => '[]' });
 
     const clone = v => JSON.parse(JSON.stringify(v));
@@ -124,9 +106,7 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
     window.__activeChatId = 'chatA';
     window.__geoBookMounted = true;
     window.__worldbooks = {
-      '[DLC][拓展][世界天象拓展]': weatherRows,
-      '魔物世界书': creatureRows,
-      '[DLC][现象][世界现象]': phenoRows,
+      '世界的世界书': worldRows,
       '[DLC][地理] 阿斯塔利亚53子区校准包': geoRows
     };
     window.__eventListeners = {};
@@ -200,7 +180,7 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
         await fn(payload);
       }
     };
-  }, { markers: MOCK_MARKERS, weatherRows, creatureRows, phenoRows, geoRows });
+  }, { markers: MOCK_MARKERS, worldRows, geoRows });
 
   const markersBeforeJson = await page.evaluate(() => JSON.stringify(window.__charVars.map_markers));
   const wrapperChildCountsBefore = await page.evaluate(() =>
@@ -238,9 +218,11 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
     const g = window.AstariaWeather.api.environment.getEffectiveGeo();
     return {
       regCount: g.regions.length,
-      subCount: Object.keys(g.subRegionById).length
+      subCount: Object.keys(g.subRegionById).length,
+      capital: g.subRegionById.augustium_capital.name
     };
   });
+  assert.equal(effectiveGeoInfo.capital, '帝都核心圈', 'Worldbook patch overrides the built-in capital');
   assert.equal(effectiveGeoInfo.regCount, 13, 'Mounted geo patch activates 13 effective macro regions');
   assert.equal(effectiveGeoInfo.subCount, 53, 'Mounted geo patch activates 53 effective subregions');
 
@@ -388,7 +370,7 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
 
   assert.ok(trackingStats.maxErrPx <= 1.0, `Expected pin tip tracking error <= 1.0 CSS px across 64 frames, got ${trackingStats.maxErrPx}px`);
 
-  // 7. Dev-only: Lasso .is-lasso-passthrough elementFromPoint & 4-Domain 54th Subregion Live Studio Check
+  // 7. Dev-only: Lasso .is-lasso-passthrough elementFromPoint & live 54th subregion projection
   if (isDev) {
     // Verify before Lasso opens, elementFromPoint on pin head hits .aw-custom-pin
     const hitPinBeforeLasso = await page.evaluate(() => {
@@ -422,7 +404,7 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
     const exportedGeoWb = await page.locator('[data-aw-lasso-export-out="1"]').inputValue();
     assert.ok(exportedGeoWb.includes('<%# astaria-geo-patch:v1') && exportedGeoWb.includes('"disable": true'), 'Dev Lasso exports standard disabled <%# astaria-geo-patch:v1 %> worldbook entry');
 
-    // Apply 54th subregion via setLocalGeoPatch, verify 4 studio domains see it, then clear back to 50
+    // Apply 54th subregion via setLocalGeoPatch, check the shared signal and shape, then clear back to 53
     await page.evaluate(async () => {
       window.__geoBookMounted = false;
       await window.AstariaWeather.api.domains.refreshCatalogs(true);
@@ -442,24 +424,45 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
       });
     });
 
-    await page.locator('[data-aw-act="toggle-codex"]').click();
-    await page.waitForSelector('#__aw_codex_modal__', { state: 'visible' });
-    await page.locator('[data-aw-cx="toggle-dev"]').click();
-    await page.waitForSelector('.aw-dev-shell', { state: 'visible' });
-
-    for (const [domId, attr] of [['weather', 'data-aw-dev-subreg'], ['creature', 'data-aw-dev-c-subreg'], ['phenology', 'data-aw-dev-p-subreg']]) {
-      await page.locator(`[data-aw-dev-domain="${domId}"]`).click();
-      const count54 = await page.locator(`[${attr}="augustium_custom_54"]`).count();
-      assert.equal(count54, 1, `Studio domain ${domId} exposes 54th subregion augustium_custom_54`);
-    }
-
-    // Clear local geo patch -> returns to 50 baseline subregions
-    await page.evaluate(async () => {
-      await window.AstariaWeather.api.environment.setLocalGeoPatch(null);
+    const readGeo = () => page.evaluate(() => {
+      const { environment, authoring } = window.AstariaWeather.api;
+      const geo = environment.getEffectiveGeo();
+      const options = authoring.resolveSignalOptions('geo.subRegions');
+      const id = 'augustium_custom_54';
+      return {
+        count: Object.keys(geo.subRegionById).length,
+        name: geo.subRegionById[id]?.name || null,
+        capital: geo.subRegionById.augustium_capital.name,
+        labels: options.filter(o => o.value === id).map(o => o.searchText),
+        shape: geo.subRegionById[id] ? environment.getSubRegionShape(id).source : null
+      };
     });
-    const finalSubCount = await page.evaluate(() => Object.keys(window.AstariaWeather.api.environment.getEffectiveGeo().subRegionById).length);
-    assert.equal(finalSubCount, 50, 'Clearing local geo patch restores 50 baseline subregions');
+    const patched = await readGeo();
+    assert.equal(patched.count, 54);
+    assert.equal(patched.name, '曜金新垦区');
+    assert.equal(patched.shape, 'polygon');
+    assert.equal(patched.labels.length, 1);
+    assert.match(patched.labels[0], /曜金谷/);
+    await page.evaluate(() => window.AstariaWeather.api.environment.setLocalGeoPatch(null));
+    const restored = await readGeo();
+    assert.equal(restored.count, 53);
+    assert.equal(restored.name, null);
+    assert.deepEqual(restored.labels, []);
+    assert.equal(restored.capital, '王都中部腹地');
   }
+
+  // Both editions consume the same read-only inspector; the lasso remains dev-only.
+  await page.locator('[data-aw-act="toggle-codex"]').click();
+  await page.waitForSelector('#__aw_codex_modal__', { state: 'visible' });
+  const header = page.locator('#__aw_codex_modal__ [data-aw-cx="xsm-system"]');
+  await header.click();
+  const status = await page.evaluate(() => {
+    const dto = window.AstariaWeather.api.debug.getSystemInspector();
+    return dto.sections.find(s => s.stage === 'In' && s.title === '运行状态');
+  });
+  assert.ok(status?.rows.some(row => row.label === '推演'));
+  await page.waitForFunction(title => document.body.innerText.includes(title), status.title);
+  assert.equal(await page.locator('[data-aw-cx="toggle-dev"], [data-aw-codex-edit-entry]').count(), 0);
 
   // 8. Verify chr.map_markers and .openseadragon-overlay-wrapper were NEVER mutated
   const markersAfterJson = await page.evaluate(() => JSON.stringify(window.__charVars.map_markers));

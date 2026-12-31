@@ -18,9 +18,6 @@ const {
   awLoreCachedPoolPolicy
 } = require('../units/loreArticleUnit');
 const {
-  renderEditEntryBtnHtml
-} = require('../units/splitShellUnit');
-const {
   ensureCanonicalPageState,
   clearPagePeek,
   bindDeclarativePageRender
@@ -38,7 +35,7 @@ const {
   creatureResourceBindDetailActions
 } = require('../units/creatureResourceUnit');
 
-function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
+function createMaterialCodexPage(ctx) {
   const baseCtx = ctx || {};
 
   function resolveContext(liveCtx, rawPageState) {
@@ -184,7 +181,6 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       : { mode: 'normal', muted: false };
     const detail = creatureResourceRenderDetail({
       c, UI, opts, api, kind: 'material', pageState: stateBag, entry, entryId,
-      editBtnHtml: typeof renderEditBtn === 'function' ? renderEditBtn(c, entryId, entry) : undefined,
       resource: resourceMap.get(entry.name), known: record.known, natural: record.natural, manual: record.manual,
       browseAll: stateBag.browseAll, peek, pureChassis, occultEnabled, policy,
       allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
@@ -202,7 +198,6 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled('material') !== false : true;
     },
-    resolveStudioDomain: () => 'material',
     initialState: () => ensureCanonicalPageState({ search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } }),
     onOpenTerm(name, state, liveCtx) {
       const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
@@ -231,7 +226,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     },
     units: {
       header: (d, stateBag, liveCtx, extraOpts) => ({
-        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${Boolean(d.UI.codexDevOpen)}|${Boolean(d.UI.codexCovenantOpen)}|${d.UI.codexTheme || 'journal'}`,
+        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.UI.codexTheme || 'journal'}`,
         force: Boolean(extraOpts && extraOpts.domainChanged),
         closeAriaLabel: '关闭材料图鉴',
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
@@ -253,8 +248,6 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
             const nextHere = !Boolean(d.UI.codexHereOnly);
             d.UI.codexHereOnly = nextHere;
             d.UI.phenologyOnlyHere = nextHere;
-            if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
-            else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
             if (typeof d.c.renderCodexModal === 'function') d.c.renderCodexModal(true);
             else if (typeof d.c.requestRender === 'function') d.c.requestRender(true);
           }
@@ -334,14 +327,13 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       article: d => {
         const built = buildDetail(d, d.selected);
         if (!built.entry || !built.detail) {
-          return { emptyHtml: built.html, skipDefaultDetailBindings: true, hideEditBtn: true };
+          return { emptyHtml: built.html, skipDefaultDetailBindings: true };
         }
         return {
           cardHtml: built.html,
           entry: built.entry,
           entryId: built.entryId,
           skipDefaultDetailBindings: true,
-          hideEditBtn: true,
           afterMount: (readerEl, shell, postDerived, pageState, liveCtx, requestRender) => {
             const rerender = () => {
               if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
@@ -369,13 +361,4 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
   return bindDeclarativePageRender(page, baseCtx);
 }
 
-function createMaterialCodexPage(ctx) {
-  return creatureResourceCreateMaterialCodexPage(ctx, (c, selectedId, selected) =>
-    renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected })
-  );
-}
-
-module.exports = {
-  creatureResourceCreateMaterialCodexPage,
-  createMaterialCodexPage
-};
+module.exports = { createMaterialCodexPage };

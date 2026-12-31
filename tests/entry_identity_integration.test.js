@@ -7,7 +7,6 @@ const { createPhenologyDomain, evaluatePhenology } = require('../src/phenology')
 const { createMaterialDomain } = require('../src/floraMaterialPool');
 const { createCreatureDomain } = require('../src/creaturePool');
 const { createBookDomain } = require('../src/bookPool');
-const { createAuthoringRegistry } = require('../src/authoringRegistry');
 const { memoBindCatalogs } = require('../src/memoIdentity');
 const { toggleChasePin, loadChasePins } = require('../src/bridge');
 const { loadBlacklist, saveBlacklist, loadMutedPool, saveMutedPool } = require('../src/storageAdapter');
@@ -44,7 +43,7 @@ test('the deployed worldbook has unique, domain-qualified string codes and no da
   assert.deepEqual(domains.getEntryDiagnostics(), []);
 });
 
-test('catalog and authoring diagnostics follow rescans and report each broken ID, not memos', () => {
+test('catalog diagnostics follow rescans and report each broken ID, not memos', () => {
   const weather = row('天气', '曙光', ['天象层级: 大区', '影响: 材料:909#旧备忘↓0.10、910↑', '景象: 彩色霞光。']);
   const other = row('天气', '初光', ['天象层级: 大区', '景象: 霞光。']);
   const hook = row('植物', '白霞藤', ['刷新模式: 环境底色', '核心定义: 芳香', '远景钩子: 在phenology:999#假: 垂落', '出现地貌: 森林']);
@@ -55,13 +54,10 @@ test('catalog and authoring diagnostics follow rescans and report each broken ID
   assert.deepEqual(issues.filter(d => d.code === 'DUPLICATE_ENTRY_CODE').map(d => d.name).sort(), ['初光','曙光']);
   const tokens = ds => ds.filter(d => d.code === 'UNKNOWN_REFERENCE_ID').map(d => d.token).sort();
   assert.deepEqual(tokens(issues), ['809','909','910','phenology:999','weather:810']);
-  const studio = createAuthoringRegistry({}, null, null, domains.getCatalog);
-  const draft = studio.inspectEntry('weather', weather);
-  assert.deepEqual(tokens(draft.diagnostics), ['909','910']);
-  assert.equal(studio.inspectEntry('plant', hook).diagnostics.find(d => d.fieldPath === '远景钩子').line, 5);
+  assert.deepEqual(tokens(issues.filter(d => d.domain === 'weather')), ['909','910']);
+  assert.equal(issues.find(d => d.domain === 'plant' && d.fieldPath === '远景钩子').line, 5);
   domains.ingest([other]);
   assert.deepEqual(domains.getEntryDiagnostics(), []);
-  assert.deepEqual(studio.inspectEntry('weather', other).diagnostics, []);
 });
 
 test('weather preferences and regional pins store stable keys and display the current name on a later scan', () => {

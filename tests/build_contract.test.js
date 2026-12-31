@@ -143,7 +143,7 @@ test('import contract rejects aliased imports and exports independently of topol
   }
 });
 
-for (const relPath of ['ui/studio/studioShared.js', 'ui/units/splitShellUnit.js']) {
+for (const relPath of ['ui/registry/codexPageRegistry.js', 'ui/units/splitShellUnit.js']) {
   test(`${relPath} strictly rejects import and export aliases with zero exceptions`, () => {
     const provider = { relPath: 'catalog/fixture.js', rawCode: 'const value = 1;\nmodule.exports = { value };' };
     const aliasedImport = {
@@ -162,24 +162,36 @@ for (const relPath of ['ui/studio/studioShared.js', 'ui/units/splitShellUnit.js'
   });
 }
 
-test('flat IIFE bundle uses frontend xsmRuleDto* in studio modules instead of backend xsmYaml* symbols', () => {
-  const studioModules = build.ORDER_DEV.filter(p => p.startsWith('ui/studio/'));
-  const entries = build.ORDER_DEV.map(relPath => {
-    const rawCode = fs.readFileSync(path.join(root, 'src', relPath), 'utf8');
-    return { relPath, rawCode, strippedCode: build.stripCommonJs(rawCode, relPath) };
+for (const [edition, order] of [['player', build.ORDER_PLAYER], ['dev', build.ORDER_DEV]]) {
+  test(`${edition} flat IIFE: inspector uses the public DTO, never backend compiler bindings`, () => {
+    const entries = order.map(relPath => {
+      const rawCode = fs.readFileSync(path.join(root, 'src', relPath), 'utf8');
+      return { relPath, rawCode, strippedCode: build.stripCommonJs(rawCode, relPath) };
+    });
+    assert.doesNotThrow(() => build.assertImportedSymbolsExist(entries));
+    assert.doesNotThrow(() => build.assertNoTopLevelCollisions(entries));
+    assert.ok(order.includes('domainPersistence.js'));
+    assert.ok(order.includes('systemInspector.js'));
+    assert.ok(order.includes('ui/units/xsmInspectorUnit.js'));
+    assert.ok(order.includes('ui/styles/xsmInspectorStyles.js'));
+    for (const file of order) {
+      assert.doesNotMatch(file, /^(?:devEditor\.js|ui\/(?:studio\/|styles\/studioStyles\.js|registry\/studioPluginRegistry\.js|units\/schemaFormUnit\.js))/);
+    }
+    const frontend = entries.filter(e => /^(?:ui\/|(?:ui|icons|textFloat|memoBook)\.js$)/.test(e.relPath));
+    const code = frontend.map(e => e.strippedCode).join('\n');
+    assert.match(code, /\bgetSystemInspector\b/);
+    assert.match(code, /data-aw-cx="xsm-system"/);
+    assert.doesNotMatch(code, /\b(?:buildSystemInspector|createSystemInspection|xsmYaml(?:Merge|Get|Set|Equal)|compileXsmNaturalYaml|normalizeToXsmIR|validateXsmIR|mergeThreeLayerRules)\b/);
+    assert.doesNotMatch(code, /\b(?:devStudio|registerStudioPlugin|unregisterStudioPlugin|renderEditEntryBtnHtml|bindDetailEditEntryAction)\b|data-aw-codex-edit-entry|data-aw-cx="toggle-dev"/);
+    for (const { rawCode, relPath } of frontend) {
+      const { imports } = build.parseLocalModuleContract(rawCode, relPath);
+      for (const { request } of imports) {
+        if (relPath.startsWith('ui/units/')) assert.doesNotMatch(request, /\/(?:pages|studio)\//, relPath);
+        assert.doesNotMatch(request, /\/(?:systemInspector|xsmYamlCompiler|authoringRegistry)(?:\.js)?$/, relPath);
+      }
+    }
   });
-  assert.doesNotThrow(() => build.assertImportedSymbolsExist(entries));
-  assert.doesNotThrow(() => build.assertNoTopLevelCollisions(entries));
-  const studioStripped = entries
-    .filter(e => studioModules.includes(e.relPath))
-    .map(e => e.strippedCode)
-    .join('\n');
-  assert.match(studioStripped, /\bxsmRuleDtoMerge\s*\(/);
-  assert.match(studioStripped, /\bxsmRuleDtoGet\s*\(/);
-  assert.match(studioStripped, /\bxsmRuleDtoSet\s*\(/);
-  assert.match(studioStripped, /\bxsmRuleDtoEqual\s*\(/);
-  assert.doesNotMatch(studioStripped, /\bxsmYaml(?:Merge|Get|Set|Equal)\b/);
-});
+}
 
 test('top-level collision scanner rejects const, destructured, class, and function collisions', () => {
   for (const [left, right, symbol] of [

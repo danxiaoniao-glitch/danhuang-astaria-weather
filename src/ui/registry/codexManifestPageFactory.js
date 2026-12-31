@@ -335,7 +335,7 @@ function createManifestDomainPageFactory(deps) {
           onMuteToggle: () => opts.api.pool.toggleItemMuted(domainId, d.sel.id)
         } : null),
         article: (d, st) => {
-          if (!d.sel) return { cardHtml: '<div class="aw-note-muted">暂无条目</div>', hideEditBtn: true, entryCue: { active: false } };
+          if (!d.sel) return { cardHtml: '<div class="aw-note-muted">暂无条目</div>', entryCue: { active: false } };
           const it = d.sel;
           const view = d.views.get(it);
           const maskedTitle = `??? · 未知${d.title}`;
@@ -364,7 +364,6 @@ function createManifestDomainPageFactory(deps) {
             ...parts, title, maskedTitle, locked: titleLocked, masked: titleLocked,
             titleHtml: titleLocked ? `<button type="button" class="aw-card-title" data-aw-codex-title-mask="1" aria-pressed="${view.named}" aria-label="${view.named ? '盖回名称' : '临时查看名称'}">${esc(title)}</button>` : undefined,
             entry: d.codexOnly || !view.named ? null : it, entryId: it.id, fragments: [], hookSpec,
-            hideEditBtn: d.codexOnly || !view.named,
             ...(d.codexOnly ? { cueBtnHtml: '', maskActionsHtml: '', entryCue: { active: false } } : {}),
             onTitleMask: () => flip('__title__'),
             onFragment: btn => flip(btn.getAttribute('data-aw-codex-fragment')),

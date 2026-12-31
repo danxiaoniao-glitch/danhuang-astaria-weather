@@ -15,6 +15,7 @@ const { createTurnEnvironmentService } = require('./turnEnvironmentService');
 const { createTurnRuntimeActions } = require('./turnRuntimeActions');
 const { createCodexPresentationService } = require('./codexPresentationService');
 const { createPublicSceneSummary } = require('./publicSceneSummary');
+const { createSystemInspection, buildSystemInspector } = require('./systemInspector');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, evaluateUpdateState, compareSemVer } = require('./versioning');
 const { registerCatalogFieldSlot, listCatalogFieldSlots, clearCatalogFieldSlots } = require('./catalog/authoringCatalog');
 const { vaultRollbackManualCodex, PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent,
@@ -58,6 +59,17 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   let chatRevision = 0;
   let currentMeteorDays = null;
   let lastTurnDebugReport = null;
+  let inspector = null;
+  const emptyInspector = buildSystemInspector();
+  function getSystemInspector() {
+    const floor = STATE.lastSnapshotFloor;
+    if (!inspector || !isActive() || !Number.isSafeInteger(floor) || floor < 0
+      || (firstInvalidFloor != null && floor >= firstInvalidFloor)) return emptyInspector;
+    const latest = effectiveMaxFloor();
+    if (latest != null && floor !== latest) return emptyInspector;
+    if (STATE.creatureFloorStamp?.id === floor && !isUnchangedLatestFloor(floor)) return emptyInspector;
+    return inspector;
+  }
   let turnDebugRevision = 0;
   let lastPreSendAudit = null;
   const getLastTurnDebugReport = () => lastTurnDebugReport;
@@ -146,7 +158,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   const pendingNearDomainCleanup = new Set();
 
   const { authoring, clearCreatureProjection, registerExtension, unregisterExtension, flushExtensions,
-    getExtensionStatus, attachRuntime: attachExtensions, releaseExtensions, syncManifests } = createTurnExtensionService(options, { syncLatest, policyFor, scheduleNearDomainCleanup });
+    getExtensionStatus, attachRuntime: attachExtensions, releaseExtensions, syncManifests } = createTurnExtensionService(options, { policyFor, scheduleNearDomainCleanup });
   const environment = createTurnEnvironmentService(options, { syncManifests, journalFloor, getChatRevision: () => chatRevision, enqueueTurn,
     hasInvalidFloor: () => firstInvalidFloor != null, runSyncLatest, varsNow,
     publishApi: topics => publishApi(topics), effectiveMaxFloor, getMeteorDays: () => currentMeteorDays,
@@ -199,7 +211,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
           isSnapshotCurrent: floor => STATE.creatureFloorStamp?.id !== floor || isUnchangedLatestFloor(floor),
           occultEnabled, pureChassis: () => loadPureChassisMode(h)
         }) },
-      debug: { getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary, getScanWarnings: environment.getScanWarnings },
+      debug: { getSystemInspector, getLastTurnReport: getLastTurnDebugReport, diag: getTurnDebugSummary, getScanWarnings: environment.getScanWarnings },
       injection: { registerSlot: injection.registerSlot, registerDeliverySlot: injection.registerDeliverySlot, previewTokenStats: previewTurnTokenStats,
         bindStandaloneBridgeBook: bindStandaloneBridgeBookRuntime,
         unbindLegacyBridgeBooks: unbindLegacyBridgeBooksRuntime,
@@ -1163,7 +1175,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       const standbyHasJournal = patched
         || Array.isArray(vars?.[CREATURE_JOURNAL_KEY])
         || Boolean(pools.journalKeys?.().some(k => Array.isArray(vars?.[k]) && vars[k].length));
-      return { standbySnap, stamp, floor: msgId, standbyHasJournal, rollbackCutoff };
+      return { standbySnap, stamp, floor: msgId, standbyHasJournal, rollbackCutoff,
+        inspector: buildSystemInspector({ domains, statData, snapshot: standbySnap, floor: msgId, policyFor }) };
     }
     const aiTexts = readRecentAssistantMessages(msgId, 1);
     const collect = !skipCodex && completedAssistant && hasPlayerStartedStory(msgId);
@@ -1175,10 +1188,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       ? `${stamp.id}:${stamp.hash}` : null;
     const auditInjection = prefsStore.get('debugInjectionLog') === true
       && (commitDelivery || (preSendStamp !== null && preSendStamp !== lastPreSendAudit));
-    const { auditDraws, ...snapshot } = computeForMessage(msgId, { statData, auditInjection });
+    const inspection = createSystemInspection();
+    const { auditDraws, ...snapshot } = computeForMessage(msgId, { statData, auditInjection, inspection });
     let snap = snapshot;
     let auditReport = null;
     let auditProjection = null;
+    let stagedInspector;
     const wakeConfig = prefsStore.getWakeQuotaConfig?.();
     let wakeMessages = readWakeWindow?.(msgId, wakeConfig);
     if (wakeMessages && hostIsUserMessage(message) && hostIsCompletedChatMessage(message)) {
@@ -1209,7 +1224,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       auditInjection, persistFloor: completedAssistant || hostIsUserMessage(message) && hostIsCompletedChatMessage(message),
       persistStory: collect || alreadyGenerated,
       evaluate: (history, vars) => {
-        const evaluated=coordinator.evaluateDomains(turnCtx,snap.environment,domainFrozenDto(history),vars,snap);
+        const evaluated=coordinator.evaluateDomains(turnCtx,snap.environment,domainFrozenDto(history),vars,snap,inspection);
         snap=evaluated.resolvedSnapshot;
         return evaluated;
       },
@@ -1233,6 +1248,8 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       project: (evaluated, prompts) => {
         const computed = coordinator.projectPrompts(turnCtx, snap.environment, evaluated.outputs, evaluated.delivery, prompts);
         renderReceipts = computed.receipts;
+        stagedInspector = buildSystemInspector({ domains, statData, snapshot: snap, floor: msgId,
+          turnCtx, evaluated, computed, inspection, commitDelivery, injection });
         const catalogs = w3CatalogMap();
         const cuesDelivered = renderReceipts.filter(row => row.kind === 'cue'
           && ['weather', 'phenology'].includes(row.ref?.domain));
@@ -1296,7 +1313,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     if (!saved) throw new Error('Could not stage the weather snapshot');
     const glow = stageTurnMemo({ turnCtx, collect, completedAssistant, message, snap, deliveredEntries, msgId });
     // The bridge fills this projection in afterAstariaChatCommit, after stageTurn returns.
-    return { snap, stamp, reduced, breakdown, auditReport, preSendStamp, floor: msgId, glow, rollbackCutoff,
+    return { snap, stamp, reduced, breakdown, inspector: stagedInspector, auditReport, preSendStamp, floor: msgId, glow, rollbackCutoff,
       get nextPhenology() { return nextPhenology; } };
   }
 
@@ -1355,6 +1372,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         clearBookShopOnSync = false;
         if (turn.standbyHasJournal && turn.stamp) STATE.creatureFloorStamp = turn.stamp;
         STATE.lastSnapshot = turn.standbySnap;
+        inspector = turn.inspector;
         STATE.lastSnapshotFloor = Number.isSafeInteger(turn.floor) ? turn.floor : null;
         const creatureEntries = STATE.creature.entries || [];
         const standbyFloor = Number.isSafeInteger(turn.floor) ? turn.floor : 0;
@@ -1390,6 +1408,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         clearCreatureProjection({ clearCatalog: !domains.getDescriptor?.('creature') });
       }
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
+      inspector = turn.inspector;
       publishCommittedRollback(turn.rollbackCutoff);
       if (turn.auditReport) {
         lastTurnDebugReport = turn.auditReport;
@@ -1434,6 +1453,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       clearBookShopOnSync = false;
       lastTurnDebugReport = null;
       lastPreSendAudit = null;
+      inspector = null;
       STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.lastSnapshotFloor=null;STATE.phenology=null;STATE.creatureFloorStamp=null;
       STATE.bridgeResult = { ok: false, mode: 'pending', bookName: BRIDGE_BOOK_NAME, reason: 'pending' };
       clearCreatureProjection();
@@ -1443,6 +1463,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
       publishApi(topics);
     },
     releaseGeo() {
+      inspector = null;
       chatRevision++;
       presentation.invalidateDisclosure();
       environment.releaseGeo();

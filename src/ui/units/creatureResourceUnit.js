@@ -37,10 +37,6 @@ const {
   bindCodexDetailActions
 } = require('./loreArticleUnit');
 const {
-  renderEditEntryBtnHtml,
-  bindDetailEditEntryAction
-} = require('../units/splitShellUnit');
-const {
   ensureCanonicalPageState,
   clearPagePeek,
   peekPageEntryFull,
@@ -752,9 +748,6 @@ function creatureResourceRenderDetail(cfg) {
     titleHtml = `<div class="aw-card-title">${iconHtml}<button type="button" class="aw-creature-fragment aw-creature-title-mask" ${spec.titleMaskAttrs} data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
   }
 
-  const editBtnHtml = typeof c.editBtnHtml === 'string'
-    ? c.editBtnHtml
-    : renderEditEntryBtnHtml(c.c, { domain: spec.domainHint, entryId, entry });
   const presentation = c.presentation || resolveCodexEntryPresentation(api, spec.domain, entry, spec.cueSubkind);
   const resource = c.resource || null;
   const channel = creatureResourceChannelBadge(isPlantKind, presentation, resource, entry);
@@ -834,7 +827,6 @@ function creatureResourceRenderDetail(cfg) {
     };
   const html = renderCodexDetailCard({
     titleHtml,
-    editBtnHtml,
     tagPillsHtml,
     maskActionsHtml,
     cueBtnHtml,
@@ -871,14 +863,6 @@ function creatureResourceBindDetailActions(container, cfg) {
     ...(spec.cueSubkind ? { subkind: spec.cueSubkind } : {})
   };
 
-  if (c.bindEdit !== false) {
-    bindDetailEditEntryAction(container, c.c, {
-      domain: spec.domainHint,
-      entry,
-      entryId,
-      onRender: render
-    });
-  }
   bindCodexDetailActions(container, {
     UI,
     opts,

@@ -116,11 +116,10 @@ test('author safety gates are inclusive, independent of pressure and distinguish
   assert.equal(check(structural,65).active,true);assert.equal(check(structural,64.99).active,false);
   const cond=card('出现条件：安全度：[22,32]，风沙/暴雪');
   assert.equal(check(cond,25,'storm').active,true);assert.equal(check(cond,33,'storm').active,false);
-  const {createAuthoringRegistry}=require('../src/authoringRegistry');
-  const snap=computeWorldWeather({worldLocation:'艾瑟嘉德',worldTime:'488年4月10日'});
-  const studio=createAuthoringRegistry({},()=>{},()=>snap,()=>null);
-  const draft=studio.evaluateDraftLive('phenology',{name:'验收',content:'景象：雨后林木',rule:{safetyMax:0}},{safety:0});
-  assert.equal(draft.safetyGate.value,0);assert.equal(draft.active,true);assert.ok(snap.environment.axes.safety>0);
+  const zero = card('景象：雨后林木\n<%# astaria-phenology-rules:v1 {"safetyMax":0} %>');
+  assert.equal(check(zero,0).safetyGate.value,0);
+  assert.equal(check(zero,0).active,true);
+  assert.equal(check(zero,1).active,false);
   for(const invalid of ['[-1,30]','[80,20]','安稳(>=60)','NaN']) {
     const actual=check(card(`安全度：${invalid}`),70);
     assert.equal(actual.active,false);assert.equal(typeof actual.ruleError,'string');

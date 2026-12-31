@@ -14,10 +14,6 @@ const {
   codexRunStoryCueWithConfirm,
   codexRunManualRecordWithConfirm
 } = require('../src/ui/units/codexActionConfirmUnit');
-const {
-  studioBuildFormSectionHtml,
-  studioBindFormSectionEvents
-} = require('../src/ui/studio/studioFormMountUnit');
 const { createMapPrefsBridge } = require('../src/ui/map/mapPrefsBridgeUnit');
 
 test('codexGeoSummaryUnit cleans duplicates/placeholders, summarizes lists, and renders folded details', () => {
@@ -96,17 +92,6 @@ test('codexActionConfirmUnit handles unrevealed cue confirmation vs known direct
   });
   assert.equal(recRes.action, 'confirm_record');
   assert.ok(UI.codexConfirmDialog && UI.codexConfirmDialog.acceptLabel === '确认补录');
-});
-
-test('studioFormMountUnit builds wrapped schema form HTML and binds events', () => {
-  const html = studioBuildFormSectionHtml({
-    fields: [{ key: 'name', label: '名称', type: 'text' }],
-    values: { name: '霜花' },
-    formatBarHtml: '<div data-fmt="1"></div>',
-    worldbookHtml: '<div data-wb="1"></div>'
-  });
-  assert.ok(html.includes('data-fmt="1"') && html.includes('data-wb="1"') && html.includes('霜花'));
-  assert.equal(typeof studioBindFormSectionEvents, 'function');
 });
 
 test('mapPrefsBridgeUnit bridges savePrefs, readPrefs, and writePrefKey cleanly', () => {

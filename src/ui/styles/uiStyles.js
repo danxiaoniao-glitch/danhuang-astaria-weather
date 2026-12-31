@@ -3,19 +3,19 @@ const { getAwBaseAndCommonCss } = require('./baseAndCommonStyles');
 const { getAwMapHudCss } = require('./mapHudStyles');
 const { getAwCodexCss } = require('./codexStyles');
 const { getAwMasterFrequencyCss } = require('./masterFrequencyStyles');
-const { getAwStudioCss } = require('./studioStyles');
+const { getXsmInspectorCss } = require('./xsmInspectorStyles');
 const { getAwTextFloatCss } = require('./textFloatStyles');
 const { getAwMemoBookCss } = require('./memoStyles');
 
-const STYLE_VER = '1.6.8-token-bar-isolation' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = 'xsm-inspector-v1' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function buildCombinedUiStylesheet() {
   return [
     getAwBaseAndCommonCss(),
     getAwMapHudCss(),
     getAwCodexCss(),
+    getXsmInspectorCss(),
     getAwMasterFrequencyCss(),
-    getAwStudioCss(),
     getAwTextFloatCss(),
     getAwMemoBookCss()
   ].join('\n');

@@ -1,7 +1,7 @@
 const { entryIdentity } = require('./entryIdentity');
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, readLoreImages, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity,
+const { stripWorkshopMeta, readLoreImages, rememberLoreAuthorSource, rememberLoreCompilation, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity,
   expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory, loreCreatureTitle } = require('./loreScanner');
 const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
@@ -559,6 +559,7 @@ function parseCreatureEntries(entries) {
       rule, ...(w3Entity?.geoDenied?{geoDenied:true}:{}), ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
     };
     if(!w3Entity)Object.defineProperty(record,'admission',{value:admission});
+    if (!event) rememberLoreCompilation(raw, 'creature', w3Entity?.xsm, legacy, natural, authored?.diagnostics);
     creatures.set(name,rememberLoreAuthorSource(record,raw));
   }
   return [...creatures.values()];

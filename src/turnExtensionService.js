@@ -2,10 +2,10 @@ const { createAuthoringRegistry, readDomainManifests, createManifestDomain } = r
 const { domainFrozenDto } = require('./domainRegistry');
 const { readRecentSignalChat } = require('./dossierParser');
 
-function createTurnExtensionService(options, { syncLatest, policyFor, scheduleNearDomainCleanup }) {
+function createTurnExtensionService(options, { policyFor, scheduleNearDomainCleanup }) {
   const { h, STATE, domains, environmentExtensions, injection, isActive } = options;
   const { readChatSlice, getLatestMessageId } = options.readers;
-  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,id=>{
+  function getSignalContext(id) {
     const spec = domains.getDescriptor?.(id === 'plant' ? 'material' : id);
     const active = domains.activeDomains?.(provider => policyFor(provider.id).enabled) || [];
     const dependencies = new Set([...(spec?.consumes || []), ...(spec?.optionalConsumes || [])]);
@@ -15,7 +15,11 @@ function createTurnExtensionService(options, { syncLatest, policyFor, scheduleNe
       .flatMap(provider => Object.entries(provider.signalExports || {}).map(([name, select]) =>
         [name, select({ output: upstream[provider.id], catalog: domains.getCatalog(provider.id) })])));
     return domainFrozenDto({ ...exports, upstream, recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId()) });
-  }, id => !domains.getDescriptor || Boolean(domains.getDescriptor(id === 'plant' ? 'material' : id)));
+  }
+  const authoring = createAuthoringRegistry({
+    getSnap: () => STATE.lastSnapshot, getCatalog: domains.getCatalog, getSignalContext,
+    isDomainAvailable: id => !domains.getDescriptor || Boolean(domains.getDescriptor(id))
+  });
   const registrations = new Map(), manifestIds = new Map();
   let manifestCount = 0, removeSummarySlot;
   function clearCreatureProjection({ clearCatalog = false } = {}) {

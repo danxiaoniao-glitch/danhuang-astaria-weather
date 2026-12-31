@@ -45,7 +45,6 @@ const {
   formatCodexBiomesDisplay,
   formatLoreSections
 } = require('../units/loreArticleUnit');
-const { renderEditEntryBtnHtml } = require('../units/splitShellUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { REGION_BY_ID } = require('../../catalog/geoCatalog');
 
@@ -108,13 +107,6 @@ function weatherCodexAdapterPageDefinition(ctx) {
   const request = c => {
     if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
     else c.requestRender?.(true);
-  };
-  const edition = c => {
-    const studio = c.devStudio || baseCtx.devStudio;
-    return {
-      isDev: studio?.isDevEditionAvailable?.() ?? Boolean(c?.opts?.api?.authoring?.buildWorldbookEntry || c?.opts?.api?.authoring?.saveEntry || baseCtx?.opts?.api?.authoring?.buildWorldbookEntry),
-      isPlayer: studio?.isPlayerEdition?.() ?? (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player')
-    };
   };
   const poolPolicy = (c, api) => {
     if (typeof c.readUiPoolPolicy === 'function') return c.readUiPoolPolicy();
@@ -184,8 +176,6 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const pageState = ensureCanonicalPageState(rawPageState, UI, 'weather');
     const opts = c.opts || {};
     const api = opts.api;
-    const ed = edition(c);
-    if (!ed.isDev) { UI.codexDevOpen = false; UI.codexCovenantOpen = false; }
     const snap = UI.snapshot;
     const cat = api?.domains?.getCatalog?.('weather') || opts.getCatalog?.() || null;
     const entries = Array.isArray(cat?.enabled) ? cat.enabled : [];
@@ -243,7 +233,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const d = {
       c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis, domainEnabled,
       blacklistArr, mutedArr, chasedArr, blacklistSet, mutedSet, chasedSet, curReg, candMap,
-      poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, hereOnly, regionInfo, ...ed,
+      poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, hereOnly, regionInfo,
       sortMode: resolveCodexDomainSortMode(UI, 'weather', pageState)
     };
     const filteredRaw = entries.filter(entry => {
@@ -631,10 +621,9 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const cueActive = isCodexCueActive(d.opts, 'weather', cueId);
     const cueBtnHtml = `<button type="button" class="aw-chip ${cueActive ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${d.pureChassis ? ' disabled aria-disabled="true"' : ''} title="${d.pureChassis ? '纯底盘模式开启中：不可写入故事正文' : cueActive ? '点击撤回本回合对故事正文的同步' : '把本条天象已知信息排入下一轮故事正文'}">${cueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
     const maskActionsHtml = masked ? renderEntryMaskDualActionsHtml({ pureChassis: d.pureChassis, peekActive: isFullPeeked || hasPartialPeek }) : '';
-    const editBtnHtml = renderEditEntryBtnHtml(d.c, { domain: 'weather', entryId: selected.name });
     return {
       title: selected.name, entry: selected, entryId: selected.entryId ?? selected.id ?? selected.name,
-      masked, peekState: isFullPeeked || hasPartialPeek, titleHtml, editBtnHtml, maskActionsHtml, cueBtnHtml,
+      masked, peekState: isFullPeeked || hasPartialPeek, titleHtml, maskActionsHtml, cueBtnHtml,
       tagPillsHtml: `<span class="aw-tag-pill">${esc(tier)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>${admission}`,
       policyBarHtml: policyHtml(d, selected, status),
       peekBannerHtml: '',
@@ -792,16 +781,14 @@ function weatherCodexAdapterPageDefinition(ctx) {
       header: d => ({
         headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled === false ? ' <span class="aw-tag-pill">唤醒已关闭</span>' : ''}</div>`,
-        actionsWrapClass: 'aw-creature-fragment-controls', includeDevToggle: true,
-        isDev: d.isDev, isPlayer: d.isPlayer, closeAriaLabel: '关闭天象图鉴',
+        actionsWrapClass: 'aw-creature-fragment-controls',
+        closeAriaLabel: '关闭天象图鉴',
         isLocked: () => Boolean(d.UI.codexConfirmDialog),
         browseToggle: {
           pressed: Boolean(d.UI.codexBrowseAll), dataAttribute: 'data-aw-weather-explore="1"',
           onToggle: () => {
             clearPagePeek(d.pageState);
             d.UI.codexBrowseAll = !d.UI.codexBrowseAll;
-            if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
-            else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
             request(d.c);
           }
         },
@@ -812,8 +799,6 @@ function weatherCodexAdapterPageDefinition(ctx) {
             const nextHere = !Boolean(d.UI.codexHereOnly);
             d.UI.codexHereOnly = nextHere;
             d.UI.phenologyOnlyHere = nextHere;
-            if (d.c.pageRegistry?.clearSubviews) d.c.pageRegistry.clearSubviews();
-            else { d.UI.codexDevOpen = false; d.UI.codexCovenantOpen = false; }
             request(d.c);
           }
         }

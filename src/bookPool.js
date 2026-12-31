@@ -156,7 +156,7 @@ function bookPoolEliteCollectionCompatible(entry) {
   return bookPoolCivilizationBiomeCompatible(entry);
 }
 
-function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds = [] } = {}) {
+function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds = [], rejected } = {}) {
   const rows = Array.isArray(catalog?.enabled) ? catalog.enabled : (Array.isArray(catalog?.books) ? catalog.books : []);
   if (!rows.length || !site) return [];
   const civilized = bookPoolCivilizationModes.has(site.gateMode);
@@ -165,18 +165,22 @@ function bookPoolListShopCandidates(catalog, site, { mutedIds = [], excludeIds =
   const elite = civilized && bookCatalogEliteLocation(site);
   const muted = new Set((mutedIds || []).map(String));
   const excluded = new Set((excludeIds || []).map(String));
+  const reject = key => {
+    if (rejected) rejected[key] = (rejected[key] || 0) + 1;
+    return false;
+  };
   return rows.filter(entry => {
     if (!entry || entry.disabled || entry.enabled === false) return false;
-    if (entry.infoTier === '失传') return false;
-    if (String(entry.refreshMode ?? '').includes('仅图鉴')) return false;
-    if (entryLegacyKeys(entry).some(key => muted.has(key) || excluded.has(key))) return false;
+    if (entry.infoTier === '失传') return reject('lost');
+    if (String(entry.refreshMode ?? '').includes('仅图鉴')) return reject('archive');
+    if (entryLegacyKeys(entry).some(key => muted.has(key) || excluded.has(key))) return reject('policy');
     if (!String(entry.name || '').trim() || !String(entry.publicSummary || '').trim()) return false;
-    if (!bookPoolLocal(entry.geoScope, site)) return false;
+    if (!bookPoolLocal(entry.geoScope, site)) return reject('geo');
     if (civilized) {
       return (bookCatalogIsPurchasable(entry) && bookPoolCivilizationBiomeCompatible(entry))
-        || (elite && bookPoolEliteCollectionCompatible(entry));
+        || (elite && bookPoolEliteCollectionCompatible(entry)) || reject('city');
     }
-    return !bookPoolIsPeriodical(entry) && bookPoolWildBiomeCompatible(entry, site);
+    return (!bookPoolIsPeriodical(entry) && bookPoolWildBiomeCompatible(entry, site)) || reject('wild');
   });
 }
 
@@ -190,9 +194,11 @@ function bookPoolSelectShopCatalog({
   excludeIds = [],
   minCount,
   maxCount,
-  frequency
+  frequency, observeShelf
 } = {}) {
-  const candidates = bookPoolListShopCandidates(catalog, site, { mutedIds, excludeIds });
+  const rejected = observeShelf ? {} : null;
+  const candidates = bookPoolListShopCandidates(catalog, site, { mutedIds, excludeIds, rejected });
+  observeShelf?.({ count: candidates.length, rejected });
   if (!candidates.length) return [];
   const isWild = site?.gateMode === 'wild';
   const defaultMin = isWild ? bookPoolWildMinCount : bookPoolShopMinCount;
@@ -296,7 +302,7 @@ function bookPoolEvaluateShopTurn({
   mutedIds = [],
   bookShopIntent = null,
   intentConsuming = false,
-  frequency
+  frequency, observeShelf
 } = {}) {
   const normalizedIntent = normalizeBookShopIntent(bookShopIntent);
   const intentEntry = normalizedIntent ? bookPoolFindEntry(catalog, normalizedIntent) : null;
@@ -307,7 +313,7 @@ function bookPoolEvaluateShopTurn({
   const excludeIds = intentEntry && hasActiveShopPrompt ? [intentEntry.id, intentEntry.codexId].filter(Boolean) : [];
   const eligibleSite = !hasActiveShopPrompt && Boolean(site && (bookPoolCivilizationModes.has(site.gateMode) || site.gateMode === 'wild'));
   const picked = eligibleSite
-    ? bookPoolSelectShopCatalog({ catalog, site, calendarState, seed, msgId, mutedIds, excludeIds, frequency })
+    ? bookPoolSelectShopCatalog({ catalog, site, calendarState, seed, msgId, mutedIds, excludeIds, frequency, observeShelf })
     : [];
   const shopCatalogText = picked.length
     ? bookPoolRenderShopCatalog({ items: picked, site, calendarState })
@@ -349,7 +355,7 @@ function bookPoolShortIds(catalog, ids) {
   return new Set(ids.map(entryId => bookPoolFindEntry(catalog, { entryId })?.id).filter(Boolean));
 }
 
-function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx, history, journalState }) {
+function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCtx, signalCtx, history, journalState, observeShelf }) {
   const mutedIds = poolPolicy.mutedIds || [];
   const site = bookPoolSiteFromSnapshot(snapshot, envView);
   const calendarState = envView?.time || snapshot?.time || null;
@@ -366,7 +372,7 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
   const seed = snapshot?.seed || envView?.seed || turnCtx?.seed || 'astaria-default';
   const nextTargetFloor = isUserTurn ? currentMsgId + 1 : (isCompletedAssistant ? currentMsgId + 2 : currentMsgId);
   const shopOptions = { catalog, site, calendarState, journalState, seed, mutedIds, bookShopIntent, frequency: turnCtx?.frequency };
-  const shop = bookPoolEvaluateShopTurn({ ...shopOptions, msgId: nextTargetFloor, intentConsuming });
+  const shop = bookPoolEvaluateShopTurn({ ...shopOptions, msgId: nextTargetFloor, intentConsuming, observeShelf });
 
   const books = Array.isArray(catalog?.books) ? catalog.books : [];
   const inventoryMatched = matchAcquiredLoreEntries(turnCtx?.statData?.inventoryItems, books, {

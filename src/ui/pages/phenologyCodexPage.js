@@ -8,7 +8,6 @@ const {
 const { sortCodexDirectoryEntries, resolveCodexDomainSortMode } = require('../units/directorySortUnit');
 const { bindSegmentedPolicyEvents } = require('../units/filterToolbarUnit');
 const { extractLoreFragmentList, awLoreCachedPoolPolicy, awLoreCachedDomainCodex } = require('../units/loreArticleUnit');
-const { bindDetailEditEntryAction } = require('../units/splitShellUnit');
 const {
   ensureCanonicalPageState,
   peekPageEntryFull,
@@ -205,7 +204,6 @@ function createPhenologyCodexPage(ctx) {
             onMuteToggle: () => Promise.resolve(policySpec.onMuteToggle()).then(() => render(true))
           });
         }
-        bindDetailEditEntryAction(reader, liveCtx, { domain: 'phenology', entry: row.entry, entryId: row.id, onRender: render });
       }
     };
   }
@@ -234,7 +232,7 @@ function createPhenologyCodexPage(ctx) {
           title: '阿斯塔利亚 · 世界', subtitle: '现象图鉴', badges: [`已收录 ${view.encounteredCount}/${view.entries.length}`],
           titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
           headKey: `phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo && view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
-          includeDevToggle: true, closeAriaLabel: '关闭现象图鉴', actionsWrapClass: 'aw-creature-fragment-controls',
+          closeAriaLabel: '关闭现象图鉴', actionsWrapClass: 'aw-creature-fragment-controls',
           isLocked: () => Boolean(view.UI.codexConfirmDialog),
           browseToggle: { pressed: view.browseAll, dataAttribute: 'data-aw-pheno-cx="toggle-mask" data-aw-pheno-explore="1"',
             onToggle: () => { clearPeek(view.UI, pageState); view.UI.phenologyBrowseAll = !view.browseAll; pageState.browseAll = !view.browseAll; requestRender(true); } },
@@ -245,8 +243,6 @@ function createPhenologyCodexPage(ctx) {
               view.UI.codexHereOnly = nextHere;
               view.UI.phenologyOnlyHere = nextHere;
               pageState.onlyHere = nextHere;
-              if (context.pageRegistry?.clearSubviews) context.pageRegistry.clearSubviews();
-              else { view.UI.codexDevOpen = false; view.UI.codexCovenantOpen = false; }
               requestRender(true);
             } }
         }),

@@ -256,7 +256,7 @@ function createMapDevLassoDockAndSvg(deps) {
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-audit">导出全陆巡检报告</button>
         </div>
-        ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.exportText)}</textarea>` : ''}
+        ${state.exportText ? `<textarea class="aw-map-field" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.exportText)}</textarea>` : ''}
       </div>`;
     } else {
       const allEffectiveSubs = getEffectiveSubRegionsList(null);
@@ -331,15 +331,15 @@ function createMapDevLassoDockAndSvg(deps) {
 
       bodyHtml = `<div class="aw-subreg-list aw-lasso-body" data-aw-lasso-scroll="body" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
         <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:5px">
-          <select class="aw-dev-sel" data-aw-lasso-reg="1">${regOpts}</select>
-          <select class="aw-dev-sel" data-aw-lasso-sub="1">${subOpts}</select>
+          <select class="aw-map-field" data-aw-lasso-reg="1">${regOpts}</select>
+          <select class="aw-map-field" data-aw-lasso-sub="1">${subOpts}</select>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
-          <input type="text" class="aw-dev-inp" placeholder="子区 ID" value="${esc(state.editId)}" data-aw-lasso-edit-id="1">
-          <input type="text" class="aw-dev-inp" placeholder="子区名称" value="${esc(state.editName)}" data-aw-lasso-edit-name="1">
+          <input type="text" class="aw-map-field" placeholder="子区 ID" value="${esc(state.editId)}" data-aw-lasso-edit-id="1">
+          <input type="text" class="aw-map-field" placeholder="子区名称" value="${esc(state.editName)}" data-aw-lasso-edit-name="1">
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-          <select class="aw-dev-sel" data-aw-lasso-move-reg="1" style="flex:1;min-width:140px" title="将该子区调整划归到其他大区">${moveRegOpts}</select>
+          <select class="aw-map-field" data-aw-lasso-move-reg="1" style="flex:1;min-width:140px" title="将该子区调整划归到其他大区">${moveRegOpts}</select>
           <button type="button" class="aw-chip aw-chip--on" data-aw-lasso-act="create-custom-sub" title="在当前大区下立即新增一个自定义子区">+ 新建子区</button>
           ${deleteActionHtml}
         </div>
@@ -369,7 +369,7 @@ function createMapDevLassoDockAndSvg(deps) {
           <div class="aw-lore-lbl">③ 非地图点位文本关键词保留池（海域/泛称词不误删）</div>
           <div class="aw-chip-row">${nonMarkerListHtml}</div>
           <div style="display:flex;gap:4px;margin-top:2px">
-            <input type="text" class="aw-dev-inp" placeholder="补充海域/道路关键词…" value="${esc(state.newTextKeywordInput)}" data-aw-lasso-add-kw-inp="1">
+            <input type="text" class="aw-map-field" placeholder="补充海域/道路关键词…" value="${esc(state.newTextKeywordInput)}" data-aw-lasso-add-kw-inp="1">
             <button type="button" class="aw-chip" data-aw-lasso-act="add-text-kw">+ 添加</button>
           </div>
         </div>
@@ -378,7 +378,7 @@ function createMapDevLassoDockAndSvg(deps) {
             <span class="aw-lore-lbl">④ 多边形顶点 polygon (${diff ? diff.formattedPolygon.length : 0} 点 · 4位小数)</span>
             <button type="button" class="aw-chip" data-aw-lasso-act="simplify-poly" ${state.vertices.length > 3 ? '' : 'disabled'}>平滑精简顶点</button>
           </div>
-          <div class="aw-dev-raw" data-aw-lasso-scroll="poly" style="max-height:54px;overflow-y:auto;font-size:calc(9.5px * var(--aw-font-scale, 1))">${esc(polyJsonStr)}</div>
+          <div class="aw-map-raw" data-aw-lasso-scroll="poly" style="max-height:54px;overflow-y:auto;font-size:calc(9.5px * var(--aw-font-scale, 1))">${esc(polyJsonStr)}</div>
         </div>
         <div style="display:flex;gap:5px;flex-wrap:wrap">
           <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lasso-act="export-single-js">复制当前子区 JS</button>
@@ -392,7 +392,7 @@ function createMapDevLassoDockAndSvg(deps) {
           <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="clear-local-geo" title="仅清空已应用的本地有效地理叠加层，不删除当前手绘草稿">清空本地预览层</button>
         </div>
         ${state.statusMsg ? `<div class="aw-note-muted" style="font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.statusMsg)}</div>` : ''}
-        ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.exportText)}</textarea>` : ''}
+        ${state.exportText ? `<textarea class="aw-map-field" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:calc(10px * var(--aw-font-scale, 1))">${esc(state.exportText)}</textarea>` : ''}
       </div>`;
     }
 

@@ -891,51 +891,6 @@ function xsmYamlEmit(tree,padding=0,newline='\n'){
 }
 function xsmYamlStripSpans(content,spans){for(const s of [...spans].sort((a,b)=>b.start-a.start))content=content.slice(0,s.start)+content.slice(s.end);return content;}
 function xsmYamlConversionError(content,message,line=1){return {content,diagnostics:[xsmYamlDiagnostic('LOSSY_FORMAT_CONVERSION',line,'规则格式',message,'保留原格式，或在源码中明确移除不能等价转换的声明。')]};}
-// Reflow only the author declaration being edited. Keep untouched sections and
-// mixed-format legacy spans in their original positions and bytes.
-function xsmYamlEditNatural(domain,content,before,after,geo,paths){
-  const split=splitEntrySections(content,domain),a=xsmYamlFormatRule(domain,before,geo),b=xsmYamlFormatRule(domain,after,geo);
-  const newline=content.includes('\r\n')?'\r\n':'\n';
-  const sections=Object.keys({...a,...b}).filter(k=>!xsmYamlEqual(a[k],b[k]));
-  const edits=[],appended={};
-  for(const key of sections){
-    const locate=s=>(xsmYamlLexicon.sections[s.key]||s.key)===key||Object.values(xsmYamlLexicon.fields[domain]['']||{}).some(spec=>spec.label===key&&xsmYamlLexicon.fields[domain]['']?.[s.key]===spec);
-    const matches=split.sections.filter(locate);
-    if(matches.length>1)return xsmYamlConversionError(content,`规则节「${key}」分散在多处，请在原稿中直接改该项。`);
-    if(!matches.length){if(xsmYamlOwn(b,key))appended[key]=b[key];continue;}
-    const s=matches[0];
-    if(a[key]&&b[key]&&!Array.isArray(a[key])&&!Array.isArray(b[key])&&typeof a[key]==='object'&&typeof b[key]==='object'){
-      const rows=s.text.split(/(?<=\n)/), header=xsmYamlHeader.exec(rows[0]?.replace(/\r?\n$/,''));
-      if(header&&!xsmYamlComment(header[3]).trim()){
-        const changed=Object.keys({...a[key],...b[key]}).filter(k=>!xsmYamlEqual(a[key][k],b[key][k]));
-        const childHeaders=rows.slice(1).map((r,j)=>({j:j+1,m:xsmYamlHeader.exec(r.replace(/\r?\n$/,''))})).filter(o=>o.m&&o.m[1].length>s.indent&&!o.m[2].startsWith('#'));
-        const depth=childHeaders.length?Math.min(...childHeaders.map(o=>o.m[1].length)):s.indent+2, offsets=rows.map((_,j)=>rows.slice(0,j).reduce((n,row)=>n+row.length,0));
-        for(const label of changed){
-          const h=childHeaders.find(({m})=>m[1].length===depth&&(xsmYamlLexicon.fields[domain][key]?.[m[2]]?.label||m[2])===label);
-          if(!h)continue;
-          let last=h.j+1;while(last<rows.length&&/^ +\S/.test(rows[last])&&/^ */.exec(rows[last])[0].length>depth)last++;
-          const line=rows[h.j].replace(/\r?\n$/,''),suffix=line.slice(xsmYamlComment(line).length);
-          const retained=suffix.includes('#')?suffix:'';
-          let text=xsmYamlOwn(b[key],label)?xsmYamlEmit({[label]:b[key][label]},depth,newline):'';
-          if(retained&&text){const i=text.indexOf(newline);text=i<0?text+retained:text.slice(0,i)+retained+text.slice(i);}
-          if(text&&rows[last-1]?.endsWith('\n'))text+=newline;
-          edits.push({start:s.start+offsets[h.j],end:s.start+(offsets[last]??s.text.length),text});
-        }
-        const missing=changed.filter(label=>xsmYamlOwn(b[key],label)&&!childHeaders.some(({m})=>m[1].length===depth&&(xsmYamlLexicon.fields[domain][key]?.[m[2]]?.label||m[2])===label));
-        if(missing.length){const text=xsmYamlEmit(Object.fromEntries(missing.map(k=>[k,b[key][k]])),depth,newline);edits.push({start:s.end,end:s.end,text:(s.text.endsWith('\n')?'':newline)+text+(s.text.endsWith('\n')?newline:'')});}
-        continue;
-      }
-    }
-    const text=xsmYamlOwn(b,key)?xsmYamlEmit({[key]:b[key]},s.indent,newline)+(s.text.endsWith('\n')?newline:''):'';
-    edits.push({...s,text});
-  }
-  let result=content;for(const e of edits.sort((x,y)=>y.start-x.start))result=result.slice(0,e.start)+e.text+result.slice(e.end);
-  if(Object.keys(appended).length){const ind=split.sections[0]?.indent??0;result+=(result&&!result.endsWith('\n')?newline:'')+xsmYamlEmit(appended,ind,newline);}
-  const check=compileXsmNaturalYaml(result,domain,geo);
-  if(paths.some(p=>!xsmYamlEqual(xsmYamlGet(check.patch,p.split('.')),xsmYamlGet(after,p.split('.')))))return xsmYamlConversionError(content,'改动无法在保留原格式时无损写回；未改变原稿。');
-  if(check.diagnostics.filter(d=>d.severity==='warning').map(d=>`${d.code}:${d.fieldPath}`).join('|')!==compileXsmNaturalYaml(content,domain,geo).diagnostics.filter(d=>d.severity==='warning').map(d=>`${d.code}:${d.fieldPath}`).join('|'))return xsmYamlConversionError(content,'局部重排会丢弃原稿中的保留声明；请直接改原稿。');
-  return {content:result,diagnostics:check.diagnostics};
-}
 function serializeXsmNaturalYaml(domain,form){
   const content=String(form.content??''),split=splitEntrySections(content,domain),source=compileXsmNaturalYaml(form.sourceContent??content,domain,form.effectiveGeo);
   if(source.diagnostics.some(d=>d.severity==='error'))return {content,diagnostics:source.diagnostics};
@@ -957,4 +912,4 @@ function serializeXsmNaturalYaml(domain,form){
 }
 
 module.exports={w3CompileRules,splitEntrySections,parseSafeNaturalYaml,validateXsmIR,mergeThreeLayerRules,compileXsmNaturalYaml,stripXsmRuleSectionsForProse,serializeXsmNaturalYaml,
-  xsmYamlLeafRecords,xsmYamlComparable,xsmYamlEditNatural,xsmYamlStripSpans,xsmYamlConversionError,xsmYamlEqual,xsmYamlMerge,xsmYamlGet,xsmYamlSet,xsmFailClosedAdmission};
+  xsmFailClosedAdmission};

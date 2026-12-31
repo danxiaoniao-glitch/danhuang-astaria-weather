@@ -172,6 +172,7 @@ function resolveLocation(rawLocation, opts = {}) {
   }
 
   const located = regionsGeoHooks.locate?.(loc, opts, matchedRegion) ?? regionsDefaultTextLocation(loc,segments,matchedRegion);
+  if (opts?.inspection) opts.inspection.regionFallback = !located?.region && !matchedRegion;
   const region = located?.region || matchedRegion || REGION_BY_ID.augustium || REGIONS[0];
 
   // Resolve fine-grained subRegion within the matched region

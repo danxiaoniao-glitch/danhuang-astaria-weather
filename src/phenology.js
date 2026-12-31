@@ -487,7 +487,10 @@ function replayPressure(snapshot, site, history, extensions, options = {}) {
       const extra=rule(Object.freeze({...readings}),slot)||{};
       for(const id of SLOT_IDS)if(Number.isFinite(extra[id]))pulse[id]=(pulse[id]??0)+extra[id];
     }
-    if(isCurrent)current=readings;
+    if (isCurrent) {
+      current=readings;
+      if (options.driving) Object.assign(options.driving, { drivers, pulse });
+    }
     const previous={};
     for(const id of SLOT_IDS){
       if(slot<steps[id])continue;
@@ -524,11 +527,12 @@ function preparePhenologyReplay(snapshot = {}, history, extensions, options = {}
   const activeEffects = options.blackboard?.activeCrossTickEffects || [];
   const offsets = Object.create(null);
   for (const effect of activeEffects) if (typeof effect.axis === 'string' && Number.isFinite(effect.offset)) offsets[effect.axis] = (offsets[effect.axis] || 0) + effect.offset;
-  const replayed = replayPressure(snapshot, site, history, extensions, { ...options, deferCurrentValve: true });
+  const driving = {};
+  const replayed = replayPressure(snapshot, site, history, extensions, { ...options, driving, deferCurrentValve: true });
   const slots = replayed.slots;
   const projectedSlots = Object.fromEntries(SLOT_IDS.filter(id => offsets[`slot.${id}`]).map(id => [id, slots[id].value]));
   for (const id of Object.keys(projectedSlots)) slots[id].value = clampSlotValue(projectedSlots[id] + offsets[`slot.${id}`]);
-  return Object.freeze({ replayed, slots, offsets: Object.freeze(offsets), projectedSlots: Object.freeze(projectedSlots), site });
+  return Object.freeze({ replayed, driving, slots, offsets: Object.freeze(offsets), projectedSlots: Object.freeze(projectedSlots), site });
 }
 
 // Both public evaluators accept a world snapshot or its environment view and optional prior samples.
@@ -589,6 +593,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     slots[id].released=slots[id].value>=LEGACY_HIGH_THRESHOLD||slots[id].justReleased;
   }
   const prototypes=(catalog?.all?.length?[]:PHENOLOGY_PROTOTYPES).concat(extensions?.prototypes()||[]);
+  let failed = options.observePool ? {} : null;
   const buildEntries=()=>{
     const entries=prototypes.map(({matchesSite,requirements:bounds,...entry})=>{
       const requirements=bounds.map(bound=>{
@@ -600,7 +605,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
       const siteMatches=Boolean(matchesSite({...site,safety:site.view.axes.safety??current.safety}));
       return {...entry,requirements,siteMatches,active:siteMatches&&requirements.every(requirement=>requirement.met)};
     });
-    if(catalog?.all)entries.push(...catalog.all.map(e=>evaluatePhenomenaRule(e,site,slots)));
+    if(catalog?.all)entries.push(...catalog.all.map(e=>evaluatePhenomenaRule(e,site,slots,failed)));
     return entries;
   };
   let entries=buildEntries();
@@ -675,6 +680,17 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     }
   }
   const { probabilities, sampled, pickedRow, picked, auditDraw } = phenoDrawPool(rows, guaranteedEligible.length > 0, multiplier, site, msgId, options);
+  options.observePool?.({
+    failed, driving: preparedReplay.driving, currentStart,
+    evaluated: entries.length, matched: active.length, site: entries.filter(e => !e.siteMatches).length,
+    pressure: entries.filter(e => e.requirements.some(g => !g.met)).length,
+    safety: entries.filter(e => e.safetyGate?.met === false).length,
+    cooling: Object.values(cooldownRemainingSlots).filter(v => v > 0).length,
+    muted: active.filter(e => muted.has(e.id)).length, guaranteed: guaranteedEligible.length,
+    before: Object.fromEntries(SLOT_IDS.map(id => [id, slots[id].value])), multiplier,
+    weight: rows.reduce((n, row) => n + row.weight, 0), count: rows.length
+  });
+  failed = null;
   const releaseSlots=getReleaseDriverSlots(picked);
   // Author offsets can open a gate, but are not persistent natural pressure.
   // Release the underlying state in both live evaluation and historical replay.
@@ -764,9 +780,9 @@ function createPhenologyDomain(extensions, environmentExtensions) {
     evaluate: args => evaluateDomainPhenology(args, extensions, false, environmentExtensions?.getEnvironmentText().phenology),
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true, environmentExtensions?.getEnvironmentText().phenology) };
 }
-function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, frequency, turnCtx, blackboard, preparedReplay }, extensions, silent, projectionText) {
+function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, frequency, turnCtx, blackboard, preparedReplay, observePool }, extensions, silent, projectionText) {
   return evaluatePhenology({...snapshot,encounterBand:upstream.creature?.encounterBand ?? 0},
-    history, extensions, catalog, { poolPolicy, journalState, frequency, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard, preparedReplay, projectionText });
+    history, extensions, catalog, { poolPolicy, journalState, frequency, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard, preparedReplay, projectionText, observePool });
 }
 
 module.exports = { createPhenologyDomain,

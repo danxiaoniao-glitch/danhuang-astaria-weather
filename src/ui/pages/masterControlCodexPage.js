@@ -16,7 +16,6 @@ const { renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency 
 const { isMapViewportVisible } = require('../host/docBridge');
 const {
   updateWorkbenchShellHeader,
-  renderStudioSubviewIfActive,
   applyCodexSizePreset,
   applyCodexFontScale,
   isCodexFontScalePresetMatch,
@@ -206,16 +205,11 @@ function createMasterControlCodexPage(ctx) {
     updateWorkbenchShellHeader(shell, {
       ctx: c,
       domainId: 'master',
-      resolveStudioDomain: (_pageState, liveCtx) => (liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain) || 'weather'),
       sharedActions: true,
       force: true,
       headKey: `master|${curVer}`,
       titleHtml: `<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>`
     });
-    if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) {
-      mp._awKey = '';
-      return;
-    }
     triggerSilentVersionCheck(false);
     if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
     const ownerDoc = mp.ownerDocument || UI.hostDoc || UI.doc || host?.document || null;
@@ -1443,7 +1437,10 @@ function createMasterControlCodexPage(ctx) {
   }
 
   function renderMaster(forceRebuild) {
-    if (!destroyed && activeShell) renderMasterPage(activeShell, forceRebuild);
+    // An in-flight version check must not replace another tab or the system inspector.
+    if (destroyed || !activeShell || c.pageRegistry?.getActiveSubview?.() === 'xsm') return;
+    const domain = getUI().codexDomain;
+    if (!domain || domain === 'master') renderMasterPage(activeShell, forceRebuild);
   }
 
   function destroyMaster() {
@@ -1456,7 +1453,6 @@ function createMasterControlCodexPage(ctx) {
   }
   return {
     id: 'master', label: '总控', order: 90, alignEnd: true,
-    resolveStudioDomain: (_pageState, liveCtx) => (liveCtx?.devStudio?.resolveStudioTargetDomain?.(liveCtx?.UI?.devActiveDomain) || 'weather'),
     hasRedDot: () => !destroyed && Boolean(readVersionState().showRedDot),
     initialState: () => ({}),
     render(liveCtx, shell, pageState, extra) {
