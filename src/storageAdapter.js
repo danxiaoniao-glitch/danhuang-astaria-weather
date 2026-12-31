@@ -329,8 +329,26 @@ function vaultRollbackBookShopIntent(raw, cutoff) {
   }
 }
 
+// Built-in manual records are permanent. Only custom_* pages bind manual disclosure to a floor.
+// Return nothing when current so offline truncation and explicit rollback share the same boundary.
+function vaultRollbackManualCodex(table, cutoff) {
+  if (!vaultRecord(table)) return;
+  let next;
+  for (const [domain, rows] of Object.entries(table)) {
+    if (!domain.startsWith('custom_') || !vaultRecord(rows)) continue;
+    for (const [id, row] of Object.entries(rows)) {
+      if (!Number.isSafeInteger(row?.floor) || row.floor <= cutoff) continue;
+      next ??= { ...table };
+      if (next[domain] === rows) next[domain] = { ...rows };
+      next[domain][id] = null; // Omission would revive the old key on deep-merge hosts.
+    }
+  }
+  return next;
+}
+
 for (const [id, journalKey, rollback] of [
   ['weather_history', vaultWeatherHistoryKey, vaultRollbackHistory],
+  ['manual_codex', 'astaria_codex_manual_v1', vaultRollbackManualCodex],
   ['weather_codex', vaultWeatherCodexKey, vaultRollbackWeatherCodex],
   ['weather_memo', vaultWeatherMemoKey, vaultRollbackWeatherMemo],
   ['pending_near', PENDING_NEAR_INSPECTIONS_KEY, vaultRollbackPendingNear],
@@ -938,4 +956,4 @@ function saveWeatherEnabled(host, enabled) {
 function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
 function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
 
-module.exports = { PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent, saveBookShopIntent, clearBookShopIntent, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, WEATHER_ENABLED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadWeatherEnabled, saveWeatherEnabled, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };
+module.exports = { vaultRollbackManualCodex, PENDING_NEAR_INSPECTIONS_KEY, BOOK_SHOP_INTENT_KEY, normalizeBookShopIntent, loadBookShopIntent, saveBookShopIntent, clearBookShopIntent, W3_WAKE_QUOTA_KEY, createDomainStorageRegistry, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, WEATHER_ENABLED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, validateDomainJournalKey, resolveDomainJournalKey, assertDomainJournalKeyOwner, registerDomainStorage, listDomainStorageDescriptors, domainStorageJournalKeys, getStorageSchema, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadWeatherEnabled, saveWeatherEnabled, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };

@@ -32,7 +32,7 @@ function createTurnExtensionService(options, { syncLatest, policyFor, scheduleNe
     try {
       if (spec.environmentModifier) cleanups.push(environmentExtensions.registerEnvironmentModifier({ ...spec.environmentModifier, id: spec.id }));
       if (spec.authoring || spec.manifest) cleanups.push(authoring.registerAdapter(spec.id, spec.authoring || spec.manifest));
-      if (spec.manifest) {
+      if (spec.manifest && spec.manifest.mode !== 'codex_only') {
         if (!manifestCount) removeSummarySlot = injection.registerSummarySlot();
         manifestCount++;
         cleanups.push(() => { if (--manifestCount === 0) { removeSummarySlot(); removeSummarySlot = null; } });
@@ -152,7 +152,7 @@ function createTurnExtensionService(options, { syncLatest, policyFor, scheduleNe
     // The implicit location resolver should not query variables or rebuild polygons in helper hot paths.
   }
   function syncManifests(raw,options){
-    const defs=readDomainManifests(raw);
+    const defs=readDomainManifests(raw,options?.manifestWarnings);
     const remove=[...manifestIds.keys()].filter(id=>!defs.has(id));
     const upsert=[];
     for(const [id,m] of defs) {

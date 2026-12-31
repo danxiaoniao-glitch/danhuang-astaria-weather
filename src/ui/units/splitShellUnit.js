@@ -1,7 +1,7 @@
 const { esc, isCovenantSignedForCurrentVersion, getUiStorage } = require('../host/domUtils');
 const { syncThemeVariablesTo } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
-const { renderUiIcon } = require('../../icons');
+const { UI_ICON_PATHS, SVG_PATHS, renderUiIcon } = require('../../icons');
 
 const {
   CODEX_THEMES,
@@ -307,7 +307,7 @@ function splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked)
     const showTabs = pages.length > 1 || Boolean(activeCtx.forceShowTabs);
     if (showTabs) {
       const dots = new Set(pages.filter(p => typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx)).map(p => p.id));
-      const tabsSig = JSON.stringify(pages.map(p => [p.id, p.label || p.title || p.id, Boolean(p.alignEnd), dots.has(p.id)]));
+      const tabsSig = JSON.stringify(pages.map(p => [p.id, p.label || p.title || p.id, p.iconKey, Boolean(p.alignEnd), dots.has(p.id)]));
       if (domainTabs._awTabsSig === tabsSig && domainTabs._awActive === activeDomain && domainTabs._awLocked === locked && domainTabs.style.display !== 'none') return;
       domainTabs._awActive = activeDomain;
       domainTabs._awLocked = locked;
@@ -317,11 +317,13 @@ function splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked)
       const focusId = domainTabs.contains?.(focused) && focused?.getAttribute?.('data-aw-cx-domain');
       if (domainTabs._awTabsSig !== tabsSig) {
         domainTabs._awTabsSig = tabsSig;
-        domainTabs.innerHTML = pages.map(p => {
+        const tabs = pages.map(p => {
+          const icon = typeof p.iconKey === 'string' && (Object.hasOwn(UI_ICON_PATHS,p.iconKey) || Object.hasOwn(SVG_PATHS,p.iconKey)) ? renderUiIcon(p.iconKey,13) : '';
           const redDot = dots.has(p.id)
             ? '<span class="aw-red-dot" data-aw-red-dot="1"></span>' : '';
-          return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}">${esc(p.label || p.title || p.id)}${redDot}</button>`;
+          return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}" title="${esc(p.label || p.title || p.id)}">${icon}${esc(p.label || p.title || p.id)}${redDot}</button>`;
         }).join('\n');
+        domainTabs.innerHTML = pages.length <= 6 ? tabs : `<button type="button" data-aw-page-step="-1" aria-label="上一页签">↑</button><div class="aw-ear-rail">${tabs}</div><output class="aw-ear-count"></output><button type="button" data-aw-page-step="1" aria-label="下一页签">↓</button>`;
         domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
           button.onclick = ev => {
             if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -350,8 +352,30 @@ function splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked)
           button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
         }
         button.disabled = locked;
+        if (isActive && pages.length > 6) button.scrollIntoView?.({ block:'nearest',inline:'nearest' });
         if (focusId === domain && button !== focused) button.focus?.({ preventScroll: true });
       });
+      const position = pages.findIndex(p => p.id === activeDomain);
+      const advance = delta => {
+        if (locked || splitShellIsConfirmLocked(shell._ctx)) return;
+        const next = (position + delta + pages.length) % pages.length;
+        const target = domainTabs.querySelectorAll('[data-aw-cx-domain]')[next];
+        target?.click?.();
+      };
+      const count = domainTabs.querySelector?.('.aw-ear-count');
+      if (count) {
+        count.textContent = `${position+1}/${pages.length}`;
+        count.title = pages[position]?.label || activeDomain;
+      }
+      domainTabs.querySelectorAll('[data-aw-page-step]').forEach(button => {
+        button.disabled = locked;
+        button.onclick = () => advance(Number(button.getAttribute('data-aw-page-step')));
+      });
+      domainTabs.onkeydown = ev => {
+        if (!['ArrowUp','ArrowDown'].includes(ev.key)) return;
+        ev.preventDefault(); advance(ev.key === 'ArrowUp' ? -1 : 1);
+        domainTabs.querySelector?.('[aria-pressed="true"]')?.focus?.({preventScroll:true});
+      };
     } else if (domainTabs.style.display !== 'none') {
       domainTabs.style.display = 'none';
     }

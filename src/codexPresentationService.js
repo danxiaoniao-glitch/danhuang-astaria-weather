@@ -147,7 +147,9 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
       if (codex.fragmentLights?.[key]) fragmentLights[key] = codex.fragmentLights[key];
     }
     let brief = '';
-    if (unlocked) {
+    if (view.id.startsWith('custom_')) {
+      brief = entry.summary || '请打开图鉴查看档案。';
+    } else if (unlocked) {
       const dossier = readLoreDossier(entry.content || entry.body || '', view.domain, entry.name);
       brief = dossier.fields.景象 || dossier.fields.外观特征 || dossier.fields.核心定义 || dossier.fields.天象表现
         || dossier.fields.现象表现 || dossier.fields.场景表现 || dossier.fields.预报简介 || dossier.fields.地图简介
@@ -555,7 +557,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
         runtime ??= runtimeReads();
         manualTable ??= manualCodexTable(runtime.vars);
         const state = domains.getEvaluatedState(catalogDomain);
-        const journal = catalogDomain === 'material' || domain === 'book' ? journalFor(catalogDomain) : null;
+        const journal = catalogDomain === 'material' || domain === 'book' || domains.getDescriptor?.(catalogDomain)?.persistence?.storageMode === 'namespaced' ? journalFor(catalogDomain) : null;
         const phenology = domain === 'phenology' ? phenologySeen(runtime) : null;
         const rawWeatherCodex = domain === 'weather' ? runtime.codex : null;
         const unlocked = rawWeatherCodex?.unlocked ? { ...rawWeatherCodex.unlocked } : {};
@@ -576,7 +578,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
           const stateUnlocked = Boolean(stateRow?.unlocked || state?.unlocked?.[entryId] || state?.unlocked?.[idForJournal]);
           const picked = phenology && aliasKeys.some(key => phenology.keys.has(key));
           const revealed = isManual || raw || picked || aliasKeys.some(key => journal?.seen?.includes(key) || Boolean(journal?.unlocked?.[key]));
-          const natural = domain === 'weather' || domain === 'phenology' || catalogDomain === 'material' || domain === 'book'
+          const natural = domain === 'weather' || domain === 'phenology' || journal
             ? Boolean(stateUnlocked || revealed && !isManual || raw?.sources?.story || picked)
             : false;
           if (revealed) for (const key of aliasKeys) put(unlocked, key, entry);

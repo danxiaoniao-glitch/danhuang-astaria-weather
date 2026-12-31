@@ -69,7 +69,11 @@ test('B1/B3/B4/B7: managed page, paired host restoration, post-render dots and o
   assert.equal(value('--aw-book-ink'), '#fff');
   for (next of [true, false]) {
     ctx.requestRender(true);
-    assert.equal(/data-aw-cx-domain="night">night<span class="aw-red-dot"/.test(tabs.innerHTML), next);
+    // The SDK fixture stores serialized markup; inspect only this button, not its neighbours on the rail.
+    const night = [...tabs.innerHTML.matchAll(/<button\b([^>]*\bdata-aw-cx-domain="night"[^>]*)>([\s\S]*?)<\/button>/g)];
+    assert.equal(night.length, 1);
+    assert.match(night[0][1], /\stitle="night"/);
+    assert.equal(night[0][2], next ? 'night<span class="aw-red-dot" data-aw-red-dot="1"></span>' : 'night');
   }
   const original = styles()[0];
   sdk.registerCodexPage({ ...def, styleCss: '.night{color:gray}' });

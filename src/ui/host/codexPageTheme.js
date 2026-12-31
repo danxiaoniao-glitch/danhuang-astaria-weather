@@ -14,6 +14,78 @@ function codexPagePresentation(def) {
   };
 }
 
+// Worldbooks are data, not SDK definitions. Never spread a manifest into a page.
+const codexManifestPalettes = {
+  'obsidian-shadow': ['dark', '#181922', '#222432', '#f2edf9', '#c2bcd3', '#e1bb84', '#655974'],
+  'arcane-slate': ['dark', '#152434', '#1d3044', '#eff6ff', '#b4c9df', '#8ed5e6', '#526e82'],
+  'warm-folio': ['light', '#fff8e7', '#f5ead2', '#31271b', '#65533e', '#79521f', '#c9b287']
+};
+
+function codexManifestHex(value) {
+  if (typeof value !== 'string' || !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return '';
+  const hex = value.length < 6 ? value.slice(1).replace(/./g, ch => ch + ch) : value.slice(1);
+  // Compare RGB bytes, including alpha-suffixed and mixed-case variants.
+  return parseInt(hex.slice(0, 6), 16) === 0x8b3a2b ? '' : value;
+}
+
+function codexManifestLuminance(color) {
+  const hex = color.length < 6 ? color.slice(1).replace(/./g, ch => ch + ch) : color.slice(1);
+  const [r, g, b] = [0, 2, 4].map(i => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function codexManifestPresentation(presentation) {
+  const p = presentation || {};
+  const vars = p.cssVars || {};
+  const get = (...keys) => keys.map(k => Object.hasOwn(vars, k) && codexManifestHex(vars[k])).find(Boolean);
+  const scheme = ['light', 'dark'].includes(p.colorScheme) ? p.colorScheme : undefined;
+  const preset = typeof p.themePreset === 'string' && Object.hasOwn(codexManifestPalettes, p.themePreset)
+    ? codexManifestPalettes[p.themePreset] : null;
+  const bg = get('--aw-book-page-bg', '--theme-card-bg');
+  const ink = get('--aw-book-ink', '--theme-text-primary');
+  const deep = get('--aw-book-page-deep', '--theme-surface-muted');
+  const muted = get('--aw-book-muted', '--theme-text-secondary');
+  const brass = get('--aw-book-brass');
+  const light = get('--aw-book-brass-light');
+  const line = get('--aw-book-line', '--theme-card-border');
+  if (!preset && !scheme && ![bg, ink, deep, muted, brass, light, line].some(Boolean)) return {};
+
+  // Alpha is fine for decorative rules, not for a contrast pair over an unknown host.
+  const opaque = c => !!c && (c.length === 4 || c.length === 7 || (c.length === 5 ? /f$/i : /ff$/i).test(c));
+  const contrast = (x, y) => {
+    const a = codexManifestLuminance(x), b = codexManifestLuminance(y);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+  const dark = opaque(bg) ? codexManifestLuminance(bg) < 0.18 : opaque(ink) && codexManifestLuminance(ink) > 0.18;
+  const mode = scheme || preset?.[0] || (dark ? 'dark' : 'light');
+  const base = preset?.[0] === mode ? preset : codexManifestPalettes[mode === 'dark' ? 'obsidian-shadow' : 'warm-folio'];
+  let paper = opaque(bg) ? bg : base[1];
+  let text = opaque(ink) ? ink : base[3];
+  if (contrast(paper, text) < 4.5 || (codexManifestLuminance(paper) < codexManifestLuminance(text)) !== (mode === 'dark')) {
+    paper = base[1];
+    text = base[3];
+  }
+  const inset = [deep, base[2], paper].find(c => opaque(c) && contrast(c, text) >= 4.5);
+  const readable = (custom, fallback) => [custom, fallback, text].find(c =>
+    opaque(c) && contrast(c, paper) >= 3 && contrast(c, inset) >= 3);
+  const secondary = readable(muted, base[4]);
+  const accent = readable(brass, base[5]);
+  const border = line || base[6];
+  const tokens = {
+    '--aw-book-page-bg': paper, '--theme-card-bg': paper,
+    '--aw-book-page-deep': inset, '--theme-surface-muted': inset,
+    '--aw-book-ink': text, '--theme-text-primary': text,
+    '--aw-book-muted': secondary, '--theme-text-secondary': secondary, '--theme-text-muted': secondary,
+    '--aw-book-line': border, '--theme-card-border': border,
+    '--aw-book-brass': accent, '--aw-book-brass-light': light || accent,
+    '--theme-primary-bg': accent, '--theme-primary-text': contrast(accent, '#fff') >= 4.5 ? '#fff' : '#000'
+  };
+  return { colorScheme: mode, themeTokens: Object.freeze(tokens) };
+}
+
 function createCodexPageStyles() {
   const mounted = new Map();
   function remove(id) {
@@ -63,4 +135,4 @@ function syncCodexPageTheme(el, page, syncHost) {
   for (const [key, value] of entries) style.setProperty(key, value);
 }
 
-module.exports = { codexPagePresentation, createCodexPageStyles, syncCodexPageTheme };
+module.exports = { codexManifestPresentation, codexPagePresentation, createCodexPageStyles, syncCodexPageTheme };

@@ -32,7 +32,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
   phenologyExtensions } = options;
   const { readStatData, getOrCreateSeed, readOpeningHint, readRecentUserMessages, getEternalOverride,
   getMageBias } = options.readers;
-  let scanWarnings = [];
+  let scanWarnings = [], manifestWarnings = [];
   let catalogScanCache = {};
   let ephemerisRows = [];
   let questAssistantWorldbook = false;
@@ -49,7 +49,8 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
   try{localGeo=normalizeRuntimeLocal(prefsStore.getLocalGeoPatch?.());}catch{localGeo=null;}
   try{applyEffectiveGeoPatches([],localGeo);}catch{localGeo=null;applyEffectiveGeoPatches([]);}
   function ingestGeoRows(raw) {
-    syncManifests(raw.filter(row => !loreGeoMetadataOnly(row) && !isEnvironmentTextConfigRow(row)), {bridgeResult:STATE.bridgeResult});
+    manifestWarnings = [];
+    syncManifests(raw.filter(row => !loreGeoMetadataOnly(row) && !isEnvironmentTextConfigRow(row)), {bridgeResult:STATE.bridgeResult, manifestWarnings});
     STATE.catalog=domains.getCatalog('weather');
     STATE.creature.entries=domains.getCatalog('creature')?.all || [];
   }
@@ -348,7 +349,7 @@ function createTurnEnvironmentService(options, { syncManifests, journalFloor, ge
     return nextMeta;
   }
   return { computeForMessage, resolveTurnTiming, refreshCatalog, refreshWorldbookMeta, environmentMethods, attachLandmarks,
-    collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => [...scanWarnings, ...(domains.getEntryDiagnostics?.() || [])],
+    collectGeoTopics, resetEnvironment, releaseGeo, getScanWarnings: () => [...scanWarnings, ...manifestWarnings, ...(domains.getEntryDiagnostics?.() || [])],
     getScannedRows: () => lastGeoRows,
     hasQuestAssistantWorldbook: () => questAssistantWorldbook };
 }

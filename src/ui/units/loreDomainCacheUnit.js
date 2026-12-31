@@ -1,5 +1,6 @@
 const { esc } = require('../host/domUtils');
-const { cleanIllustrationUrl, renderCodexIllustrationHtml, awOverlayWithCodexCache } = require('../host/overlayManager');
+const { renderUiIcon } = require('../../icons');
+const { renderCodexIllustrationHtml, awOverlayWithCodexCache } = require('../host/overlayManager');
 
 let awLoreActiveCodexCache = null;
 const awLoreCodexCacheBuckets = new WeakMap();
@@ -159,7 +160,15 @@ function inferCustomFieldSlot(fd, idx, allFields) {
 
 function resolveCustomManifestLayout(manifest) {
   const m = (manifest && typeof manifest === 'object') ? manifest : {};
-  const rawFields = Array.isArray(m.fields) ? m.fields.filter(f => f && String(f.key || '').trim()) : [];
+  const definitions = new Map();
+  const forbidden = /^(?:raw[-_]?html|style(?:[-_]?css)?|__proto__|constructor|prototype)$/i;
+  for (const fd of Array.isArray(m.fields) ? m.fields : []) {
+    const key = typeof fd?.key === 'string' ? fd.key.trim() : '';
+    if (!key || forbidden.test(key)) continue;
+    // Ambiguous duplicates must not downgrade a locked or prompt-only definition.
+    definitions.set(key, definitions.has(key) || forbidden.test(fd.slot) ? null : { ...fd, key });
+  }
+  const rawFields = Array.from(definitions.values()).filter(Boolean);
   const rawLayout = (m.layout && typeof m.layout === 'object' && !Array.isArray(m.layout)) ? m.layout : {};
 
   const presetAlias = {
@@ -170,7 +179,7 @@ function resolveCustomManifestLayout(manifest) {
     'compact-cards': 'compact-cards',
     'card-grid': 'compact-cards'
   };
-  const preset = presetAlias[rawLayout.preset] || 'parchment-journal';
+  const preset = Object.hasOwn(presetAlias, rawLayout.preset) ? presetAlias[rawLayout.preset] : 'parchment-journal';
 
   const firstSelectField = rawFields.find(f => f.type === 'select');
   const groupByField = Object.hasOwn(rawLayout, 'groupByField')
@@ -192,111 +201,116 @@ function resolveCustomManifestLayout(manifest) {
     rawLayout.maskMode === 'locked'
   );
 
-  const fields = rawFields.map((fd, idx) => Object.assign({}, fd, {
-    slot: inferCustomFieldSlot(fd, idx, rawFields)
+  const fields = rawFields.map((fd, idx) => ({
+    key: fd.key, label: String(fd.label || fd.key), type: fd.type,
+    slot: inferCustomFieldSlot(fd, idx, rawFields),
+    options: Array.isArray(fd.options) ? fd.options : [],
+    visibility: fd.visibility === 'public' || (fd.visibility == null && !hideWhenLocked) ? 'public' : 'locked',
+    peekKey: `cd:${fd.key}`
   }));
-
+  const directoryKeys = new Set(fields.filter(fd => !['prompt-only', 'illustration'].includes(fd.slot)).map(fd => fd.key));
+  const filterFields = Array.isArray(rawLayout.filterFields)
+    ? [...new Set(rawLayout.filterFields.filter(key => directoryKeys.has(key)))].slice(0, 2) : [];
   return {
-    preset,
-    groupByField,
-    subtitleField,
-    showNDimRadar,
-    hideWhenLocked,
-    fields
+    preset, filterFields, showNDimRadar, hideWhenLocked, fields,
+    groupByField: directoryKeys.has(groupByField) ? groupByField : '',
+    subtitleField: directoryKeys.has(subtitleField) ? subtitleField : ''
   };
 }
 
-function renderCustomDomainArticleHtml(manifest, entry, opts) {
-  const options = opts || {};
-  const layout = resolveCustomManifestLayout(manifest);
-  const preset = options.preset || layout.preset || 'parchment-journal';
-  const entryFields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
-  const isLocked = Boolean(options.isLocked && layout.hideWhenLocked);
+function awLoreManifestImageUrl(raw) {
+  if (typeof raw !== 'string' || !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(raw)
+      || /[\s\p{Cc}\p{Cf}\\<>"']|%(?:0[\da-f]|1[\da-f]|20|7f)/iu.test(raw)) return '';
+  try {
+    const url = new URL(raw);
+    return url.hostname && !url.username && !url.password && /^https?:$/.test(url.protocol) ? url.href : '';
+  } catch (_) { return ''; }
+}
 
-  if (isLocked) {
-    let lockedImgHtml = '';
-    for (const fd of layout.fields) {
-      if (fd.slot !== 'illustration') continue;
-      const rawUrl = cleanIllustrationUrl(entryFields[fd.key]);
-      if (rawUrl) {
-        lockedImgHtml = renderCodexIllustrationHtml({
-          imageUrl: rawUrl,
-          title: (entry && entry.name) || '自定义词条',
-          maskedTitle: '未知词条 · 临时偷看原图',
-          concealed: true,
-          isPeekedImage: Boolean(options.isPeekedImage),
-          nameRevealed: false,
-          wrapAttrs: 'data-aw-cd-slot="illustration"'
-        });
-        break;
-      }
-    }
-    return `<div class="aw-cd-article aw-cd-article--${esc(preset)} aw-cd-article--locked" data-aw-cd-preset="${esc(preset)}" data-aw-cd-locked="1">${lockedImgHtml}<div class="aw-lore-sec"><div class="aw-lore-lbl">未解锁词条</div><div class="aw-note-muted">尚未在当前楼层命中或解锁该词条档案（???）。</div></div></div>`;
+// Only this projection may feed filters, group labels, sorting or search. A single
+// fragment peek is reader-local; it never widens the directory's disclosure scope.
+function awLoreManifestView(layout, entry, unlocked, browseAll, peek = {}) {
+  const open = Boolean(unlocked || browseAll || peek.full);
+  const named = !layout.hideWhenLocked || open || Boolean(peek.title);
+  const fields = Object.create(null);
+  const source = entry?.fields || {};
+  for (const fd of layout.fields) {
+    if (fd.slot === 'prompt-only' || fd.slot === 'illustration' || (!open && fd.visibility === 'locked')) continue;
+    if (Object.hasOwn(source, fd.key)) fields[fd.key] = String(source[fd.key] ?? '').trim();
   }
+  return { open, named, fields, peek };
+}
 
-  const pills = [];
-  const illustrations = [];
-  const quotes = [];
-  const metaCells = [];
-  const sections = [];
-  const hooks = [];
+function awLoreManifestMask(fd, value, peeked) {
+  const image = fd.slot === 'illustration';
+  const action = peeked ? '盖回遮罩' : '临时偷看';
+  // Never send a locked URL to the DOM or the network, not even as a silhouette src.
+  const cover = image
+    ? `<span class="aw-codex-img--silhouette" aria-hidden="true">${renderUiIcon('peek_eye_off', 40)}</span>`
+    : '<span class="aw-creature-mask" aria-hidden="true"></span>';
+  const note = '<span class="aw-peek-corner-note">临时偷看 · 点击盖回</span>';
+  const body = peeked ? `<span class="aw-lore-txt">${esc(value)}</span>${note}` : cover;
+  const imageAttrs = image ? ' data-aw-cd-image-mask="1" data-aw-silhouette-peek="1"' : '';
+  return `<button type="button" class="aw-book-mask-block aw-book-mask-block--${peeked ? 'peeked' : 'masked'}" data-aw-codex-fragment="${esc(fd.peekKey)}"${imageAttrs} aria-label="${esc(fd.label)}：${action}" aria-pressed="${peeked}">${body}</button>`;
+}
 
-  layout.fields.forEach(fd => {
-    const slot = fd.slot || 'section';
-    if (slot === 'prompt-only') return;
-    const rawVal = entryFields[fd.key];
-    const val = rawVal != null ? String(rawVal).trim() : '';
-    const label = String(fd.label || fd.key || '');
-    if (!val) return;
-
-    if (slot === 'pill') {
-      pills.push(`<span class="aw-tag-pill" data-aw-cd-slot="pill" data-aw-cd-field="${esc(fd.key)}">${esc(val)}</span>`);
-    } else if (slot === 'illustration') {
-      const cleanUrl = cleanIllustrationUrl(val);
-      if (cleanUrl) {
-        illustrations.push(renderCodexIllustrationHtml({
-          imageUrl: cleanUrl,
-          title: (entry && entry.name) || label,
-          concealed: false,
-          isPeekedImage: false,
-          nameRevealed: true,
-          wrapAttrs: `data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"`
-        }));
-      } else {
-        illustrations.push(`<div class="aw-lore-meta aw-cd-emblem-frame" data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"><span class="aw-lore-chip">${esc(label)}</span><span>${esc(val)}</span></div>`);
-      }
-    } else if (slot === 'quote') {
-      quotes.push(`<div class="aw-lore-quote" data-aw-cd-slot="quote" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">✦ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+function awLoreManifestArticleParts(layout, entry, view) {
+  const pills = [], illustrations = [], quotes = [], metaCells = [], sections = [], hooks = [];
+  const source = entry?.fields || {};
+  for (const fd of layout.fields) {
+    if (fd.slot === 'prompt-only' || !Object.hasOwn(source, fd.key)) continue;
+    const image = fd.slot === 'illustration';
+    const value = image ? awLoreManifestImageUrl(source[fd.key]) : String(source[fd.key] ?? '').trim();
+    if (!value) continue;
+    const locked = !view.open && fd.visibility === 'locked';
+    const peeked = Boolean(locked && view.peek.fields?.has(fd.peekKey));
+    const field = `data-aw-cd-field="${esc(fd.key)}"`;
+    const label = esc(fd.label);
+    const slot = fd.slot === 'pill' && pills.length >= 4 ? 'meta-grid' : fd.slot;
+    if (locked && !(image && peeked)) {
+      const target = image ? illustrations : slot === 'hook' ? hooks : sections;
+      const maskSlot = slot === 'pill' ? 'section' : slot;
+      target.push(`<div class="aw-lore-sec" data-aw-cd-slot="${maskSlot}" ${field}><div class="aw-lore-lbl">${label}</div>${awLoreManifestMask(fd, value, peeked)}</div>`);
+    } else if (image) {
+      illustrations.push(renderCodexIllustrationHtml({
+        imageUrl: value, title: view.named ? entry.name : fd.label,
+        concealed: locked, isPeekedImage: peeked, nameRevealed: view.named,
+        maskedTitle: '未知词条 · 临时偷看原图',
+        boxAttrs: `data-aw-cd-image="${esc(fd.peekKey)}"`,
+        wrapAttrs: `data-aw-cd-slot="illustration" ${field}`
+      }));
+    } else if (slot === 'pill') {
+      pills.push(`<span class="aw-tag-pill" data-aw-cd-slot="pill" ${field}>${esc(value)}</span>`);
     } else if (slot === 'meta-grid') {
-      metaCells.push(`<div class="aw-cd-meta-cell" data-aw-cd-field="${esc(fd.key)}"><span class="aw-lore-chip">${esc(label)}</span><span>${esc(val)}</span></div>`);
-    } else if (slot === 'hook') {
-      hooks.push(`<div class="aw-lore-hook" data-aw-cd-slot="hook" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">⚑ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+      metaCells.push(`<div class="aw-cd-meta-cell" ${field}><span class="aw-lore-chip">${label}</span><span>${esc(value)}</span></div>`);
     } else {
-      sections.push(`<div class="aw-lore-sec" data-aw-cd-slot="section" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">◈ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+      const [target, cls, mark] = slot === 'quote' ? [quotes, 'quote', '✦']
+        : slot === 'hook' ? [hooks, 'hook', '⚑'] : [sections, 'sec', '◈'];
+      target.push(`<div class="aw-lore-${cls}" data-aw-cd-slot="${slot}" ${field}><div class="aw-lore-lbl">${mark} ${label}</div><div class="aw-lore-txt">${esc(value)}</div></div>`);
     }
-  });
-
-  const parts = [];
-  if (options.includePillsRow !== false && pills.length > 0) {
-    parts.push(`<div class="aw-chip-row aw-cd-pills-row" data-aw-cd-pills="1">${pills.join('')}</div>`);
   }
-  if (illustrations.length > 0) parts.push(illustrations.join(''));
-  if (quotes.length > 0) parts.push(quotes.join(''));
-  if (metaCells.length > 0) {
-    parts.push(`<div class="aw-lore-meta aw-cd-meta-grid" data-aw-cd-slot="meta-grid">${metaCells.join('')}</div>`);
-  }
-  if (sections.length > 0) parts.push(sections.join(''));
-  if (hooks.length > 0) parts.push(hooks.join(''));
+  const grid = metaCells.length ? `<div class="aw-lore-meta aw-cd-meta-grid" data-aw-cd-slot="meta-grid">${metaCells.join('')}</div>` : '';
+  const body = [...quotes, grid, ...sections, ...hooks].join('');
+  const empty = !body && !pills.length && !illustrations.length;
+  const lockedAttr = view.named ? '' : ' data-aw-cd-locked="1"';
+  const preset = esc(layout.preset);
+  const html = body || empty ? `<div class="aw-cd-article aw-cd-article--${preset}" data-aw-cd-preset="${preset}"${lockedAttr}>${body || '<div class="aw-note-muted">暂无可展示的字段内容。</div>'}</div>` : '';
+  return { tagPillsHtml: pills.join(''), illustrationHtml: illustrations.join(''), html };
+}
 
-  if (!parts.length) {
-    parts.push('<div class="aw-note-muted">暂无可展示的字段内容。</div>');
-  }
-
-  return `<div class="aw-cd-article aw-cd-article--${esc(preset)}" data-aw-cd-preset="${esc(preset)}">${parts.join('')}</div>`;
+function renderCustomDomainArticleHtml(manifest, entry, opts = {}) {
+  const layout = resolveCustomManifestLayout(manifest);
+  const view = awLoreManifestView(layout, entry, opts.unlocked, opts.browseAll, opts.peek);
+  const parts = awLoreManifestArticleParts(layout, entry, view);
+  const pills = parts.tagPillsHtml && opts.includePillsRow !== false
+    ? `<div class="aw-chip-row aw-cd-pills-row" data-aw-cd-pills="1">${parts.tagPillsHtml}</div>` : '';
+  return pills + parts.illustrationHtml + parts.html;
 }
 
 
 module.exports = {
+  awLoreManifestView,
+  awLoreManifestArticleParts,
   CUSTOM_DOMAIN_FIELD_SLOTS,
   awLoreGetActiveCodexCache,
   awLoreCodexCacheSignature,

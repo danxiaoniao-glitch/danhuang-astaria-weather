@@ -41,6 +41,8 @@ function codexNarrowLayoutCss(scope) {
           gap: 3px; padding: 0 2px; margin: 0; box-sizing: border-box;
           background: transparent; border: 0; overflow: hidden; z-index: 8; cursor: default; pointer-events: auto;
         }
+        ${S} .aw-codex-domain-tabs .aw-ear-rail { flex:1; }
+        ${S} .aw-codex-domain-tabs .aw-ear-rail .aw-chip, ${S} .aw-codex-domain-tabs .aw-ear-rail .aw-chip.aw-chip--on { width:auto; flex:none; max-width:48vw; padding:0 8px; margin:0; }
         ${S} .aw-codex-domain-tabs .aw-chip,
         ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end,
         ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end.aw-chip--on,
@@ -374,6 +376,12 @@ function getAwCodexCss() {
       }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 24px; }
       #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 3px; }
+      #__aw_codex_modal__ .aw-ear-rail { display:flex; flex-direction:inherit; gap:inherit; min-height:0; min-width:0; overflow:auto; scrollbar-width:none; pointer-events:auto; }
+      #__aw_codex_modal__ .aw-ear-rail .aw-chip { flex:none; max-height:160px; overflow:hidden; margin:0; white-space:nowrap; }
+      #__aw_codex_modal__ .aw-ear-rail .aw-chip.aw-chip--on { width:100%; padding-left:2px; margin:0; }
+      #__aw_codex_modal__ [data-aw-page-step], #__aw_codex_modal__ .aw-ear-count { flex:none; box-sizing:border-box; pointer-events:auto; padding:0; border:none; border-radius:4px; text-align:center; color:var(--aw-book-ink); background:var(--aw-book-page-bg); }
+      #__aw_codex_modal__ [data-aw-page-step] { cursor:pointer; min-width:26px; height:28px; font:600 16px/1 serif; }
+      #__aw_codex_modal__ .aw-ear-count { font:600 calc(10px * var(--aw-font-scale, 1))/2 sans-serif; align-self:center; }
       .aw-book-mobile-bar { display: none; }
       .aw-book-drawer-scrim { display: none; }
       .aw-master-card { background: color-mix(in srgb, var(--aw-book-page-deep) 42%, transparent); border-color: var(--aw-book-line); }
@@ -876,6 +884,16 @@ function getAwCodexCss() {
       .aw-tag-pill[data-aw-rarity-tier="奇珍"] { color: #6b3fa0; background: rgba(107, 63, 160, 0.14); border: 1px solid rgba(107, 63, 160, 0.34); }
       .aw-tag-pill[data-aw-rarity-tier="传说"] { color: #9a3412; background: rgba(194, 132, 45, 0.22); border: 1px solid rgba(154, 52, 18, 0.42); font-weight: 700; }
       .aw-cd-article { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
+      #__aw_codex_modal__ .aw-codex-filters .aw-filter-row--manifest { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+      #__aw_codex_modal__ .aw-codex-filters .aw-filter-row--manifest > .aw-chip {
+        width: 100%; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box;
+      }
+      #__aw_codex_modal__ .aw-codex-filters .aw-filter-row--manifest > select.aw-chip[data-aw-codex-sort] {
+        min-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis;
+      }
+      #__aw_codex_modal__ [data-aw-cd-field] { min-width: 0; overflow-wrap: anywhere; }
+      #__aw_codex_modal__ [data-aw-cd-field] .aw-creature-mask { --aw-mask-width: 100%; --aw-mask-lines: 2; }
+      #__aw_codex_modal__ [data-aw-cd-field] [data-aw-cd-image-mask] { text-align: center; background: var(--aw-book-brass-light); }
       .aw-cd-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 5px 10px; }
       .aw-cd-meta-cell { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
       .aw-cd-article--field-archive .aw-lore-sec,

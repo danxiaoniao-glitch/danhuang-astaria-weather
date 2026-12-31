@@ -948,6 +948,38 @@ runTest('StructuredLoreArticleUnit', 'formatLoreSections and formatLoreJournalHt
 // ===========================================================================
 console.log('\n[Group 4] CodexPageRegistry');
 
+runTest('CodexPageRegistry', 'SDK red dot stays inside its icon tab and unchanged renders preserve the button', () => {
+  const doc = createMockDocument();
+  doc.head = doc.createElement('head');
+  const host = { document: doc, localStorage: { getItem: () => '1', setItem() {} } };
+  const ctrl = createMapUiController(host, {});
+  const sdk = host.AstariaWeather.ui;
+  const id = 'sdk_archive';
+  let ctx, dot = false, next = false;
+  try {
+    Object.assign(ctrl.UI, { doc, codexModal: doc.createElement('div'), codexOpen: true, codexDomain: id });
+    assert.strictEqual(sdk.registerCodexPage({ id, label: '卷宗', iconKey: 'book_tome',
+      hasRedDot: () => dot, render(c) { ctx = c; dot = next; } }), true);
+    const tabs = ctrl.UI.codexModal._awShell.domainTabs;
+    const button = () => tabs.querySelector(`[data-aw-cx-domain="${id}"]`);
+    for (next of [false, true, false]) {
+      ctx.requestRender(true);
+      const tab = button();
+      assert.strictEqual(tab.getAttribute('title'), '卷宗');
+      assert.strictEqual(tab.textContent, '卷宗');
+      assert.ok(tab.querySelector('svg'));
+      assert.strictEqual(tab.querySelectorAll('.aw-red-dot').length, Number(next));
+      if (next) assert.strictEqual(tab.querySelector('[data-aw-red-dot="1"]').parentNode, tab);
+      ctx.requestRender(true);
+      assert.strictEqual(button(), tab, 'same tab signature must preserve DOM identity');
+    }
+  } finally {
+    ctrl.UI.codexOpen = false;
+    sdk.unregisterCodexPage(id);
+    ctrl.destroy();
+  }
+});
+
 runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, search isolation, idempotency, subviewStack, and Error Boundary', () => {
   const doc = createMockDocument();
   const codexModal = doc.createElement('div');
@@ -1795,6 +1827,21 @@ runTest('TextFloat mini codex :: title follows the active public domain', 'norma
       assert.strictEqual(ctrl.TF.miniDomain, expectedDomain, `${alias} normalizes to ${expectedDomain}`);
       assert.ok(ctrl.TF.miniCodex.innerHTML.includes(`data-aw-mc-title="1">${title}</span>`), `${alias} renders ${title}`);
     }
+    const label = `异闻 <em>卷一</em> & "引文" '甲'`;
+    const kind = 'custom_archive';
+    api.codex.getDisclosureIndex = () => ({ revision: 1, rows: [], views: [
+      { id: 'weather', kind: 'weather', label: '天象' }, { id: kind, kind, label }
+    ] });
+    assert.strictEqual(ctrl.openMiniCodex('', null, 'weather'), true);
+    const mini = ctrl.TF.miniCodex;
+    const tab = mini.querySelector(`[data-aw-mc-domain="${kind}"]`);
+    assert.strictEqual(tab.textContent, label);
+    assert.strictEqual(tab.children.length, 0);
+    tab.onclick({ stopPropagation() {} });
+    const title = mini.querySelector('[data-aw-mc-title="1"]');
+    assert.strictEqual(title.textContent, `${label}图鉴`);
+    assert.strictEqual(title.children.length, 0);
+    assert.strictEqual(mini.querySelector('[data-aw-mc-search]').getAttribute('placeholder'), `搜${label}…`);
   } finally {
     ctrl.destroy();
   }

@@ -210,7 +210,8 @@ test('step-5 takeover contracts: 34px centered vertical tabs, integer 12px font,
   assert.doesNotMatch(landmarksSrc, /<span class="aw-custom-pin-head">\$\{esc\(glyph\)\}<\/span>/);
   assert.match(landmarksSrc, /<span class="aw-custom-pin-head">\$\{glyph\}<\/span>/);
   assert.doesNotMatch(registrySrc, /replaceChildren\(\.\.\.snapshot/);
-  assert.match(textFloatSrc, /<span data-aw-mc-title="1">\$\{domainLabel\}图鉴<\/span>/);
+  assert.match(textFloatSrc, /<span data-aw-mc-title="1">\$\{esc\(domainLabel\)\}图鉴<\/span>/);
+  assert.doesNotMatch(textFloatSrc, /<span data-aw-mc-title="1">\$\{domainLabel\}/);
 });
 
 test('syncThemeVariablesTo scans frames in reverse past 30 floors, skips empty [data-page="map"], and updates --aw-host-* and --theme-*', () => {

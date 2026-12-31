@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.5-player-e4b2966e';
+  const ASTARIA_BUILD_TOKEN = '2.2.5-player-c5e1ce65';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -2294,8 +2294,23 @@ if (record.consumedAtFloor != null&& record.consumedAtFloor > cutoff){
 return{...record,active:true,consumedAtFloor:null};
 }
 }
+function vaultRollbackManualCodex(table,cutoff){
+if (!vaultRecord(table)) return;
+let next;
+for (const [domain,rows] of Object.entries(table)){
+if (!domain.startsWith('custom_')|| !vaultRecord(rows)) continue;
+for (const [id,row] of Object.entries(rows)){
+if (!Number.isSafeInteger(row?.floor)|| row.floor <= cutoff) continue;
+next??={...table};
+if (next[domain]=== rows) next[domain]={...rows};
+next[domain][id]= null;
+}
+}
+return next;
+}
 for (const [id,journalKey,rollback] of [
 ['weather_history',vaultWeatherHistoryKey,vaultRollbackHistory],
+['manual_codex','astaria_codex_manual_v1',vaultRollbackManualCodex],
 ['weather_codex',vaultWeatherCodexKey,vaultRollbackWeatherCodex],
 ['weather_memo',vaultWeatherMemoKey,vaultRollbackWeatherMemo],
 ['pending_near',PENDING_NEAR_INSPECTIONS_KEY,vaultRollbackPendingNear],
@@ -18142,14 +18157,16 @@ if (profile=== 'stateless') return undefined;
 const key= profile=== 'picked'? 'picked':profile=== 'echo'? 'echo':'seen';
 return{
 storageMode:'namespaced',profile,domain:manifest.id,
-initialState:{domain:manifest.id,[key]:[]},
+initialState:{domain:manifest.id,seen:[],[key]:[],records:[]},
 journalReducer(state,event){
 if (!event|| event.domain !== manifest.id|| !event.entryId|| !Number.isSafeInteger(event.originFloor)) return state;
-const current= Array.isArray(state?.[key])? state[key]:[];
+const current= state?.records|| [];
 const row={entryId:String(event.entryId),slot:Number.isSafeInteger(event.slot)? event.slot:null,
 siteKey:typeof event.siteKey=== 'string'? event.siteKey:null,originFloor:event.originFloor};
 if (current.some(item=> item.entryId=== row.entryId&& item.originFloor=== row.originFloor)) return state;
-return{...state,[key]:[...current,row]};
+const seen= [...new Set([...(state?.seen|| []).map(item=> item?.entryId|| item),row.entryId])];
+const records= [...current,row];
+return{...state,seen,records,...(key=== 'seen'?{}:{[key]:records})};
 }
 };
 }
@@ -18171,7 +18188,7 @@ return{...rest,enabledSignals,dependsOnDomains,...(layout&& typeof layout==='obj
 function authoringReadCustomRule(content){
 return mergeAstariaRules(readAstariaRuleBlock(content,'rules'),readAstariaRuleBlock(content,'custom-rules'));
 }
-const authoringIsManifestTitle= title=> worldbookDlcTitle(title).startsWith('[DLC][系统定义][');
+const authoringIsManifestTitle= title=> /^\[DLC\]\[(?:系统定义|图鉴定义)\]\[/u.test(worldbookDlcTitle(title));
 function authoringTitleName(title,entryPrefix){
 const suffix= title.replace(/\s*v?\d+(?:\.\d+)+$/i,'').trim();
 if (entryPrefix&& suffix.startsWith(entryPrefix)){
@@ -18188,38 +18205,71 @@ const expansion= parseWorldExpansionTitle(title);
 if (!expansion) return title.startsWith(prefix);
 return !expansion.domain&& !expansion.isPack&&(prefix=== `[DLC][${expansion.label}]`|| parseWorldExpansionTitle(prefix)?.label=== expansion.label);
 }
-function readDomainManifests(rows){
-const defs=new Map();
-for(const row of rows){if(!authoringIsManifestTitle(readWorldbookRowTitle(row))||Number(row.uid)!==0) continue;
-const m=readAstariaRuleBlock(row.content,'domain-manifest');
-if(!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)||!m.label||typeof m.entryPrefix!=='string'||!authoringValidPrefix(m.entryPrefix)||!Array.isArray(m.fields))continue;
-if(m.fields.some(f=>!f||typeof f.key!=='string'||!['text','textarea','select','number'].includes(f.type)))continue;
-defs.set(m.id,authoringManifestSpec({...m,book:row._world||row.world||''}));
+function readDomainManifests(rows,warnings= []){
+const defs= new Map(),counts= new Map();
+for (const row of rows){
+if (!authoringIsManifestTitle(readWorldbookRowTitle(row))|| isBridgeEntry(row)
+|| !/<%#\s*astaria-domain-manifest:v1\b/.test(row.content|| '')) continue;
+const book= row._world|| row.world|| row.book|| '';
+const warn= code=> warnings.push({code,source:book,uid:row.uid,severity:'warning'});
+if (!row.disable&& row.enabled !== false&& !worldbookHasManagedKey(row)) warn('UNMANAGED_DOMAIN_MANIFEST');
+const m= readAstariaRuleBlock(row.content,'domain-manifest');
+if (!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)|| typeof m.label !== 'string'|| !m.label.trim()
+|| typeof m.entryPrefix !== 'string'|| !authoringValidPrefix(m.entryPrefix)
+|| !Array.isArray(m.fields)|| m.fields.length > 16|| m.fields.some(f=> !f|| typeof f.key !== 'string'
+|| !f.key.trim()|| ['__proto__','constructor','prototype'].includes(f.key)|| !['text','textarea','select','number','tags'].includes(f.type))) continue;
+const{styleCss,html,...data}= m;
+const dedicated= !/^\[DLC\]\[(?:天气|天象|灾厄|气象|现象|物候|生物|生灵|伴生|魔物|植物|材料|书籍|神秘学|系统定义|图鉴定义|总集|扩展|拓展|玩法机制)\]/u.test(m.entryPrefix);
+const spec= authoringManifestSpec({...data,book,allowCrossBookEntries:dedicated&& m.allowCrossBookEntries=== true,
+mode:m.mode=== 'codex_only'? 'codex_only':'sampled'});
+if (defs.has(m.id)){
+const canonical= value=> JSON.stringify({...value,book:''},(_,v)=> v&& typeof v=== 'object'&& !Array.isArray(v)
+? Object.fromEntries(Object.keys(v).sort().map(k=> [k,v[k]])):v);
+if (canonical(defs.get(m.id)) !== canonical(spec)) warn('DUPLICATE_DOMAIN_MANIFEST');
+continue;
+}
+if ((counts.get(book)|| 0) >= 8){warn('DOMAIN_MANIFEST_LIMIT');continue;}
+counts.set(book,(counts.get(book)|| 0) + 1);
+defs.set(m.id,spec);
 }
 return defs;
 }
 function createManifestDomain(manifest){
 const m=authoringManifestSpec(manifest);
-const parseEntries=rows=>rows.flatMap(r=>{
-const title=worldbookDlcTitle(readWorldbookRowTitle(r));
-if((r._world||r.world||'')!==(m.book||'')||!authoringPrefixMatches(title,m.entryPrefix))return [];
-const body=stripWorkshopMeta(r.content);const expansion=parseWorldExpansionTitle(title);
-const dossier=expansion&& w3ReadDossier(r);
-const name=expansion? dossier.parent|| dossier.fields['真名']|| dossier.fields['名称']|| expansion.name:authoringTitleName(title,m.entryPrefix);
-if(!name)return [];
-const prose= body.replace(LORE_IMAGE_BLOCK_RE,'');
-const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(f.slot=== 'illustration'? body:prose,[f.key])]));
-const rules=normalizeCustomRule(authoringReadCustomRule(r.content));
-return [{id:name,name,fields,rules,admission:poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'})}];});
+const parseEntries= rows=>{
+const entries= new Map();
+for (const r of expandWorldbookPackRows(rows)){
+const title= worldbookDlcTitle(readWorldbookRowTitle(r));
+const local=(r._world|| r.world|| r.book|| '')===(m.book|| '');
+if ((!local&& !m.allowCrossBookEntries)|| r.disable|| r.enabled=== false|| isBridgeEntry(r)
+|| authoringIsManifestTitle(title)|| !authoringPrefixMatches(title,m.entryPrefix)) continue;
+const expansion= parseWorldExpansionTitle(title);
+const dossier= w3ReadDossier(r);
+const name= dossier.parent|| dossier.fields['真名']|| dossier.fields['名称']|| expansion?.name|| authoringTitleName(title,m.entryPrefix);
+if (!name|| ['__proto__','constructor','prototype'].includes(name)||(!local&& entries.has(name))) continue;
+const body= stripWorkshopMeta(stripXsmRuleSectionsForProse(r.content|| '',m.id));
+const prose= readLoreDossier(body,m.id,name);
+if (/^(?:停用|禁用|关闭|false|disabled)$/i.test(prose.fields['状态']|| '')) continue;
+const fields= Object.fromEntries(m.fields.map(f=> [f.key,f.slot=== 'illustration'&& CREATURE_IMAGE_FIELDS.includes(f.key)
+? extractImageItems(r.content,[f.key])[0]?.url|| '':prose.fields[f.key]||(f.key=== prose.travelerNoteLabel? prose.travelerNote:'')]));
+const rules= normalizeCustomRule(authoringReadCustomRule(r.content));
+const summary= m.fields.find(f=> f.visibility=== 'public'&& ['quote','section'].includes(f.slot)&& fields[f.key]);
+const admission= poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'});
+entries.set(name,{id:name,name,fields,rules,aliases:loreScannerAliases(r,name,fields),summary:summary? fields[summary.key]:'',
+admission:m.mode=== 'codex_only'?{...admission,channel:'codex_only',poolEligible:false,scheduleKind:'none'}:admission});
+}
+return [...entries.values()];
+};
 const persistence= authoringManifestPersistence(m);
 return{id:m.id,label:m.label,version:1,manifest:m,consumes:m.dependsOnDomains,skipSamplingInPureChassis:true,
-...(m.codexView?{codexViews:[{id:m.id,domain:m.id,label:m.label,kind:'custom',capabilities:['codex','search','prewarm'],layout:m.codexView}]}:{}),
+codexViews:[{id:m.id,domain:m.id,label:m.label,kind:m.id,capabilities:['codex','search','prewarm'],textFloatHighlight:m.textFloatHighlight !== false,layout:m.codexView}],
 ...(persistence?{persistence,collectTurnEvents({turnCtx,evalResult}){
 if (!Number.isSafeInteger(turnCtx?.msgId)|| !Array.isArray(evalResult?.pickedIds)) return [];
 return evalResult.pickedIds.filter(id=>typeof id==='string'&&id).map(entryId=>({domain:m.id,entryId,slot:Number.isSafeInteger(turnCtx.slot)?turnCtx.slot:null,
 siteKey:typeof turnCtx.siteKey==='string'?turnCtx.siteKey:null,originFloor:turnCtx.msgId}));
 }}:{}),worldbook:{parseEntries},
 evaluate({envView,catalog,poolPolicy={},signalCtx,turnCtx}){
+if (m.mode=== 'codex_only') return{pickedIds:[],customSummary:''};
 const items= [];
 for (const entry of catalog?.enabled?? catalog?.all?? []){
 if (!poolAdmissionAllows(entry,true)|| poolPolicy.mutedIds?.includes(entry.id)) continue;
@@ -21930,7 +21980,7 @@ const dispose=()=>{for (const fn of cleanups.splice(0).reverse()) fn();};
 try{
 if (spec.environmentModifier) cleanups.push(environmentExtensions.registerEnvironmentModifier({...spec.environmentModifier,id:spec.id}));
 if (spec.authoring|| spec.manifest) cleanups.push(authoring.registerAdapter(spec.id,spec.authoring|| spec.manifest));
-if (spec.manifest){
+if (spec.manifest&& spec.manifest.mode !== 'codex_only'){
 if (!manifestCount) removeSummarySlot= injection.registerSummarySlot();
 manifestCount++;
 cleanups.push(()=>{if (--manifestCount=== 0){removeSummarySlot();removeSummarySlot= null;}});
@@ -22049,7 +22099,7 @@ extensionReadyUnsubscribe=h.AstariaWeather.onReady(()=>{if (isActive?.() !== fal
 if (h.AstariaWeather?.isReady) flushExtensions();
 }
 function syncManifests(raw,options){
-const defs=readDomainManifests(raw);
+const defs=readDomainManifests(raw,options?.manifestWarnings);
 const remove=[...manifestIds.keys()].filter(id=>!defs.has(id));
 const upsert=[];
 for(const [id,m] of defs){
@@ -22083,7 +22133,7 @@ const{prefsStore,STATE,domains,chatVars,isActive,h,reportWorldbooks,environmentE
 phenologyExtensions}= options;
 const{readStatData,getOrCreateSeed,readOpeningHint,readRecentUserMessages,getEternalOverride,
 getMageBias}= options.readers;
-let scanWarnings= [];
+let scanWarnings= [],manifestWarnings= [];
 let catalogScanCache={};
 let ephemerisRows= [];
 let questAssistantWorldbook= false;
@@ -22100,7 +22150,8 @@ return{enabled:true,patch:normalizeGeoPatchPayload(value)};
 try{localGeo=normalizeRuntimeLocal(prefsStore.getLocalGeoPatch?.());}catch{localGeo=null;}
 try{applyEffectiveGeoPatches([],localGeo);}catch{localGeo=null;applyEffectiveGeoPatches([]);}
 function ingestGeoRows(raw){
-syncManifests(raw.filter(row=> !loreGeoMetadataOnly(row)&& !isEnvironmentTextConfigRow(row)),{bridgeResult:STATE.bridgeResult});
+manifestWarnings= [];
+syncManifests(raw.filter(row=> !loreGeoMetadataOnly(row)&& !isEnvironmentTextConfigRow(row)),{bridgeResult:STATE.bridgeResult,manifestWarnings});
 STATE.catalog=domains.getCatalog('weather');
 STATE.creature.entries=domains.getCatalog('creature')?.all|| [];
 }
@@ -22393,7 +22444,7 @@ STATE.catalog= Object.isFrozen(STATE.catalog)? Object.freeze(clone):clone;
 return nextMeta;
 }
 return{computeForMessage,resolveTurnTiming,refreshCatalog,refreshWorldbookMeta,environmentMethods,attachLandmarks,
-collectGeoTopics,resetEnvironment,releaseGeo,getScanWarnings:()=> [...scanWarnings,...(domains.getEntryDiagnostics?.()|| [])],
+collectGeoTopics,resetEnvironment,releaseGeo,getScanWarnings:()=> [...scanWarnings,...manifestWarnings,...(domains.getEntryDiagnostics?.()|| [])],
 getScannedRows:()=> lastGeoRows,
 hasQuestAssistantWorldbook:()=> questAssistantWorldbook};
 }
@@ -23058,7 +23109,9 @@ if (codex.sectionFloors?.[key]) sectionFloors[key]= codex.sectionFloors[key];
 if (codex.fragmentLights?.[key]) fragmentLights[key]= codex.fragmentLights[key];
 }
 let brief= '';
-if (unlocked){
+if (view.id.startsWith('custom_')){
+brief= entry.summary|| '请打开图鉴查看档案。';
+} else if (unlocked){
 const dossier= readLoreDossier(entry.content|| entry.body|| '',view.domain,entry.name);
 brief= dossier.fields.景象|| dossier.fields.外观特征|| dossier.fields.核心定义|| dossier.fields.天象表现
 || dossier.fields.现象表现|| dossier.fields.场景表现|| dossier.fields.预报简介|| dossier.fields.地图简介
@@ -23463,7 +23516,7 @@ const catalog= publicCatalog(catalogDomain);
 runtime??= runtimeReads();
 manualTable??= manualCodexTable(runtime.vars);
 const state= domains.getEvaluatedState(catalogDomain);
-const journal= catalogDomain=== 'material'|| domain=== 'book'? journalFor(catalogDomain):null;
+const journal= catalogDomain=== 'material'|| domain=== 'book'|| domains.getDescriptor?.(catalogDomain)?.persistence?.storageMode=== 'namespaced'? journalFor(catalogDomain):null;
 const phenology= domain=== 'phenology'? phenologySeen(runtime):null;
 const rawWeatherCodex= domain=== 'weather'? runtime.codex:null;
 const unlocked= rawWeatherCodex?.unlocked?{...rawWeatherCodex.unlocked}:{};
@@ -23484,7 +23537,7 @@ const stateRow= state?.rows?.find(row=> row.entryId=== entryId|| row.entryId=== 
 const stateUnlocked= Boolean(stateRow?.unlocked|| state?.unlocked?.[entryId]|| state?.unlocked?.[idForJournal]);
 const picked= phenology&& aliasKeys.some(key=> phenology.keys.has(key));
 const revealed= isManual|| raw|| picked|| aliasKeys.some(key=> journal?.seen?.includes(key)|| Boolean(journal?.unlocked?.[key]));
-const natural= domain=== 'weather'|| domain=== 'phenology'|| catalogDomain=== 'material'|| domain=== 'book'
+const natural= domain=== 'weather'|| domain=== 'phenology'|| journal
 ? Boolean(stateUnlocked|| revealed&& !isManual|| raw?.sources?.story|| picked)
 :false;
 if (revealed) for (const key of aliasKeys) put(unlocked,key,entry);
@@ -24658,6 +24711,7 @@ const vars= h.getVariables({type:'chat'})||{};
 const rawBookIntent= normalizeBookShopIntent(vars[BOOK_SHOP_INTENT_KEY],{includeConsumed:true});
 const staleHistory=(Array.isArray(vars.astaria_weather_history)&& vars.astaria_weather_history.some(row=> Number(row?.msgId) > cutoff))
 || pools.journalKeys().some(key=> Array.isArray(vars[key])&& vars[key].some(row=> Number(row?.floor) > cutoff))
+|| Boolean(vaultRollbackManualCodex(vars.astaria_codex_manual_v1,cutoff))
 || nearRows(vars).some(row=> row?.requestedAtFloor > cutoff|| row?.resolvedAtFloor > cutoff)
 || Boolean(rawBookIntent&&(rawBookIntent.requestedAtFloor > cutoff||(rawBookIntent.consumedAtFloor != null&& rawBookIntent.consumedAtFloor > cutoff)))
 || Object.values(vars.astaria_weather_codex?.unlocked||{}).some(row=> Array.isArray(row?.storyFloors)&& row.storyFloors.some(f=> f > cutoff));
@@ -26106,6 +26160,70 @@ colorScheme:['light','dark'].includes(def.colorScheme)? def.colorScheme:undefine
 themeTokens:Object.freeze(tokens),
 styleCss:typeof def.styleCss=== 'string'? def.styleCss.trim():''
 };
+}
+const codexManifestPalettes={
+'obsidian-shadow':['dark','#181922','#222432','#f2edf9','#c2bcd3','#e1bb84','#655974'],
+'arcane-slate':['dark','#152434','#1d3044','#eff6ff','#b4c9df','#8ed5e6','#526e82'],
+'warm-folio':['light','#fff8e7','#f5ead2','#31271b','#65533e','#79521f','#c9b287']
+};
+function codexManifestHex(value){
+if (typeof value !== 'string'|| !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return '';
+const hex= value.length < 6? value.slice(1).replace(/./g,ch=> ch + ch):value.slice(1);
+return parseInt(hex.slice(0,6),16)=== 0x8b3a2b? '':value;
+}
+function codexManifestLuminance(color){
+const hex= color.length < 6? color.slice(1).replace(/./g,ch=> ch + ch):color.slice(1);
+const [r,g,b]= [0,2,4].map(i=>{
+const c= parseInt(hex.slice(i,i + 2),16) / 255;
+return c <= 0.04045? c / 12.92:((c + 0.055) / 1.055) ** 2.4;
+});
+return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function codexManifestPresentation(presentation){
+const p= presentation||{};
+const vars= p.cssVars||{};
+const get=(...keys)=> keys.map(k=> Object.hasOwn(vars,k)&& codexManifestHex(vars[k])).find(Boolean);
+const scheme= ['light','dark'].includes(p.colorScheme)? p.colorScheme:undefined;
+const preset= typeof p.themePreset=== 'string'&& Object.hasOwn(codexManifestPalettes,p.themePreset)
+? codexManifestPalettes[p.themePreset]:null;
+const bg= get('--aw-book-page-bg','--theme-card-bg');
+const ink= get('--aw-book-ink','--theme-text-primary');
+const deep= get('--aw-book-page-deep','--theme-surface-muted');
+const muted= get('--aw-book-muted','--theme-text-secondary');
+const brass= get('--aw-book-brass');
+const light= get('--aw-book-brass-light');
+const line= get('--aw-book-line','--theme-card-border');
+if (!preset&& !scheme&& ![bg,ink,deep,muted,brass,light,line].some(Boolean)) return{};
+const opaque= c=> !!c&&(c.length=== 4|| c.length=== 7||(c.length=== 5? /f$/i:/ff$/i).test(c));
+const contrast=(x,y)=>{
+const a= codexManifestLuminance(x),b= codexManifestLuminance(y);
+return (Math.max(a,b) + 0.05) /(Math.min(a,b) + 0.05);
+};
+const dark= opaque(bg)? codexManifestLuminance(bg) < 0.18:opaque(ink)&& codexManifestLuminance(ink) > 0.18;
+const mode= scheme|| preset?.[0]||(dark? 'dark':'light');
+const base= preset?.[0]=== mode? preset:codexManifestPalettes[mode=== 'dark'? 'obsidian-shadow':'warm-folio'];
+let paper= opaque(bg)? bg:base[1];
+let text= opaque(ink)? ink:base[3];
+if (contrast(paper,text) < 4.5||(codexManifestLuminance(paper) < codexManifestLuminance(text)) !==(mode=== 'dark')){
+paper= base[1];
+text= base[3];
+}
+const inset= [deep,base[2],paper].find(c=> opaque(c)&& contrast(c,text) >= 4.5);
+const readable=(custom,fallback)=> [custom,fallback,text].find(c=>
+opaque(c)&& contrast(c,paper) >= 3&& contrast(c,inset) >= 3);
+const secondary= readable(muted,base[4]);
+const accent= readable(brass,base[5]);
+const border= line|| base[6];
+const tokens={
+'--aw-book-page-bg':paper,'--theme-card-bg':paper,
+'--aw-book-page-deep':inset,'--theme-surface-muted':inset,
+'--aw-book-ink':text,'--theme-text-primary':text,
+'--aw-book-muted':secondary,'--theme-text-secondary':secondary,'--theme-text-muted':secondary,
+'--aw-book-line':border,'--theme-card-border':border,
+'--aw-book-brass':accent,'--aw-book-brass-light':light|| accent,
+'--theme-primary-bg':accent,'--theme-primary-text':contrast(accent,'#fff') >= 4.5? '#fff':'#000'
+};
+return{colorScheme:mode,themeTokens:Object.freeze(tokens)};
 }
 function createCodexPageStyles(){
 const mounted= new Map();
@@ -30041,7 +30159,7 @@ grid-column: 1; grid-row: 1; width: 100%; max-width: none; height: 34px; min-hei
 display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch; justify-content: stretch;
 gap: 3px; padding: 0 2px; margin: 0; box-sizing: border-box;
 background: transparent; border: 0; overflow: hidden; z-index: 8; cursor: default; pointer-events: auto;
-} ${S} .aw-codex-domain-tabs .aw-chip, ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end, ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end.aw-chip--on, ${S} .aw-codex-domain-tabs .aw-chip.aw-chip--on {
+} ${S} .aw-codex-domain-tabs .aw-ear-rail { flex:1; } ${S} .aw-codex-domain-tabs .aw-ear-rail .aw-chip, ${S} .aw-codex-domain-tabs .aw-ear-rail .aw-chip.aw-chip--on { width:auto; flex:none; max-width:48vw; padding:0 8px; margin:0; } ${S} .aw-codex-domain-tabs .aw-chip, ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end, ${S} .aw-codex-domain-tabs .aw-codex-domain-tab--end.aw-chip--on, ${S} .aw-codex-domain-tabs .aw-chip.aw-chip--on {
 position: relative; flex: 1 1 0; min-width: 0; width: auto; max-width: none;
 height: 32px; min-height: 32px; margin: 0; padding: 0 3px; box-sizing: border-box;
 display: flex; align-items: center; justify-content: center;
@@ -30317,6 +30435,12 @@ box-shadow: inset -3px 0 0 var(--aw-book-brass), 3px 3px 8px rgba(20, 14, 8, 0.2
 }
 #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end { margin-top: auto; margin-bottom: 24px; }
 #__aw_codex_modal__ .aw-codex-domain-tabs .aw-codex-domain-tab--end .aw-red-dot { right: 2px; top: 3px; }
+#__aw_codex_modal__ .aw-ear-rail { display:flex; flex-direction:inherit; gap:inherit; min-height:0; min-width:0; overflow:auto; scrollbar-width:none; pointer-events:auto; }
+#__aw_codex_modal__ .aw-ear-rail .aw-chip { flex:none; max-height:160px; overflow:hidden; margin:0; white-space:nowrap; }
+#__aw_codex_modal__ .aw-ear-rail .aw-chip.aw-chip--on { width:100%; padding-left:2px; margin:0; }
+#__aw_codex_modal__ [data-aw-page-step], #__aw_codex_modal__ .aw-ear-count { flex:none; box-sizing:border-box; pointer-events:auto; padding:0; border:none; border-radius:4px; text-align:center; color:var(--aw-book-ink); background:var(--aw-book-page-bg); }
+#__aw_codex_modal__ [data-aw-page-step] { cursor:pointer; min-width:26px; height:28px; font:600 16px/1 serif; }
+#__aw_codex_modal__ .aw-ear-count { font:600 calc(10px * var(--aw-font-scale, 1))/2 sans-serif; align-self:center; }
 .aw-book-mobile-bar { display: none; }
 .aw-book-drawer-scrim { display: none; }
 .aw-master-card { background: color-mix(in srgb, var(--aw-book-page-deep) 42%, transparent); border-color: var(--aw-book-line); }
@@ -30818,6 +30942,16 @@ opacity: 0.45; cursor: not-allowed;
 .aw-tag-pill[data-aw-rarity-tier="奇珍"] { color: #6b3fa0; background: rgba(107, 63, 160, 0.14); border: 1px solid rgba(107, 63, 160, 0.34); }
 .aw-tag-pill[data-aw-rarity-tier="传说"] { color: #9a3412; background: rgba(194, 132, 45, 0.22); border: 1px solid rgba(154, 52, 18, 0.42); font-weight: 700; }
 .aw-cd-article { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
+#__aw_codex_modal__ .aw-codex-filters .aw-filter-row--manifest { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+#__aw_codex_modal__ .aw-codex-filters .aw-filter-row--manifest > .aw-chip {
+width: 100%; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box;
+}
+#__aw_codex_modal__ .aw-codex-filters .aw-filter-row--manifest > select.aw-chip[data-aw-codex-sort] {
+min-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+#__aw_codex_modal__ [data-aw-cd-field] { min-width: 0; overflow-wrap: anywhere; }
+#__aw_codex_modal__ [data-aw-cd-field] .aw-creature-mask { --aw-mask-width: 100%; --aw-mask-lines: 2; }
+#__aw_codex_modal__ [data-aw-cd-field] [data-aw-cd-image-mask] { text-align: center; background: var(--aw-book-brass-light); }
 .aw-cd-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 5px 10px; }
 .aw-cd-meta-cell { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
 .aw-cd-article--field-archive .aw-lore-sec,
@@ -33182,7 +33316,7 @@ if (domainTabs){
 const showTabs= pages.length > 1|| Boolean(activeCtx.forceShowTabs);
 if (showTabs){
 const dots= new Set(pages.filter(p=> typeof p.hasRedDot=== 'function'&& p.hasRedDot(activeCtx)).map(p=> p.id));
-const tabsSig= JSON.stringify(pages.map(p=> [p.id,p.label|| p.title|| p.id,Boolean(p.alignEnd),dots.has(p.id)]));
+const tabsSig= JSON.stringify(pages.map(p=> [p.id,p.label|| p.title|| p.id,p.iconKey,Boolean(p.alignEnd),dots.has(p.id)]));
 if (domainTabs._awTabsSig=== tabsSig&& domainTabs._awActive=== activeDomain&& domainTabs._awLocked=== locked&& domainTabs.style.display !== 'none') return;
 domainTabs._awActive= activeDomain;
 domainTabs._awLocked= locked;
@@ -33192,11 +33326,13 @@ const focused= domainTabs.ownerDocument?.activeElement;
 const focusId= domainTabs.contains?.(focused)&& focused?.getAttribute?.('data-aw-cx-domain');
 if (domainTabs._awTabsSig !== tabsSig){
 domainTabs._awTabsSig= tabsSig;
-domainTabs.innerHTML= pages.map(p=>{
+const tabs= pages.map(p=>{
+const icon= typeof p.iconKey=== 'string'&&(Object.hasOwn(UI_ICON_PATHS,p.iconKey)|| Object.hasOwn(SVG_PATHS,p.iconKey))? renderUiIcon(p.iconKey,13):'';
 const redDot= dots.has(p.id)
 ? '<span class="aw-red-dot" data-aw-red-dot="1"></span>':'';
-return `<button type="button" class="aw-chip ${p.alignEnd? 'aw-codex-domain-tab--end':''}" data-aw-cx-domain="${esc(p.id)}">${esc(p.label|| p.title|| p.id)}${redDot}</button>`;
+return `<button type="button" class="aw-chip ${p.alignEnd? 'aw-codex-domain-tab--end':''}" data-aw-cx-domain="${esc(p.id)}" title="${esc(p.label|| p.title|| p.id)}">${icon}${esc(p.label|| p.title|| p.id)}${redDot}</button>`;
 }).join('\n');
+domainTabs.innerHTML= pages.length <= 6? tabs:`<button type="button" data-aw-page-step="-1" aria-label="上一页签">↑</button><div class="aw-ear-rail">${tabs}</div><output class="aw-ear-count"></output><button type="button" data-aw-page-step="1" aria-label="下一页签">↓</button>`;
 domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button=>{
 button.onclick= ev=>{
 if (ev&& ev.stopPropagation) ev.stopPropagation();
@@ -33225,8 +33361,30 @@ if (typeof button.setAttribute=== 'function'){
 button.setAttribute('aria-pressed',isActive? 'true':'false');
 }
 button.disabled= locked;
+if (isActive&& pages.length > 6) button.scrollIntoView?.({block:'nearest',inline:'nearest'});
 if (focusId=== domain&& button !== focused) button.focus?.({preventScroll:true});
 });
+const position= pages.findIndex(p=> p.id=== activeDomain);
+const advance= delta=>{
+if (locked|| splitShellIsConfirmLocked(shell._ctx)) return;
+const next=(position + delta + pages.length) % pages.length;
+const target= domainTabs.querySelectorAll('[data-aw-cx-domain]')[next];
+target?.click?.();
+};
+const count= domainTabs.querySelector?.('.aw-ear-count');
+if (count){
+count.textContent= `${position+1}/${pages.length}`;
+count.title= pages[position]?.label|| activeDomain;
+}
+domainTabs.querySelectorAll('[data-aw-page-step]').forEach(button=>{
+button.disabled= locked;
+button.onclick=()=> advance(Number(button.getAttribute('data-aw-page-step')));
+});
+domainTabs.onkeydown= ev=>{
+if (!['ArrowUp','ArrowDown'].includes(ev.key)) return;
+ev.preventDefault();advance(ev.key=== 'ArrowUp'? -1:1);
+domainTabs.querySelector?.('[aria-pressed="true"]')?.focus?.({preventScroll:true});
+};
 } else if (domainTabs.style.display !== 'none'){
 domainTabs.style.display= 'none';
 }
@@ -36144,7 +36302,14 @@ return 'section';
 }
 function resolveCustomManifestLayout(manifest){
 const m=(manifest&& typeof manifest=== 'object')? manifest:{};
-const rawFields= Array.isArray(m.fields)? m.fields.filter(f=> f&& String(f.key|| '').trim()):[];
+const definitions= new Map();
+const forbidden= /^(?:raw[-_]?html|style(?:[-_]?css)?|__proto__|constructor|prototype)$/i;
+for (const fd of Array.isArray(m.fields)? m.fields:[]){
+const key= typeof fd?.key=== 'string'? fd.key.trim():'';
+if (!key|| forbidden.test(key)) continue;
+definitions.set(key,definitions.has(key)|| forbidden.test(fd.slot)? null:{...fd,key});
+}
+const rawFields= Array.from(definitions.values()).filter(Boolean);
 const rawLayout=(m.layout&& typeof m.layout=== 'object'&& !Array.isArray(m.layout))? m.layout:{};
 const presetAlias={
 'parchment-journal':'parchment-journal',
@@ -36154,7 +36319,7 @@ const presetAlias={
 'compact-cards':'compact-cards',
 'card-grid':'compact-cards'
 };
-const preset= presetAlias[rawLayout.preset]|| 'parchment-journal';
+const preset= Object.hasOwn(presetAlias,rawLayout.preset)? presetAlias[rawLayout.preset]:'parchment-journal';
 const firstSelectField= rawFields.find(f=> f.type=== 'select');
 const groupByField= Object.hasOwn(rawLayout,'groupByField')
 ? String(rawLayout.groupByField|| '').trim()
@@ -36171,98 +36336,102 @@ rawLayout.hideWhenLocked||
 rawLayout.maskMode=== 'encounter-silhouette'||
 rawLayout.maskMode=== 'locked'
 );
-const fields= rawFields.map((fd,idx)=> Object.assign({},fd,{
-slot:inferCustomFieldSlot(fd,idx,rawFields)
+const fields= rawFields.map((fd,idx)=>({
+key:fd.key,label:String(fd.label|| fd.key),type:fd.type,
+slot:inferCustomFieldSlot(fd,idx,rawFields),
+options:Array.isArray(fd.options)? fd.options:[],
+visibility:fd.visibility=== 'public'||(fd.visibility== null&& !hideWhenLocked)? 'public':'locked',
+peekKey:`cd:${fd.key}`
 }));
+const directoryKeys= new Set(fields.filter(fd=> !['prompt-only','illustration'].includes(fd.slot)).map(fd=> fd.key));
+const filterFields= Array.isArray(rawLayout.filterFields)
+? [...new Set(rawLayout.filterFields.filter(key=> directoryKeys.has(key)))].slice(0,2):[];
 return{
-preset,
-groupByField,
-subtitleField,
-showNDimRadar,
-hideWhenLocked,
-fields
+preset,filterFields,showNDimRadar,hideWhenLocked,fields,
+groupByField:directoryKeys.has(groupByField)? groupByField:'',
+subtitleField:directoryKeys.has(subtitleField)? subtitleField:''
 };
 }
-function renderCustomDomainArticleHtml(manifest,entry,opts){
-const options= opts||{};
-const layout= resolveCustomManifestLayout(manifest);
-const preset= options.preset|| layout.preset|| 'parchment-journal';
-const entryFields=(entry&& entry.fields&& typeof entry.fields=== 'object')? entry.fields:{};
-const isLocked= Boolean(options.isLocked&& layout.hideWhenLocked);
-if (isLocked){
-let lockedImgHtml= '';
+function awLoreManifestImageUrl(raw){
+if (typeof raw !== 'string'|| !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(raw)
+|| /[\s\p{Cc}\p{Cf}\\<>"']|%(?:0[\da-f]|1[\da-f]|20|7f)/iu.test(raw)) return '';
+try{
+const url= new URL(raw);
+return url.hostname&& !url.username&& !url.password&& /^https?:$/.test(url.protocol)? url.href:'';
+} catch (_){return '';}
+}
+function awLoreManifestView(layout,entry,unlocked,browseAll,peek={}){
+const open= Boolean(unlocked|| browseAll|| peek.full);
+const named= !layout.hideWhenLocked|| open|| Boolean(peek.title);
+const fields= Object.create(null);
+const source= entry?.fields||{};
 for (const fd of layout.fields){
-if (fd.slot !== 'illustration') continue;
-const rawUrl= cleanIllustrationUrl(entryFields[fd.key]);
-if (rawUrl){
-lockedImgHtml= renderCodexIllustrationHtml({
-imageUrl:rawUrl,
-title:(entry&& entry.name)|| '自定义词条',
-maskedTitle:'未知词条 · 临时偷看原图',
-concealed:true,
-isPeekedImage:Boolean(options.isPeekedImage),
-nameRevealed:false,
-wrapAttrs:'data-aw-cd-slot="illustration"'
-});
-break;
+if (fd.slot=== 'prompt-only'|| fd.slot=== 'illustration'||(!open&& fd.visibility=== 'locked')) continue;
+if (Object.hasOwn(source,fd.key)) fields[fd.key]= String(source[fd.key]?? '').trim();
 }
+return{open,named,fields,peek};
 }
-return `<div class="aw-cd-article aw-cd-article--${esc(preset)} aw-cd-article--locked" data-aw-cd-preset="${esc(preset)}" data-aw-cd-locked="1">${lockedImgHtml}<div class="aw-lore-sec"><div class="aw-lore-lbl">未解锁词条</div><div class="aw-note-muted">尚未在当前楼层命中或解锁该词条档案（???）。</div></div></div>`;
+function awLoreManifestMask(fd,value,peeked){
+const image= fd.slot=== 'illustration';
+const action= peeked? '盖回遮罩':'临时偷看';
+const cover= image
+? `<span class="aw-codex-img--silhouette" aria-hidden="true">${renderUiIcon('peek_eye_off',40)}</span>`
+:'<span class="aw-creature-mask" aria-hidden="true"></span>';
+const note= '<span class="aw-peek-corner-note">临时偷看 · 点击盖回</span>';
+const body= peeked? `<span class="aw-lore-txt">${esc(value)}</span>${note}`:cover;
+const imageAttrs= image? ' data-aw-cd-image-mask="1" data-aw-silhouette-peek="1"':'';
+return `<button type="button" class="aw-book-mask-block aw-book-mask-block--${peeked? 'peeked':'masked'}" data-aw-codex-fragment="${esc(fd.peekKey)}"${imageAttrs} aria-label="${esc(fd.label)}：${action}" aria-pressed="${peeked}">${body}</button>`;
 }
-const pills= [];
-const illustrations= [];
-const quotes= [];
-const metaCells= [];
-const sections= [];
-const hooks= [];
-layout.fields.forEach(fd=>{
-const slot= fd.slot|| 'section';
-if (slot=== 'prompt-only') return;
-const rawVal= entryFields[fd.key];
-const val= rawVal != null? String(rawVal).trim():'';
-const label= String(fd.label|| fd.key|| '');
-if (!val) return;
-if (slot=== 'pill'){
-pills.push(`<span class="aw-tag-pill" data-aw-cd-slot="pill" data-aw-cd-field="${esc(fd.key)}">${esc(val)}</span>`);
-} else if (slot=== 'illustration'){
-const cleanUrl= cleanIllustrationUrl(val);
-if (cleanUrl){
+function awLoreManifestArticleParts(layout,entry,view){
+const pills= [],illustrations= [],quotes= [],metaCells= [],sections= [],hooks= [];
+const source= entry?.fields||{};
+for (const fd of layout.fields){
+if (fd.slot=== 'prompt-only'|| !Object.hasOwn(source,fd.key)) continue;
+const image= fd.slot=== 'illustration';
+const value= image? awLoreManifestImageUrl(source[fd.key]):String(source[fd.key]?? '').trim();
+if (!value) continue;
+const locked= !view.open&& fd.visibility=== 'locked';
+const peeked= Boolean(locked&& view.peek.fields?.has(fd.peekKey));
+const field= `data-aw-cd-field="${esc(fd.key)}"`;
+const label= esc(fd.label);
+const slot= fd.slot=== 'pill'&& pills.length >= 4? 'meta-grid':fd.slot;
+if (locked&& !(image&& peeked)){
+const target= image? illustrations:slot=== 'hook'? hooks:sections;
+const maskSlot= slot=== 'pill'? 'section':slot;
+target.push(`<div class="aw-lore-sec" data-aw-cd-slot="${maskSlot}" ${field}><div class="aw-lore-lbl">${label}</div>${awLoreManifestMask(fd,value,peeked)}</div>`);
+} else if (image){
 illustrations.push(renderCodexIllustrationHtml({
-imageUrl:cleanUrl,
-title:(entry&& entry.name)|| label,
-concealed:false,
-isPeekedImage:false,
-nameRevealed:true,
-wrapAttrs:`data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"`
+imageUrl:value,title:view.named? entry.name:fd.label,
+concealed:locked,isPeekedImage:peeked,nameRevealed:view.named,
+maskedTitle:'未知词条 · 临时偷看原图',
+boxAttrs:`data-aw-cd-image="${esc(fd.peekKey)}"`,
+wrapAttrs:`data-aw-cd-slot="illustration" ${field}`
 }));
-} else{
-illustrations.push(`<div class="aw-lore-meta aw-cd-emblem-frame" data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"><span class="aw-lore-chip">${esc(label)}</span><span>${esc(val)}</span></div>`);
-}
-} else if (slot=== 'quote'){
-quotes.push(`<div class="aw-lore-quote" data-aw-cd-slot="quote" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">✦ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+} else if (slot=== 'pill'){
+pills.push(`<span class="aw-tag-pill" data-aw-cd-slot="pill" ${field}>${esc(value)}</span>`);
 } else if (slot=== 'meta-grid'){
-metaCells.push(`<div class="aw-cd-meta-cell" data-aw-cd-field="${esc(fd.key)}"><span class="aw-lore-chip">${esc(label)}</span><span>${esc(val)}</span></div>`);
-} else if (slot=== 'hook'){
-hooks.push(`<div class="aw-lore-hook" data-aw-cd-slot="hook" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">⚑ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+metaCells.push(`<div class="aw-cd-meta-cell" ${field}><span class="aw-lore-chip">${label}</span><span>${esc(value)}</span></div>`);
 } else{
-sections.push(`<div class="aw-lore-sec" data-aw-cd-slot="section" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">◈ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+const [target,cls,mark]= slot=== 'quote'? [quotes,'quote','✦']
+:slot=== 'hook'? [hooks,'hook','⚑']:[sections,'sec','◈'];
+target.push(`<div class="aw-lore-${cls}" data-aw-cd-slot="${slot}" ${field}><div class="aw-lore-lbl">${mark} ${label}</div><div class="aw-lore-txt">${esc(value)}</div></div>`);
 }
-});
-const parts= [];
-if (options.includePillsRow !== false&& pills.length > 0){
-parts.push(`<div class="aw-chip-row aw-cd-pills-row" data-aw-cd-pills="1">${pills.join('')}</div>`);
 }
-if (illustrations.length > 0) parts.push(illustrations.join(''));
-if (quotes.length > 0) parts.push(quotes.join(''));
-if (metaCells.length > 0){
-parts.push(`<div class="aw-lore-meta aw-cd-meta-grid" data-aw-cd-slot="meta-grid">${metaCells.join('')}</div>`);
+const grid= metaCells.length? `<div class="aw-lore-meta aw-cd-meta-grid" data-aw-cd-slot="meta-grid">${metaCells.join('')}</div>`:'';
+const body= [...quotes,grid,...sections,...hooks].join('');
+const empty= !body&& !pills.length&& !illustrations.length;
+const lockedAttr= view.named? '':' data-aw-cd-locked="1"';
+const preset= esc(layout.preset);
+const html= body|| empty? `<div class="aw-cd-article aw-cd-article--${preset}" data-aw-cd-preset="${preset}"${lockedAttr}>${body|| '<div class="aw-note-muted">暂无可展示的字段内容。</div>'}</div>`:'';
+return{tagPillsHtml:pills.join(''),illustrationHtml:illustrations.join(''),html};
 }
-if (sections.length > 0) parts.push(sections.join(''));
-if (hooks.length > 0) parts.push(hooks.join(''));
-if (!parts.length){
-parts.push('<div class="aw-note-muted">暂无可展示的字段内容。</div>');
-}
-return `<div class="aw-cd-article aw-cd-article--${esc(preset)}" data-aw-cd-preset="${esc(preset)}">${parts.join('')}</div>`;
+function renderCustomDomainArticleHtml(manifest,entry,opts={}){
+const layout= resolveCustomManifestLayout(manifest);
+const view= awLoreManifestView(layout,entry,opts.unlocked,opts.browseAll,opts.peek);
+const parts= awLoreManifestArticleParts(layout,entry,view);
+const pills= parts.tagPillsHtml&& opts.includePillsRow !== false
+? `<div class="aw-chip-row aw-cd-pills-row" data-aw-cd-pills="1">${parts.tagPillsHtml}</div>`:'';
+return pills + parts.illustrationHtml + parts.html;
 }
 // ---- ui/units/loreArticleUnit.js ----
 let awLoreAuthoringApi= null;
@@ -39468,15 +39637,13 @@ return Object.freeze({registerPlugin,unregisterPlugin,getPlugin,list,resolve,cle
 function createManifestDomainPageFactory(deps){
 const{
 liveCtx,
-UI,
-opts,
 clearPagePeek,
 resolveEntryPeekView,
 }= deps;
 function buildCustomDomainNDimSpec(meta,layout,entry,ctxObj){
 if (!entry|| !layout|| layout.showNDimRadar=== 'none') return null;
 const authoring= ctxObj?.opts?.api?.authoring;
-if (!authoring) return null;
+if (!authoring?.normalizeCustomRuleValue|| !authoring.getDomainSignal|| !authoring.readSignalValue) return null;
 const normRule= authoring.normalizeCustomRuleValue((entry&&(entry.rules|| entry.rule))||{});
 let rangeEntries= Object.entries(normRule.ranges||{}).filter(
 ([,pair])=> Array.isArray(pair)&& pair.length >= 2
@@ -39560,6 +39727,164 @@ text:`${d.rawCurrent} (${d.status})`
 }))
 };
 }
+function resetManifestView(st){
+clearPagePeek(st);
+st.browseAll= false;
+}
+function manifestFilters(layout,views,st){
+const explicit= layout.filterFields.length > 0;
+const fallback= layout.groupByField|| layout.fields.find(fd=> fd.type=== 'select'
+&& !['prompt-only','illustration'].includes(fd.slot))?.key;
+const keys= explicit? layout.filterFields:fallback? [fallback]:[];
+const values= st.filterValues||(st.filterValues={});
+const filters= [];
+keys.forEach((key,index)=>{
+const fd= layout.fields.find(field=> field.key=== key);
+const choices= new Set();
+if (fd.visibility=== 'public'){
+for (const option of fd.options){
+const value= Array.isArray(option)? option[0]:option;
+if (typeof value=== 'string'&& value.trim()) choices.add(value.trim());
+}
+}
+for (const view of views.values()) if (view.fields[key]) choices.add(view.fields[key]);
+const options= [...choices];
+const chips= !explicit&& fd.visibility=== 'public'&& options.length <= 4&& options.every(s=> s.length <= 3&& s !== 'all');
+const control= chips? 'chip':`cd${index}`;
+const active= choices.has(values[control])? values[control]:'';
+values[control]= active||(chips? 'all':'');
+if (options.length) filters.push({key,label:fd.label,options,chips,control,active});
+});
+return filters;
+}
+function manifestToolbar(d){
+const controls= [];
+for (const{label,options,chips,control,active} of d.filters){
+if (chips){
+for (const value of ['',...options]) controls.push({
+id:value|| 'all',label:value|| '全部',active:active=== value,
+ariaPressed:active=== value,attrName:'data-aw-cd-filter-chip'
+});
+} else{
+controls.push({type:'select',key:control,attrName:'data-aw-cd-filter',
+hideLabel:true,ariaLabel:label,value:active,
+options:[['',`全部${label}`],...options.map(value=> [value,value])]});
+}
+}
+controls.push({type:'sort',domainId:d.meta.id,value:d.sortMode,hideLabel:true});
+return{
+searchPlaceholder:`搜索 ${d.title}…`,
+chipAttr:'data-aw-cd-filter-chip',selectAttr:'data-aw-cd-filter',
+controls:[{type:'row',className:'aw-filter-row--manifest',controls}],
+onChipClick(id,st){st.filterValues.chip= st.filterValues.chip=== id? 'all':id;}
+};
+}
+function manifestSearch(query,it,view,layout,title,api){
+const{fields,named,open}= view;
+const unrestricted= named&& layout.fields.every(fd=> fd.slot !== 'prompt-only'
+&& fd.slot !== 'illustration'&&(open|| fd.visibility !== 'locked'));
+const projected= unrestricted?{...it,fields}:{fields};
+const geo= codexSearchBuildGeoTokens(projected,null,api);
+const extra= [];
+for (const fd of layout.fields){
+const value= fields[fd.key];
+if (!value) continue;
+const regional= /地区|大区|子区|城市|地点|地貌|生境|产地|地带|区域|region|place|biome|habitat/i.test(fd.key + fd.label);
+(regional? geo:extra).push(value);
+}
+return codexSearchEvaluate(query,{
+primaryNames:named? [it.name]:[],aliases:codexSearchEntryAliases(projected),
+titles:[fields[layout.subtitleField],fields[layout.groupByField],named? '':`未知${title}`],geo,extra
+});
+}
+function manifestDirectory(d){
+const items= d.list.map(it=>{
+const{fields,named,peek,index}= d.views.get(it);
+return{
+id:it.id,pickAttrValue:`row:${index}`,active:it=== d.sel,locked:!named,
+title:named? it.name:`??? · 未知${d.title}`,
+subtitle:fields[d.layout.subtitleField]|| '',
+groupId:fields[d.layout.groupByField]|| '未分类',
+badgeHtml:d.picked.has(it.id)? '<span class="aw-tag-pill">已选中</span>'
+:peek.any? '<span class="aw-tag-pill">临时偷看</span>':''
+};
+});
+const config={
+mode:'flat',items,skipAutoSort:true,listDataAttr:'data-aw-cd-list',
+pickAttrName:'data-aw-cd-pick',emptyText:'暂无词条',
+onSelect(value,st){
+const target= d.all[Number(value.slice(4))];
+if (target !== d.sel) resetManifestView(st);
+return target?.id|| d.sel?.id;
+}
+};
+if (!d.layout.groupByField) return config;
+const groups= new Map();
+for (const item of items){
+const id= item.groupId;
+if (!groups.has(id)) groups.set(id,{id,label:id,items:[]});
+groups.get(id).items.push(item);
+}
+return{...config,mode:'grouped-tree',items:[],groups:[...groups.values()]};
+}
+function resolveManifestContext(meta,api,st){
+const domainId= meta.id;
+const title= meta.label|| domainId;
+const layout= resolveCustomManifestLayout(meta);
+const codexOnly= meta.mode=== 'codex_only';
+const entries= api?.domains?.getCatalog?.(domainId)?.all;
+const all= Array.isArray(entries)? entries.filter(Boolean):[];
+const picked= new Set(codexOnly? []:awLoreCachedEvaluatedState(api,domainId)?.pickedIds|| []);
+const ledger= awLoreCachedDomainCodex(api,domainId)||{};
+const recorded=(bag,it)=> [it.id,it.entryId,it.name].some(key=>
+key != null&& Object.hasOwn(bag||{},key)&& Boolean(bag[key]));
+const sortMode= resolveCodexDomainSortMode(liveCtx.UI,domainId,st);
+const query= String(st.search|| '').trim();
+st._ephemeralBrowseAll= true;
+if (st.browseAll) clearPagePeek(st);
+if (st._cdActiveId&& st._cdActiveId !== st.selectedId) resetManifestView(st);
+function project(){
+const views= new Map();
+all.forEach((it,index)=>{
+const manual= recorded(ledger.manualUnlocked,it);
+const unlocked= manual|| picked.has(it.id)|| recorded(ledger.unlocked,it);
+const peek= resolveEntryPeekView(st,it.id,unlocked,st.browseAll);
+const view= awLoreManifestView(layout,it,unlocked,st.browseAll,peek);
+views.set(it,{...view,index,manual,unlocked});
+});
+const filters= manifestFilters(layout,views,st);
+const matching= all.filter(it=>{
+const v= views.get(it);
+if (filters.some(f=> f.active&& v.fields[f.key] !== f.active)) return false;
+if (!query) return true;
+v.score= manifestSearch(query,it,v,layout,title,api);
+return v.score.matched;
+});
+const list= sortCodexDirectoryEntries(matching,{
+mode:sortMode,
+extractMeta(it,catalogIndex){
+const v= views.get(it);
+return{
+pinTop:picked.has(it.id),isCollected:v.unlocked,isRevealed:v.named,
+codexOnly:codexOnly|| it.admission?.poolEligible=== false|| it.admission?.channel=== 'codex_only',
+publicTitle:v.named? it.name:'',macroCategory:v.fields[layout.groupByField]|| '',
+searchTier:v.score?.tier|| 0,searchRank:v.score?.rank|| 0,catalogIndex
+};
+}
+});
+const sel= list.find(it=> it.id=== st.selectedId|| it.name=== st.selectedId)|| list[0]|| null;
+return{list,sel,views,filters};
+}
+let data= project();
+if (st._cdActiveId&& st._cdActiveId !== data.sel?.id&&(st.browseAll|| st.peek?.entryId)){
+st.selectedId= data.sel?.id|| '';
+resetManifestView(st);
+data= project();
+}
+st._cdActiveId= st.selectedId= data.sel?.id|| '';
+const pol= !codexOnly&& data.sel? awLoreCachedPoolPolicy(api,domainId,data.sel.id):null;
+return{meta,title,layout,all,picked,codexOnly,sortMode,...data,pol:pol||{mode:'normal'}};
+}
 function createManifestCustomDomainPage(domainDesc){
 const domainId= domainDesc.id;
 const opts= liveCtx.opts||{};
@@ -39568,246 +39893,35 @@ let m= Object.assign({id:domainId,label:domainDesc.label},domainDesc.manifest||{
 try{
 m= Object.assign(m,opts.api?.authoring?.getDomainMeta?.(domainId)||{});
 } catch (e){}
-return m;
+return{...m,id:domainId};
 };
 const initMeta= readMeta();
 const initTitle= initMeta.label|| domainDesc.label|| domainId;
-const cleanTabIcon= String(initMeta.tabIcon|| '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B50}\u{FE0F}]/gu,'').trim();
+const api= opts.api;
 return{
 id:domainId,
-label:cleanTabIcon? `${cleanTabIcon} ${initTitle}`:initTitle,
+label:initTitle,iconKey:initMeta.iconKey,
 title:initTitle,
-order:70,
-initialState:()=>({search:'',selectedId:'',filterValues:{chip:'all'},collapsedGroups:[]}),
-resolveContext(_ctx,st){
-const meta= readMeta();
-const title= meta.label|| domainDesc.label|| domainId;
-const layout= resolveCustomManifestLayout(meta);
-const all= Array.isArray(opts.api?.domains?.getCatalog?.(domainId)?.all)
-? opts.api.domains.getCatalog(domainId).all
-:[];
-const picked= new Set(
-Array.isArray(opts.api?.domains?.getEvaluatedState?.(domainId)?.pickedIds)
-? opts.api.domains.getEvaluatedState(domainId).pickedIds
-:[]
-);
-const chipFieldSpec=(layout.groupByField&& layout.fields.find(f=> f.key=== layout.groupByField))
-|| layout.fields.find(f=> f.type=== 'select')
-|| null;
-const chipOptionSet= new Set();
-if (chipFieldSpec){
-if (Array.isArray(chipFieldSpec.options)){
-chipFieldSpec.options.forEach(opt=>{
-const v= Array.isArray(opt)? String(opt[0]|| '').trim():String(opt|| '').trim();
-if (v) chipOptionSet.add(v);
-});
-}
-all.forEach(it=>{
-const v= String((it&& it.fields&& it.fields[chipFieldSpec.key])|| '').trim();
-if (v) chipOptionSet.add(v);
-});
-}
-const chipOptions= Array.from(chipOptionSet);
-const activeChip=(st&& st.filterValues&& st.filterValues.chip)|| 'all';
-const rawSearch= String(st?.search|| '');
-const hasSearch= Boolean(rawSearch.trim());
-const sortMode= resolveCodexDomainSortMode(liveCtx.UI,domainId,st);
-const domCodex= awLoreCachedDomainCodex(opts.api,domainId,null)||{};
-const customBag=(liveCtx.UI&& liveCtx.UI.customManualUnlocked&& liveCtx.UI.customManualUnlocked[domainId])||{};
-const isItemManualUnlocked= it=> Boolean(
-(it&& domCodex.manualUnlocked&&(domCodex.manualUnlocked[it.id]|| domCodex.manualUnlocked[it.name]))
-||(it&& customBag[it.id])
-);
-const dPicked= picked;
-const isItemUnlocked= it=> Boolean(
-it&&(dPicked.has(it.id)||(domCodex.unlocked&&(domCodex.unlocked[it.id]|| domCodex.unlocked[it.name]))|| isItemManualUnlocked(it))
-);
-const searchScoreByItem= new Map();
-const geoFieldKeyRe= /(?:地区|大区|子区|城市|地点|地貌|生境|产地|地带|区域|region|subregion|place|biome|habitat)/i;
-const filteredRaw= all.filter(it=>{
-if (!it) return false;
-if (chipFieldSpec&& activeChip&& activeChip !== 'all'){
-const fv= String((it.fields&& it.fields[chipFieldSpec.key])|| '未分类').trim()|| '未分类';
-if (fv !== activeChip) return false;
-}
-if (!hasSearch) return true;
-const isUnlocked= isItemUnlocked(it);
-const isLockedBase= Boolean(layout.hideWhenLocked&& !isUnlocked);
-const peekView= resolveEntryPeekView(st,it.id,!isLockedBase,Boolean(st&& st.browseAll));
-const isRevealed= !isLockedBase|| peekView.isRevealed;
-const grpVal= chipFieldSpec? String((it.fields&& it.fields[chipFieldSpec.key])|| ''):'';
-if (!isRevealed){
-const lockedMatch= codexSearchEvaluate(rawSearch,{
-titles:[grpVal,`未知${title}`]
-});
-if (!lockedMatch.matched) return false;
-searchScoreByItem.set(it,lockedMatch);
-return true;
-}
-const subVal=(layout.subtitleField&& it.fields)? String(it.fields[layout.subtitleField]|| '').trim():'';
-const geoValues=(!isLockedBase|| peekView.full)? codexSearchBuildGeoTokens(it,null,opts.api):[];
-const extraValues= [];
-if (!isLockedBase|| peekView.full){
-layout.fields.filter(fd=> fd.slot !== 'prompt-only').forEach(fd=>{
-const val= String((it.fields&& it.fields[fd.key])|| '').trim();
-if (!val) return;
-if (geoFieldKeyRe.test(String(fd.key|| ''))|| geoFieldKeyRe.test(String(fd.label|| ''))) geoValues.push(val);
-else extraValues.push(val);
-});
-}
-const match= codexSearchEvaluate(rawSearch,{
-primaryNames:[it.name],
-aliases:codexSearchEntryAliases(it),
-titles:[subVal,grpVal],
-geo:geoValues,
-extra:extraValues
-});
-if (!match.matched) return false;
-searchScoreByItem.set(it,match);
-return true;
-});
-const list= sortCodexDirectoryEntries(filteredRaw,{
-mode:sortMode,
-extractMeta:(it,catalogIndex)=>{
-const isUnlocked= isItemUnlocked(it);
-const isLockedBase= Boolean(layout.hideWhenLocked&& !isUnlocked);
-const peekView= resolveEntryPeekView(st,it.id,!isLockedBase,Boolean(st&& st.browseAll));
-const isRevealed= !isLockedBase|| peekView.isRevealed;
-const grpVal=(layout.groupByField&& it.fields)?(String(it.fields[layout.groupByField]|| '').trim()|| '未分类'):'';
-const admission= it.admission|| null;
-const score= searchScoreByItem.get(it);
-return{
-pinTop:dPicked.has(it.id),
-codexOnly:Boolean(admission&&(admission.poolEligible=== false|| admission.channel=== 'codex_only')),
-isRevealed,
-isCollected:isUnlocked,
-publicTitle:isRevealed? String(it.name|| ''):'',
-macroCategory:grpVal,
-searchTier:score? score.tier:0,
-searchRank:score? score.rank:0,
-catalogIndex
-};
-}
-});
-const sel= list.find(it=> it.id=== st.selectedId|| it.name=== st.selectedId)|| list[0]|| null;
-if (sel&& st){
-if (st.peekImageEntryId&& st.peekImageEntryId !== sel.id) st.peekImageEntryId= '';
-st.selectedId= sel.id;
-}
-const pol= sel&& opts.api?.pool?.getItemPolicy
-?(awLoreCachedPoolPolicy(opts.api,domainId,sel.id,null)||{mode:'normal',muted:false})
-:{mode:'normal',muted:false};
-return{meta,title,layout,all,list,picked,sel,pol,chipFieldSpec,chipOptions,activeChip,isItemUnlocked,isItemManualUnlocked,searchScoreByItem};
+order:Number.isFinite(initMeta.order)? Math.max(60,Math.min(98,initMeta.order)):70,
+...codexManifestPresentation(initMeta.presentation),
+initialState:()=>({search:'',selectedId:'',filterValues:{},collapsedGroups:[],browseAll:false,_ephemeralBrowseAll:true}),
+onOpenTerm(name,st){
+resetManifestView(st);
+st.search= '';
+st.filters= st.filterValues={};
+st.selectedId= name;
 },
+resolveContext:(_ctx,st)=> resolveManifestContext(readMeta(),api,st),
 units:{
 header:d=>({
-title:d.title,
-badges:[`本轮选中 ${d.picked.size}`]
+title:d.title,browseToggle:{},hereToggle:false,
+badges:[`${d.list.length}/${d.all.length} 条`,...(d.codexOnly? []:[`本轮选中 ${d.picked.size}`])]
 }),
-filters:d=>{
-const controls= [];
-if (d.chipFieldSpec&& d.chipOptions.length > 0){
-controls.push({
-id:'all',
-label:'全部',
-active:d.activeChip=== 'all',
-ariaPressed:d.activeChip=== 'all',
-attrName:'data-aw-cd-filter-chip',
-attrValue:'all'
-});
-d.chipOptions.forEach(optVal=>{
-controls.push({
-id:optVal,
-label:optVal,
-active:d.activeChip=== optVal,
-ariaPressed:d.activeChip=== optVal,
-attrName:'data-aw-cd-filter-chip',
-attrValue:optVal
-});
-});
-}
-controls.push({type:'raw',html:`<span class="aw-note-muted">${d.list.length}/${d.all.length} 条</span>`});
-return{
-searchPlaceholder:`搜索 ${d.title}...`,
-chipAttr:'data-aw-cd-filter-chip',
-controls,
-onChipClick:(chipId,pageSt)=>{
-if (!pageSt.filterValues) pageSt.filterValues={};
-pageSt.filterValues.chip=(chipId=== 'all'|| pageSt.filterValues.chip=== chipId)? 'all':chipId;
-}
-};
-},
-directory:(d,st)=>{
-const mapItem=(it,catalogIndex)=>{
-const isUnlocked= typeof d.isItemUnlocked=== 'function'? d.isItemUnlocked(it):d.picked.has(it.id);
-const isLockedBase= Boolean(d.layout.hideWhenLocked&& !isUnlocked);
-const peekView= resolveEntryPeekView(st,it.id,!isLockedBase,false);
-const isRevealed= !isLockedBase|| peekView.isRevealed;
-const subVal=(isRevealed&& d.layout.subtitleField&& it.fields)
-? String(it.fields[d.layout.subtitleField]|| '').trim()
-:'';
-const grpVal=(d.layout.groupByField&& it.fields)
-?(String(it.fields[d.layout.groupByField]|| '').trim()|| '未分类')
-:'';
-const admission= it.admission|| null;
-return{
-id:it.id,
-groupId:grpVal|| undefined,
-pickAttrName:'data-aw-cd-pick',
-pickAttrValue:it.id,
-active:it=== d.sel,
-locked:!isRevealed,
-title:!isRevealed? `??? · 未知${d.title}`:it.name,
-subtitle:subVal,
-sortMeta:{
-pinTop:d.picked.has(it.id),
-codexOnly:Boolean(admission&&(admission.poolEligible=== false|| admission.channel=== 'codex_only')),
-isRevealed,
-isCollected:isUnlocked,
-publicTitle:isRevealed? String(it.name|| ''):'',
-macroCategory:grpVal,
-searchTier:d.searchScoreByItem&& d.searchScoreByItem.get(it)? d.searchScoreByItem.get(it).tier:0,
-searchRank:d.searchScoreByItem&& d.searchScoreByItem.get(it)? d.searchScoreByItem.get(it).rank:0,
-catalogIndex
-},
-badgeHtml:d.picked.has(it.id)
-? '<span class="aw-tag-pill">已选中</span>'
-:(peekView.any? '<span class="aw-tag-pill">临时偷看</span>':'')
-};
-};
-const mappedItems= d.list.map(mapItem);
-if (d.layout.groupByField){
-const groupMap= new Map();
-mappedItems.forEach(item=>{
-const gKey= item.groupId|| '未分类';
-if (!groupMap.has(gKey)) groupMap.set(gKey,[]);
-groupMap.get(gKey).push(item);
-});
-const groups= Array.from(groupMap.entries()).map(([gKey,gItems])=>({
-id:gKey,
-label:gKey,
-count:gItems.length,
-items:gItems
-}));
-return{
-mode:'grouped-tree',
-listDataAttr:'data-aw-cd-list',
-pickAttrName:'data-aw-cd-pick',
-emptyText:'暂无词条',
-groups,
-items:[]
-};
-}
-return{
-mode:'flat',
-listDataAttr:'data-aw-cd-list',
-pickAttrName:'data-aw-cd-pick',
-emptyText:'暂无词条',
-items:mappedItems
-};
-},
-ndimView:d=>(d.sel? buildCustomDomainNDimSpec(d.meta,d.layout,d.sel,liveCtx):null),
-poolPolicy:d=>(d.sel&& opts.api?.pool?.setItemMode?{
+filters:manifestToolbar,
+directory:manifestDirectory,
+ndimView:d=> !d.codexOnly&& d.sel&& d.views.get(d.sel).named
+? buildCustomDomainNDimSpec(d.meta,d.layout,d.sel,liveCtx):null,
+poolPolicy:d=>(!d.codexOnly&& d.sel&& opts.api?.pool?.setItemMode?{
 inlineInHead:true,
 mode:d.pol.mode,
 muted:d.pol.muted,
@@ -39817,58 +39931,51 @@ onModeChange:m=> opts.api.pool.setItemMode(domainId,d.sel.id,m),
 onMuteToggle:()=> opts.api.pool.toggleItemMuted(domainId,d.sel.id)
 }:null),
 article:(d,st)=>{
-if (!d.sel) return '<div class="aw-note-muted">暂无条目</div>';
-const isManualRecord= typeof d.isItemManualUnlocked=== 'function'? d.isItemManualUnlocked(d.sel):false;
-const isUnlocked= typeof d.isItemUnlocked=== 'function'? d.isItemUnlocked(d.sel):d.picked.has(d.sel.id);
-const isLockedBase= Boolean(d.layout.hideWhenLocked&& !isUnlocked);
-const peekView= resolveEntryPeekView(st,d.sel.id,!isLockedBase,false);
-const isPeekedEntry= Boolean(peekView.full|| peekView.partial);
-const isLocked= isLockedBase&& !peekView.full;
-const isPeekedImage= Boolean(isLockedBase&& peekView.image);
-const hookSpec= isLockedBase
-?{
-mode:'explore',
-title:'探索提示',
-text:'在故事进程中命中或发现本词条后自动揭晓；若剧情里已提及，也可手动补录点亮。',
-manualBtnLabel:'手动补录图鉴',
-manualBtnDisabled:false,
-manualBtnTitle:'手动将该词条记为已收录（可随时撤回恢复未收录遮罩）'
-}
-:(isManualRecord&& !d.picked.has(d.sel.id)
-?{
-mode:'manual_recorded',
-title:'收录提示',
-text:'本词条当前由你手动补录点亮，也可随时撤回恢复未收录遮罩。',
-manualBtnLabel:'撤回手动补录',
-manualBtnActive:true,
-manualBtnTitle:'撤回手动补录，恢复未收录探索遮罩'
-}
-:{mode:'hidden'});
+if (!d.sel) return{cardHtml:'<div class="aw-note-muted">暂无条目</div>',hideEditBtn:true,entryCue:{active:false}};
+const it= d.sel;
+const view= d.views.get(it);
+const maskedTitle= `??? · 未知${d.title}`;
+const title= view.named? it.name:maskedTitle;
+const titleLocked= d.layout.hideWhenLocked&& !view.open;
+const parts= awLoreManifestArticleParts(d.layout,it,view);
+const canRecord= !view.unlocked&&(d.layout.hideWhenLocked|| d.layout.fields.some(fd=>
+fd.visibility=== 'locked'&& fd.slot !== 'prompt-only'&& it.fields?.[fd.key]));
+const canRevoke= view.manual&& !d.picked.has(it.id);
+const hookSpec= canRecord&& api?.codex?.manualRecord?{
+mode:'explore',title:'收录提示',manualBtnLabel:'手动补录图鉴',
+text:'补录后可查看本条全部档案。全览和单节偷看不会改变收录状态。'
+}:canRevoke&& api?.codex?.revokeManualRecord?{
+mode:'manual_recorded',title:'收录提示',text:'本条已手动补录。',
+manualBtnLabel:'撤回手动补录',manualBtnActive:true
+}:{mode:'hidden'};
+const flip= key=>{
+if (!key|| st.browseAll|| view.unlocked) return;
+if (st.peek.entryId !== it.id) clearPagePeek(st);
+const fields= st.peek.fields;
+if (fields.has(key)) fields.delete(key);
+else fields.add(key);
+st.peek.entryId= fields.size? it.id:'';
+};
 return{
-title:isLocked? `??? · 未知${d.title}`:d.sel.name,
-realTitle:d.sel.name,
-maskedTitle:`??? · 未知${d.title}`,
-locked:isLockedBase,
-masked:isLockedBase,
-peekState:isPeekedEntry,
-badge:isPeekedEntry? '临时偷看':(d.picked.has(d.sel.id)? '本轮已选中':(isManualRecord? '已补录':(isLockedBase? '未解锁':'待命中'))),
-entry:d.sel,
-entryId:d.sel.entryId|| d.sel.id|| d.sel.name,
-cueDomain:d.sel.domain|| domainId,
-hookSpec,
-onManualRecord:()=>{
-clearPagePeek(st);
-if (isManualRecord&& !d.picked.has(d.sel.id)){
-revokeCodexManualEntries(liveCtx.UI,opts,domainId,d.sel.id);
-} else{
-recordCodexManualEntry(liveCtx.UI,opts,domainId,d.sel.id,{aliases:[d.sel.name]});
+...parts,title,maskedTitle,locked:titleLocked,masked:titleLocked,
+titleHtml:titleLocked? `<button type="button" class="aw-card-title" data-aw-codex-title-mask="1" aria-pressed="${view.named}" aria-label="${view.named? '盖回名称':'临时查看名称'}">${esc(title)}</button>`:undefined,
+entry:d.codexOnly|| !view.named? null:it,entryId:it.id,fragments:[],hookSpec,
+hideEditBtn:d.codexOnly|| !view.named,
+...(d.codexOnly?{cueBtnHtml:'',maskActionsHtml:'',entryCue:{active:false}}:{}),
+onTitleMask:()=> flip('__title__'),
+onFragment:btn=> flip(btn.getAttribute('data-aw-codex-fragment')),
+illustrationSpec:box=>({
+images:[],
+onToggleImagePeek:()=>{
+flip(box.getAttribute('data-aw-cd-image'));
+(liveCtx.requestRender|| liveCtx.renderCodexModal)?.(true);
 }
-},
-html:renderCustomDomainArticleHtml(d.meta,d.sel,{
-isLocked,
-isPeekedImage,
-preset:d.layout.preset
-})
+}),
+onManualRecord:()=>{
+resetManifestView(st);
+if (canRevoke) revokeCodexManualEntries(null,opts,domainId,it.id);
+else if (canRecord) recordCodexManualEntry(null,opts,domainId,it.id,{aliases:[it.name]});
+}
 };
 }
 }
@@ -39880,12 +39987,14 @@ createManifestCustomDomainPage
 };
 }
 // ---- ui/registry/codexPageRegistry.js ----
+const AW_BUILTIN_PAGE_IDS= new Set(['weather','creature','phenology','material','book','master','books']);
 const AW_GLOBAL_CUSTOM_CODEX_PAGES= new Map();
 let awActiveCodexRegistryInstance= null;
 function registerGlobalCodexPage(pageDef){
 if (!pageDef|| !pageDef.id) return false;
 const id= String(pageDef.id);
-const normalized= Object.assign({},pageDef,codexPagePresentation(pageDef),{id,isBuiltin:false});
+if (AW_BUILTIN_PAGE_IDS.has(id)) return false;
+const normalized= Object.assign({},pageDef,codexPagePresentation(pageDef),{id,isBuiltin:false,pageSource:'script'});
 AW_GLOBAL_CUSTOM_CODEX_PAGES.set(id,normalized);
 if (awActiveCodexRegistryInstance&& typeof awActiveCodexRegistryInstance.registerPage=== 'function'){
 awActiveCodexRegistryInstance.registerPage(normalized);
@@ -39899,6 +40008,7 @@ function unregisterGlobalCodexPage(pageId){
 const id= String(pageId|| '');
 if (!id) return false;
 const existed= AW_GLOBAL_CUSTOM_CODEX_PAGES.delete(id);
+if (!existed) return false;
 if (awActiveCodexRegistryInstance&& typeof awActiveCodexRegistryInstance.unregisterPage=== 'function'){
 awActiveCodexRegistryInstance.unregisterPage(id);
 if (typeof awActiveCodexRegistryInstance.syncActiveShell=== 'function'){
@@ -40136,7 +40246,9 @@ function resolveTermCrossLink(opts,name){
 const term= String(name|| '').trim();
 const getCatalog= opts&& opts.api&& opts.api.domains&& opts.api.domains.getCatalog;
 if (!term|| typeof getCatalog !== 'function') return null;
-for (const domain of ['weather','phenology','creature','material','book']){
+const ids= new Set(['weather','phenology','creature','material','book']);
+for (const item of opts.api.domains.list?.()|| []) if (item?.id) ids.add(item.id);
+for (const domain of ids){
 let catalog;
 try{catalog= getCatalog(domain);} catch (e){continue;}
 const rows= Array.isArray(catalog)? catalog:(catalog&&(catalog.all|| catalog.entries|| catalog.enabled))|| [];
@@ -40272,8 +40384,10 @@ function registerPage(pageDef){
 if (!pageDef|| !pageDef.id) return false;
 const id= String(pageDef.id);
 const previous= pages.get(id);
-if (previous&& previous !== pageDef) disposePageDefinition(previous);
-const page= Object.assign({order:50},pageDef,codexPagePresentation(pageDef),{id,isBuiltin:pageDef.isBuiltin=== true});
+if (previous?.isBuiltin&& !pageDef.isBuiltin) return false;
+if (previous&& previous !== pageDef){disposePageDefinition(previous);pageStates.delete(id);}
+const page= Object.assign({order:50},pageDef,codexPagePresentation(pageDef),{id,isBuiltin:pageDef.isBuiltin=== true,
+pageSource:pageDef.isBuiltin? 'builtin':pageDef.pageSource=== 'manifest'? 'manifest':'script'});
 pages.set(id,page);
 if (page.styleCss) styles.mount(page,resolveCodexOwnerDoc(liveCtx.host,liveCtx.UI));
 return true;
@@ -40281,6 +40395,11 @@ return true;
 function unregisterPage(pageId){
 const id= String(pageId|| '');
 const page= pages.get(id);
+if (page?.isBuiltin) return false;
+if (page?.pageSource=== 'script'&& autoManifestPages.has(id)){
+registerPage(autoManifestPages.get(id));
+return true;
+}
 disposePageDefinition(page);
 const deleted= pages.delete(id);
 pageStates.delete(id);
@@ -41067,7 +41186,7 @@ try{curInp.setSelectionRange(nextStart,nextEnd,savedSelDir|| 'none');} catch (e)
 renderErrorBoundary(shell,page,err);
 }
 }
-const autoManifestPages= new Set();
+const autoManifestPages= new Map();
 const manifestFactory= createManifestDomainPageFactory({
 liveCtx,
 UI:liveCtx.UI,
@@ -41092,14 +41211,18 @@ const activeIds= new Set(doms
 .map(d=> d.id));
 let changed= false;
 for (const d of doms){
-if (!activeIds.has(d.id)|| pages.has(d.id)) continue;
-registerPage(createManifestCustomDomainPage(d));
-autoManifestPages.add(d.id);
+if (!activeIds.has(d.id)|| AW_BUILTIN_PAGE_IDS.has(d.id)) continue;
+const spec={...createManifestCustomDomainPage(d),pageSource:'manifest'};
+const previous= autoManifestPages.get(d.id);
+if (previous&& JSON.stringify(previous)=== JSON.stringify(spec)&& pages.has(d.id)) continue;
+autoManifestPages.set(d.id,spec);
+if (pages.get(d.id)?.pageSource=== 'script') continue;
+registerPage(spec);
 changed= true;
 }
-for (const oldId of Array.from(autoManifestPages)){
+for (const oldId of Array.from(autoManifestPages.keys())){
 if (!activeIds.has(oldId)){
-unregisterPage(oldId);
+if (pages.get(oldId)?.pageSource=== 'manifest') unregisterPage(oldId);
 autoManifestPages.delete(oldId);
 changed= true;
 }
@@ -62987,14 +63110,17 @@ return true;
 function buildPublicTermIndex({api,catalogs={},legacy={}}={}){
 if (typeof api?.codex?.getDisclosureIndex=== 'function'){
 const disclosure= api.codex.getDisclosureIndex();
+const views=(disclosure.views|| []).filter(view=> view.textFloatHighlight !== false);
+const excluded= new Set((disclosure.views|| []).filter(view=> view.textFloatHighlight=== false).map(view=> view.id));
+const visibleRows=(disclosure.rows|| []).filter(row=> !excluded.has(row.viewId));
 const byDomain= new Map();
-for (const item of disclosure.rows|| []){
+for (const item of visibleRows){
 const id= item.subkind=== 'plant'? 'plant':item.catalogDomain;
 if (!byDomain.has(id)) byDomain.set(id,{
 codex:publicTermCodexState(api,id),state:publicTermEvaluatedState(api,id)
 });
 }
-const rows=(disclosure.rows|| []).map(item=>{
+const rows= visibleRows.map(item=>{
 const domain= item.kind=== 'creature'? 'monster':item.kind;
 const backendDomain= item.subkind=== 'plant'? 'plant':item.catalogDomain;
 const{codex,state}= byDomain.get(backendDomain);
@@ -63008,7 +63134,7 @@ lights,fragments,hasSectionGate:item.hasSectionGate,brief:item.brief,scopeText:i
 ref:item.ref,pageId:item.pageId,imageUrls:publicTermImageUrls(entry),
 searchText:publicTermSearchText(entry,domain,item.unlocked,fragments)};
 });
-const domains=(disclosure.views|| []).map(view=> view.kind=== 'creature'? 'monster':view.kind);
+const domains= views.map(view=> view.kind=== 'creature'? 'monster':view.kind);
 rows.sort((a,b)=> b.entry.name.length - a.entry.name.length|| tfDomainRank(domains,a.domain) - tfDomainRank(domains,b.domain));
 const byName= new Map();
 const registerTerm=(term,row)=>{
@@ -63019,7 +63145,7 @@ byName.set(key,list);
 };
 for (const row of rows){registerTerm(row.entry.name,row);for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias,row);}
 const labels={...PUBLIC_DOMAIN_LABELS};
-for (const view of disclosure.views|| []) labels[view.kind=== 'creature'? 'monster':view.kind]= view.label;
+for (const view of views) labels[view.kind=== 'creature'? 'monster':view.kind]= view.label;
 return{rows,byName,domains,labels,revision:disclosure.revision};
 }
 const codexCache= new Map();
@@ -63087,6 +63213,7 @@ function findPublicTermRows(index,name,domain){
 const rows= index?.byName?.get?.(name)|| [];if (!domain) return rows[0]? [rows[0]]:[];const aliases= domain=== 'creature'? ['monster','plant']:domain=== 'phenomena'? ['phenology']:[domain];const exact= rows.find(row=> aliases.includes(row.domain));return exact? [exact]:[];
 }
 function publicTermLabel(row){
+if (row?.domain?.startsWith('custom_')) return row.entry?._awDisclosure?.label|| '附录';
 if (!row|| !row.entry) return '';const cleanMacro=(raw,fallback)=>(String(raw|| '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim()|| fallback);if (row.domain=== 'monster') return row.unlocked?(row.entry.category|| '魔物'):cleanMacro(row.entry.category,'魔物');if (row.domain=== 'plant'|| row.domain=== 'material') return PUBLIC_DOMAIN_LABELS[row.domain];if (row.domain=== 'phenology'){
 const rawCat= row.entry.categoryLabel|| row.entry.category|| '现象';return row.unlocked? rawCat:cleanMacro(rawCat,'现象');
 }
@@ -66926,9 +67053,9 @@ catalogIndex
 }
 });
 const selected= filtered.find(row=> row.entry.name=== TF.miniSelectedName&& row.domain=== domain)
-||(!hasMiniSearch? entries.find(row=> row.entry.name=== TF.miniSelectedName):null)|| filtered[0]|| null;if (selected&& !TF.miniSelectedName) TF.miniSelectedName= selected.entry.name;const domainTabs= index.domains.map(id=> `<button type="button" class="aw-mini-chip ${domain=== id? 'aw-mini-chip--on':''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
+||(!hasMiniSearch? entries.find(row=> row.entry.name=== TF.miniSelectedName):null)|| filtered[0]|| null;if (selected&& !TF.miniSelectedName) TF.miniSelectedName= selected.entry.name;const domainTabs= index.domains.map(id=> `<button type="button" class="aw-mini-chip ${domain=== id? 'aw-mini-chip--on':''}" data-aw-mc-domain="${id}">${esc(index.labels[id])}</button>`).join('');
 shell.headDiv.innerHTML= `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
-        <span data-aw-mc-title="1">${domainLabel}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
+        <span data-aw-mc-title="1">${esc(domainLabel)}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
         <span style="display:inline-flex;gap:3px;flex-wrap:wrap">${domainTabs}</span>
       </div>
       <div style="display:flex;align-items:center;gap:5px">

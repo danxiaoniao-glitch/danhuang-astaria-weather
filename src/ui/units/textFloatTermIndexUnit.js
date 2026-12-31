@@ -105,14 +105,17 @@ function publicTermImageUnmasked(codex, entry, domain, state, unlocked, lights) 
 function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
   if (typeof api?.codex?.getDisclosureIndex === 'function') {
     const disclosure = api.codex.getDisclosureIndex();
+    const views = (disclosure.views || []).filter(view => view.textFloatHighlight !== false);
+    const excluded = new Set((disclosure.views || []).filter(view => view.textFloatHighlight === false).map(view => view.id));
+    const visibleRows = (disclosure.rows || []).filter(row => !excluded.has(row.viewId));
     const byDomain = new Map();
-    for (const item of disclosure.rows || []) {
+    for (const item of visibleRows) {
       const id = item.subkind === 'plant' ? 'plant' : item.catalogDomain;
       if (!byDomain.has(id)) byDomain.set(id, {
         codex: publicTermCodexState(api, id), state: publicTermEvaluatedState(api, id)
       });
     }
-    const rows = (disclosure.rows || []).map(item => {
+    const rows = visibleRows.map(item => {
       const domain = item.kind === 'creature' ? 'monster' : item.kind;
       const backendDomain = item.subkind === 'plant' ? 'plant' : item.catalogDomain;
       const { codex, state } = byDomain.get(backendDomain);
@@ -126,7 +129,7 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
         ref: item.ref, pageId: item.pageId, imageUrls: publicTermImageUrls(entry),
         searchText: publicTermSearchText(entry, domain, item.unlocked, fragments) };
     });
-    const domains = (disclosure.views || []).map(view => view.kind === 'creature' ? 'monster' : view.kind);
+    const domains = views.map(view => view.kind === 'creature' ? 'monster' : view.kind);
     rows.sort((a, b) => b.entry.name.length - a.entry.name.length || tfDomainRank(domains, a.domain) - tfDomainRank(domains, b.domain));
     const byName = new Map();
     const registerTerm = (term, row) => {
@@ -137,7 +140,7 @@ function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
     };
     for (const row of rows) { registerTerm(row.entry.name, row); for (const alias of publicTermArray(row.entry.aliases)) registerTerm(alias, row); }
     const labels = { ...PUBLIC_DOMAIN_LABELS };
-    for (const view of disclosure.views || []) labels[view.kind === 'creature' ? 'monster' : view.kind] = view.label;
+    for (const view of views) labels[view.kind === 'creature' ? 'monster' : view.kind] = view.label;
     return { rows, byName, domains, labels, revision: disclosure.revision };
   }
   const codexCache = new Map();
@@ -208,6 +211,7 @@ function findPublicTermRows(index, name, domain) {
   const rows = index?.byName?.get?.(name) || []; if (!domain) return rows[0] ? [rows[0]] : []; const aliases = domain === 'creature' ? ['monster', 'plant'] : domain === 'phenomena' ? ['phenology'] : [domain]; const exact = rows.find(row => aliases.includes(row.domain)); return exact ? [exact] : [];
 }
 function publicTermLabel(row) {
+  if (row?.domain?.startsWith('custom_')) return row.entry?._awDisclosure?.label || '附录';
   if (!row || !row.entry) return ''; const cleanMacro = (raw, fallback) => (String(raw || '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallback); if (row.domain === 'monster') return row.unlocked ? (row.entry.category || '魔物') : cleanMacro(row.entry.category, '魔物'); if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain]; if (row.domain === 'phenology') {
     const rawCat = row.entry.categoryLabel || row.entry.category || '现象'; return row.unlocked ? rawCat : cleanMacro(rawCat, '现象');
   }

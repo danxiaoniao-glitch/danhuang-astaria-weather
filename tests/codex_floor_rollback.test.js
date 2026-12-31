@@ -109,7 +109,7 @@ test('merge-only rollback drops future auto pages and repeat slips, allowing the
 });
 
 const DOMAINS = ['weather', 'phenology', 'plant', 'material'];
-function rollbackRuntimeFixture() {
+function rollbackRuntimeFixture(worldbookHost = {}) {
   const { createTurnRuntime, createTurnCoordinator } = require('../src/turnCoordinator');
   const { createDomainRegistry } = require('../src/domainRegistry');
   const { createPoolCodexService } = require('../src/poolCodexService');
@@ -119,6 +119,7 @@ function rollbackRuntimeFixture() {
   const messages = [{ role: 'user', message: '开始旅程。' }, { role: 'assistant', message: '第1楼' }];
   let revision = 0;
   const h = {
+    ...worldbookHost,
     getLastMessageId: () => messages.length - 1,
     getChatMessages: () => messages,
     getVariables: options => options?.type === 'chat' ? vars : ({ stat_data: { 世界: { 时间: `489年8月${24 + Number(options?.message_id || 0)}日 上午`, 地点: '渡鸦港' } } }),
@@ -296,6 +297,54 @@ test('pool rollback registries stay isolated between real runtimes with the same
   assert.deepEqual(calls, [{ provider: 'right', cutoff: 1 }]);
   assert.equal(right.vars.custom_rollback_events[0].provider, 'right');
   assert.deepEqual(left.vars.custom_rollback_events, [{ entryId: 'entry-1', floor: 1 }]);
+});
+
+test('merge-only rollback clips only custom manual rows after cutoff, preserving permanent and legacy records', () => {
+  const permanent = Object.fromEntries([...DOMAINS, 'book', 'sdk_archive'].map(domain =>
+    [domain, { kept: { manual: true, floor: 4 }, revoked: { manual: false, floor: 5 } }]));
+  const kept = { atCutoff: { manual: true, floor: 2 }, legacy: { manual: true }, tombstone: null };
+  const raw = mergeOnlyHost({ astaria_codex_manual_v1: { ...permanent,
+    custom_archive: { ...kept, later: { manual: true, floor: 3 } } } });
+  const vault = createChatVarVault(raw);
+  const expected = { ...permanent, custom_archive: { ...kept, later: null } };
+  for (let i = 0; i < 2; i++) {
+    vault.run(() => vault.rollbackAfterFloor(2, []));
+    assert.deepEqual(raw.vars.astaria_codex_manual_v1, expected);
+    assert.deepEqual(vault.getSnapshot().astaria_codex_manual_v1, expected);
+  }
+});
+
+test('offline truncation with only a future custom manual record cannot re-unlock on floor reuse', async () => {
+  const { worldbookHost } = require('./pack5in1_turn_fixture');
+  const domain = 'custom_archive', entryId = '旧卷';
+  const manifest = { id: domain, label: '卷宗', mode: 'codex_only', entryPrefix: '[DLC][卷宗]',
+    fields: [{ key: '正文', type: 'text', visibility: 'locked', slot: 'section' }] };
+  const f = rollbackRuntimeFixture(worldbookHost([
+    { uid: 0, comment: '[DLC][图鉴定义][卷宗]', disable: true, content: `<%# astaria-domain-manifest:v1\n${JSON.stringify(manifest)}\n%>` },
+    { uid: 1, comment: `[DLC][卷宗][${entryId}]`, content: `${entryId}:\n  正文: 私有记载` }
+  ]));
+  f.domains.registerDomain(require('../src/engine').createWeatherDomain());
+  const { codex, store } = f.runtime.astariaApi;
+  f.chatVars.host.insertOrAssignVariables({ astaria_codex_manual_v1: {
+    [domain]: { [entryId]: { manual: true, floor: 3 } }, book: { kept: { manual: true, floor: 3 } }
+  } }, { type: 'chat' });
+  await f.runtime.syncLatest(true);
+  assert.equal(store.getLastRollbackCutoff(), 1);
+  assert.equal(f.vars.astaria_codex_manual_v1[domain][entryId], null);
+  assert.equal(f.vars.astaria_codex_manual_v1.book.kept.manual, true);
+  f.messages.push({ role: 'user', message: '继续。' }, { role: 'assistant', message: '新卷' });
+  await f.runtime.syncLatest(true);
+  assert.equal(codex.getEntryPresentation({ domain, entryId }).isRevealed, false);
+  assert.deepEqual(codex.getDomainCodex(domain).manualUnlocked, {});
+  codex.manualRecord({ domain, entryId });
+  await f.runtime.syncLatest(true);
+  assert.equal(codex.getEntryPresentation({ domain, entryId }).manualUnlocked, true);
+  assert.equal(codex.getDomainCodex(domain).manualUnlocked[entryId].fields.正文, '私有记载');
+  f.runtime.invalidateCreatureFloor(3);
+  await f.runtime.syncLatest(true);
+  assert.equal(store.getLastRollbackCutoff(), 2);
+  assert.equal(codex.getEntryPresentation({ domain, entryId }).isRevealed, false);
+  assert.equal(f.vars.astaria_codex_manual_v1[domain][entryId], null);
 });
 
 test('runtime codex rollback across weather, phenology, plant and material on message deletion and offline reload', async () => {

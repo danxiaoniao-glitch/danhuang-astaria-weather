@@ -50,13 +50,15 @@ const {
   bindDetailEditEntryAction
 } = require('../units/splitShellUnit');
 
+const AW_BUILTIN_PAGE_IDS = new Set(['weather','creature','phenology','material','book','master','books']);
 const AW_GLOBAL_CUSTOM_CODEX_PAGES = new Map();
 let awActiveCodexRegistryInstance = null;
 
 function registerGlobalCodexPage(pageDef) {
   if (!pageDef || !pageDef.id) return false;
   const id = String(pageDef.id);
-  const normalized = Object.assign({}, pageDef, codexPagePresentation(pageDef), { id, isBuiltin: false });
+  if (AW_BUILTIN_PAGE_IDS.has(id)) return false;
+  const normalized = Object.assign({}, pageDef, codexPagePresentation(pageDef), { id, isBuiltin: false, pageSource: 'script' });
   AW_GLOBAL_CUSTOM_CODEX_PAGES.set(id, normalized);
   if (awActiveCodexRegistryInstance && typeof awActiveCodexRegistryInstance.registerPage === 'function') {
     awActiveCodexRegistryInstance.registerPage(normalized);
@@ -71,6 +73,7 @@ function unregisterGlobalCodexPage(pageId) {
   const id = String(pageId || '');
   if (!id) return false;
   const existed = AW_GLOBAL_CUSTOM_CODEX_PAGES.delete(id);
+  if (!existed) return false;
   if (awActiveCodexRegistryInstance && typeof awActiveCodexRegistryInstance.unregisterPage === 'function') {
     awActiveCodexRegistryInstance.unregisterPage(id);
     if (typeof awActiveCodexRegistryInstance.syncActiveShell === 'function') {
@@ -319,7 +322,9 @@ function resolveTermCrossLink(opts, name) {
   const term = String(name || '').trim();
   const getCatalog = opts && opts.api && opts.api.domains && opts.api.domains.getCatalog;
   if (!term || typeof getCatalog !== 'function') return null;
-  for (const domain of ['weather', 'phenology', 'creature', 'material', 'book']) {
+  const ids = new Set(['weather', 'phenology', 'creature', 'material', 'book']);
+  for (const item of opts.api.domains.list?.() || []) if (item?.id) ids.add(item.id);
+  for (const domain of ids) {
     let catalog;
     try { catalog = getCatalog(domain); } catch (e) { continue; }
     const rows = Array.isArray(catalog) ? catalog : (catalog && (catalog.all || catalog.entries || catalog.enabled)) || [];
@@ -471,8 +476,10 @@ function createCodexPageRegistry(ctx) {
     if (!pageDef || !pageDef.id) return false;
     const id = String(pageDef.id);
     const previous = pages.get(id);
-    if (previous && previous !== pageDef) disposePageDefinition(previous);
-    const page = Object.assign({ order: 50 }, pageDef, codexPagePresentation(pageDef), { id, isBuiltin: pageDef.isBuiltin === true });
+    if (previous?.isBuiltin && !pageDef.isBuiltin) return false;
+    if (previous && previous !== pageDef) { disposePageDefinition(previous); pageStates.delete(id); }
+    const page = Object.assign({ order: 50 }, pageDef, codexPagePresentation(pageDef), { id, isBuiltin: pageDef.isBuiltin === true,
+      pageSource: pageDef.isBuiltin ? 'builtin' : pageDef.pageSource === 'manifest' ? 'manifest' : 'script' });
     pages.set(id, page);
     if (page.styleCss) styles.mount(page, resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI));
     return true;
@@ -481,6 +488,11 @@ function createCodexPageRegistry(ctx) {
   function unregisterPage(pageId) {
     const id = String(pageId || '');
     const page = pages.get(id);
+    if (page?.isBuiltin) return false;
+    if (page?.pageSource === 'script' && autoManifestPages.has(id)) {
+      registerPage(autoManifestPages.get(id));
+      return true;
+    }
     disposePageDefinition(page);
     const deleted = pages.delete(id);
     pageStates.delete(id);
@@ -1302,7 +1314,7 @@ function createCodexPageRegistry(ctx) {
     }
   }
 
-  const autoManifestPages = new Set();
+  const autoManifestPages = new Map();
 
   const manifestFactory = createManifestDomainPageFactory({
     liveCtx,
@@ -1328,14 +1340,18 @@ function createCodexPageRegistry(ctx) {
       .map(d => d.id));
     let changed = false;
     for (const d of doms) {
-      if (!activeIds.has(d.id) || pages.has(d.id)) continue;
-      registerPage(createManifestCustomDomainPage(d));
-      autoManifestPages.add(d.id);
+      if (!activeIds.has(d.id) || AW_BUILTIN_PAGE_IDS.has(d.id)) continue;
+      const spec = { ...createManifestCustomDomainPage(d), pageSource:'manifest' };
+      const previous = autoManifestPages.get(d.id);
+      if (previous && JSON.stringify(previous) === JSON.stringify(spec) && pages.has(d.id)) continue;
+      autoManifestPages.set(d.id, spec);
+      if (pages.get(d.id)?.pageSource === 'script') continue;
+      registerPage(spec);
       changed = true;
     }
-    for (const oldId of Array.from(autoManifestPages)) {
+    for (const oldId of Array.from(autoManifestPages.keys())) {
       if (!activeIds.has(oldId)) {
-        unregisterPage(oldId);
+        if (pages.get(oldId)?.pageSource === 'manifest') unregisterPage(oldId);
         autoManifestPages.delete(oldId);
         changed = true;
       }
