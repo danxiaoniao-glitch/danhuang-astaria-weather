@@ -457,6 +457,7 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
     ...shop,
     shopOccupiedIds,
     activeIntent: resolved.effectiveActiveIntent,
+    inventoryBookIds: inventoryMatched.map(entry => entry.id),
     ownedIds,
     localWakeEligibleIds,
     handedWokenIds: resolved.handedWokenIds,

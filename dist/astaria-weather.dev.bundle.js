@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.5-dev-001791bc';
+  const ASTARIA_BUILD_TOKEN = '2.2.5-dev-d034e996';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -9061,6 +9061,30 @@ function isAstariaExtensionSubpackTitle(title) {
   return loreAstariaSubpackRe.test(worldbookDlcTitle(title));
 }
 
+// Chapter bodies are prose leaves, not nested W3 mappings. Only fold ordinary prose in > blocks.
+function loreW3ChapterText(row, lines) {
+  const block = row.value === '|' || row.value === '>';
+  const body = lines.map(line => line.replace(/^[ \t]+/u, s => s.replace(/\t/g, '  ')).trimEnd());
+  let common = Infinity;
+  for (const line of body) {
+    if (line) common = Math.min(common, line.search(/\S/u));
+  }
+  const parts = block || !row.value ? [] : [row.value];
+  const structured = /^(?:\s|>|[-*+]\s|\d+[.)]\s|#|```)/u;
+  let previous = '';
+  for (const raw of body) {
+    const line = raw.slice(common);
+    if (!parts.length && !line) continue;
+    if (row.value === '>' && previous && line && !structured.test(previous) && !structured.test(line)) {
+      parts[parts.length - 1] += ` ${line}`;
+    } else {
+      parts.push(line);
+    }
+    previous = line;
+  }
+  return parts.join('\n').trimEnd();
+}
+
 function w3ReadDossier(raw) {
   const original=String(raw?.content??raw??'');
   const cacheKey = loreW3DossierCacheKey(raw);
@@ -9085,6 +9109,9 @@ function w3ReadDossier(raw) {
     || (loreWorkshopWrapperRe.test(title) && worldbookHasManagedKey(raw));
   const isBook = parseWorldExpansionTitle(title)?.kind === '书籍' || title.startsWith('[DLC][书籍]')
     || (bookFallback && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
+  if (isBook && body.includes('\t')) {
+    for (const row of rows) row.indent = lines[row.line - 1].slice(0, row.indent).replace(/\t/g, '  ').length;
+  }
   let headerEnd = 0;
   while (rows[headerEnd]?.indent === 0 && (isBook ? loreW3BookHeaderKeys.has(rows[headerEnd].key)
     : ['编号', '状态', ...loreScannerAliasFields].includes(rows[headerEnd].key))) headerEnd++;
@@ -9143,12 +9170,17 @@ function w3ReadDossier(raw) {
       direct.push({ ...row, indent });
     }
   }
-  function readRecord(row,endLine){
+  function readRecord(row,endLine,chapter = false){
+    if (chapter) {
+      const text = loreW3ChapterText(row, lines.slice(row.line, endLine - 1));
+      return { ...row, endLine: endLine - 1, text, children: [] };
+    }
     const continuation=lines.slice(row.line,endLine-1).join('\n').trimEnd();
     const children=rows.filter(r=>r.line>row.line&&r.line<endLine&&r.indent>row.indent);
     const childIndent=Math.min(...children.map(c=>c.indent));
     const directChildren=children.filter(c=>c.indent===childIndent);
-    return {...row,endLine:endLine-1,text:[row.value,continuation].filter(Boolean).join('\n').trim(),children:directChildren.map((c,i)=>readRecord(c,directChildren[i+1]?.line??endLine))};
+    const chapters = isBook && row.key === '正文章节';
+    return {...row,endLine:endLine-1,text:[row.value,continuation].filter(Boolean).join('\n').trim(),children:directChildren.map((c,i)=>readRecord(c,directChildren[i+1]?.line??endLine,chapters))};
   }
   const records=Object.create(null),fields=Object.create(null),recordList=[];
   for(const [i,r] of direct.entries()){
@@ -19592,7 +19624,7 @@ function parseBookEntries(rows) {
       regions: bookCatalogTerms(fields['出现大区']), subRegions: bookCatalogTerms(fields['出现子区']),
       places: bookCatalogTerms(fields['出现城市/区域']), biomes: bookCatalogTerms(fields['出现地貌']),
       geoScope: poolAdmParseGeo(fields, getEffectiveGeo()),
-      chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.value })),
+      chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.text })),
       readingGain: fields['阅读收获'] ?? '',
       ...illustrations,
       directMentionOnly: infoTier === '失传',
@@ -19802,7 +19834,10 @@ function bookPoolWrapPassive(lines) {
   const readRule = lines.some(line => line.startsWith(bookPoolReadablePrefix))
     ? bookPoolReadRule('书名', `仅限标有${bookPoolReadablePrefix}的书，`)
     : '';
-  return ['<world_books>', '仅谈资/参考，未辨明只写外观，非已获取。', ...lines, readRule, '</world_books>'].filter(Boolean).join('\n');
+  const scope = lines.some(line => line.includes('\n已持有｜章节正文'))
+    ? '仅标明已持有者可按持有处理；其余仅供参考，未辨明只写外观。'
+    : '仅谈资/参考，未辨明只写外观，非已获取。';
+  return ['<world_books>', scope, ...lines, readRule, '</world_books>'].filter(Boolean).join('\n');
 }
 
 function bookPoolIsLostTome(entry) {
@@ -19855,6 +19890,45 @@ function bookPoolChapterTitlesLine(entry, scalar = v => String(v ?? '')) {
   return titles.join('｜');
 }
 
+// The independent shop slot is not charged to VGL. Bound only its new chapter payload.
+const BOOK_POOL_SHOP_CHAPTER_TOKENS = 1200;
+function bookPoolChapterProse(entry, fits, scalar = v => v, userText = '') {
+  if (bookCatalogContentMode(entry) !== 'fixed_canon') return '';
+  const rows = [];
+  for (const ch of entry.chapters) {
+    const title = scalar(String(ch?.title || '').trim());
+    const text = String(ch?.text || '').trimEnd();
+    // Validate without flattening the original paragraphs; allow Markdown quote markers, not host tags/macros.
+    if (!title || !text || /<|\{\{|&(?:lt|#0*60|#x0*3c);/i.test(title + text)
+        || !scalar(text.replace(/^[ \t]*>+\s?/gm, ''))) continue;
+    rows.push(`${title}：${text}`);
+  }
+  if (!rows.length) return '';
+  const format = (text, partial) => `章节正文（${partial ? '节选；' : ''}实读时以所给原文为准，勿篡改、续编或伪造引句）：\n${text}`;
+  const full = format(rows.join('\n'), rows.length !== entry.chapters.length);
+  if (fits(full)) return full;
+
+  // A named chapter should not become unreachable just because the entire volume cannot fit.
+  const requested = rows.findIndex(row => userText.includes(row.slice(0, row.indexOf('：'))));
+  if (requested > 0) rows.splice(0, requested);
+  // Prefer complete chapters. Only split a chapter when even the first one cannot fit.
+  let excerpt = '';
+  for (const row of rows) {
+    const next = excerpt ? `${excerpt}\n${row}` : row;
+    if (!fits(format(next, true))) break;
+    excerpt = next;
+  }
+  if (excerpt) return format(excerpt, true);
+  const glyphs = Array.from(rows[0]);
+  let low = 0, high = glyphs.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(format(glyphs.slice(0, mid).join('') + '…', true))) low = mid;
+    else high = mid - 1;
+  }
+  return low > glyphs.indexOf('：') + 1 ? format(glyphs.slice(0, low).join('').trimEnd() + '…', true) : '';
+}
+
 function bookPoolFormatReadingGainLine(entry, alreadyRead = false, scalar = v => String(v ?? '')) {
   if (!bookCatalogHasReadingGain(entry)) return '';
   const gain = scalar(String(entry.readingGain || '').replace(/\s+/g, ' ').trim());
@@ -19870,16 +19944,16 @@ function bookPoolReadApplied(entry, journalState) {
   return Boolean(applied && entryLegacyKeys(entry).some(id => Object.hasOwn(applied, id) && applied[id]));
 }
 
-function bookPoolIsEntryOwned(entry, { journalState, inventoryItems } = {}) {
-  if (!entry || !entry.id) return false;
-  if (journalState && entryLegacyKeys(entry).some(id =>
-    (Object.hasOwn(journalState.acquired || {}, id) && journalState.acquired[id])
-    || (Object.hasOwn(journalState.unlocked || {}, id) && journalState.unlocked[id])
-    || (Array.isArray(journalState.seen) && journalState.seen.includes(id))
-  )) {
-    return true;
-  }
-  return matchAcquiredLoreEntries(inventoryItems, [entry], { domain: 'book' }).length > 0;
+function bookPoolOwnership(entry, journalState, inventoryItems, inventoryBookIds) {
+  // Production inventory has already been disambiguated across the full catalog, not just this hit.
+  const inventory = Array.isArray(inventoryBookIds) ? inventoryBookIds.includes(entry.id)
+    : matchAcquiredLoreEntries(inventoryItems, [entry], { domain: 'book' }).length > 0;
+  const keys = entryLegacyKeys(entry);
+  const acquired = inventory || keys.some(id => Object.hasOwn(journalState?.acquired || {}, id) && journalState.acquired[id]);
+  // Legacy discovery flags retain their existing gain/read semantics but cannot alone authorize prose.
+  const owned = acquired || keys.some(id => (Object.hasOwn(journalState?.unlocked || {}, id) && journalState.unlocked[id])
+    || (Array.isArray(journalState?.seen) && journalState.seen.includes(id)));
+  return { acquired, owned };
 }
 
 function bookPoolHasDirectTermMention(rawText, entry) {
@@ -19969,7 +20043,10 @@ function bookPoolFindEntry(catalog, intent) {
   return null;
 }
 
-function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?? ''), calendarState, journalState, inventoryItems } = {}) {
+function bookPoolRenderWake(hit, {
+  site, occultEnabled, scalar = v => String(v ?? ''), calendarState, journalState,
+  inventoryItems, inventoryBookIds, fitsPassive, userText
+} = {}) {
   const { entry, rank } = hit;
   const name = scalar(entry.name);
   const rawPublic = String(entry.publicSummary ?? '').split('；')[0].trim();
@@ -19997,21 +20074,30 @@ function bookPoolRenderWake(hit, { site, occultEnabled, scalar = v => String(v ?
       : '限令：当前不在该书流通或可偶遇范围，不得虚构当地售卖或实物偶遇。')
     : '';
   const contentMode = bookCatalogContentMode(entry);
-  const chapterLine = contentMode === 'fixed_canon' ? bookPoolChapterTitlesLine(entry, scalar) : '';
-  const isOwned = bookPoolIsEntryOwned(entry, { journalState, inventoryItems });
+  const { acquired, owned } = bookPoolOwnership(entry, journalState, inventoryItems, inventoryBookIds);
   const alreadyRead = bookPoolReadApplied(entry, journalState);
-  const gainLine = isOwned ? bookPoolFormatReadingGainLine(entry, alreadyRead, scalar) : '';
-  // Keep the marker on the rendered card: budget trials and final wrapping see the same authorized subset.
-  const readable = !rank.referenceOnly || isOwned;
-  return [
+  const gainLine = owned ? bookPoolFormatReadingGainLine(entry, alreadyRead, scalar) : '';
+  const readable = !rank.referenceOnly || owned;
+  const render = (chapters, compact = false) => [
     `${readable ? bookPoolReadablePrefix : ''}【书籍｜${name}】${scalar(entry.category)}｜${scalar(entry.infoTier)}${issueBrief ? `｜${scalar(issueBrief)}` : ''}`,
     restriction,
-    binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）${binding.appearance ? `｜${scalar(binding.appearance)}` : ''}`,
-    `核心定义：${summary}`,
-    chapterLine && `章节目录（禁现编卷章正文或伪造引句）：${chapterLine}`,
+    !compact && binding && `装帧：${scalar(binding.name)}（${scalar(binding.quality)}）${binding.appearance ? `｜${scalar(binding.appearance)}` : ''}`,
+    !compact && `核心定义：${summary}`,
+    chapters,
     gainLine,
     note && `性质与神秘学定性：${note}`
   ].filter(Boolean).join('\n');
+  if (acquired && contentMode === 'fixed_canon') {
+    // Prefer the original metadata, then trade binding/summary for actual text before excerpting.
+    const fits = block => !fitsPassive || fitsPassive(render(`已持有｜${block}`, true));
+    const prose = bookPoolChapterProse(entry, fits, scalar, userText);
+    if (prose) {
+      const full = render(`已持有｜${prose}`);
+      return !fitsPassive || fitsPassive(full) ? full : render(`已持有｜${prose}`, true);
+    }
+  }
+  const titles = bookPoolChapterTitlesLine(entry, scalar);
+  return render(titles && `章节目录（禁现编卷章正文或伪造引句）：${titles}`);
 }
 
 function bookPoolRenderShopCatalog({ items = [], site, calendarState } = {}) {
@@ -20086,7 +20172,10 @@ function bookPoolComposeShopIntentResult({
 
   if (!blocked) {
     const contentMode = bookCatalogContentMode(entry);
-    if (contentMode === 'fixed_canon') {
+    const prose = (mode === 'buy' || mode === 'pickup')
+      && bookPoolChapterProse(entry, block => estimateTextTokens(block) <= BOOK_POOL_SHOP_CHAPTER_TOKENS);
+    if (prose) lines.push(prose);
+    else if (contentMode === 'fixed_canon') {
       const chapterLine = bookPoolChapterTitlesLine(entry);
       if (chapterLine) lines.push(`章节目录（仅作翻阅锚点）：${chapterLine}`);
     }
@@ -20100,7 +20189,7 @@ function bookPoolComposeShopIntentResult({
     }
     const action = mode === 'pickup' ? '承接拾取、检视'
       : mode === 'latest' ? '询新刊、购阅' : periodical ? '进店购阅' : '进店询价、翻看';
-    const boundary = contentMode === 'fixed_canon'
+    const boundary = prose ? '仅在实际购入或翻阅后引用所给内容' : contentMode === 'fixed_canon'
       ? '仅写装帧、表层主旨与卷名，禁编卷章情节或伪造引句'
       : periodical ? '可结合当地当日时事现编本期报道' : '仅写外观与表层内容';
     lines.push(`叙事引导：${action}；${boundary}，勿提前剧透暗线。`, bookPoolReadRule(entry.name));
@@ -20698,6 +20787,7 @@ function bookPoolEvaluateDomain({ catalog, poolPolicy, snapshot, envView, turnCt
     ...shop,
     shopOccupiedIds,
     activeIntent: resolved.effectiveActiveIntent,
+    inventoryBookIds: inventoryMatched.map(entry => entry.id),
     ownedIds,
     localWakeEligibleIds,
     handedWokenIds: resolved.handedWokenIds,
@@ -21700,7 +21790,12 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected, true) : projected;
     const nextAnchor = passiveAnchor || Boolean(card.occultRelevant);
     const slotId = policy.renderer === 'monster' && policy.receiptSlot === 'creature' ? 'material' : policy.receiptSlot;
+    // Price optional detail against the same assembled slots (including shared footers) as final admission.
+    const fitsPassive = text => passiveCost({ passive: [...passive, routed(text, slotId)], resources: resourceLines }, nextAnchor) <= passiveBudget;
     const body = policy.renderPassive ? policy.renderPassive(hit, {
+      fitsPassive,
+      userText: current.userText,
+      inventoryBookIds: window.inventoryBookIds,
       site: window.site,
       occultEnabled,
       scalar: w3Scalar,
@@ -21710,7 +21805,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     }) : w3CardLines(card);
     if (!body) { block('无有效正文描述'); continue; }
     const line = routed(body, slotId);
-    if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }
+    if (!fitsPassive(body)) { block('Token预算截断'); continue; }
     deliver?.(hit.entry, card.ref, 'green_light', reason, line.text ?? line, slotId);
     passive.push(line); passiveAnchor = nextAnchor; used.add(card.key); charge(card.ref); greenLightKeys.push(card.key);
     receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId});
@@ -27130,6 +27225,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
         occultEnabled:occultEnabled,wakeMessages:turnCtx.wakeMessages,
         bookJournalState: bookId ? journals[bookId]?.state || null : null,
+        inventoryBookIds: bookOut?.inventoryBookIds,
         inventoryItems: Array.isArray(turnCtx.statData?.inventoryItems) ? turnCtx.statData.inventoryItems : [],
         userText: currentVisible,
         previousAssistantText:previousVisible,

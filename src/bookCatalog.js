@@ -114,7 +114,7 @@ function parseBookEntries(rows) {
       regions: bookCatalogTerms(fields['出现大区']), subRegions: bookCatalogTerms(fields['出现子区']),
       places: bookCatalogTerms(fields['出现城市/区域']), biomes: bookCatalogTerms(fields['出现地貌']),
       geoScope: poolAdmParseGeo(fields, getEffectiveGeo()),
-      chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.value })),
+      chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.text })),
       readingGain: fields['阅读收获'] ?? '',
       ...illustrations,
       directMentionOnly: infoTier === '失传',

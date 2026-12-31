@@ -287,6 +287,30 @@ function isAstariaExtensionSubpackTitle(title) {
   return loreAstariaSubpackRe.test(worldbookDlcTitle(title));
 }
 
+// Chapter bodies are prose leaves, not nested W3 mappings. Only fold ordinary prose in > blocks.
+function loreW3ChapterText(row, lines) {
+  const block = row.value === '|' || row.value === '>';
+  const body = lines.map(line => line.replace(/^[ \t]+/u, s => s.replace(/\t/g, '  ')).trimEnd());
+  let common = Infinity;
+  for (const line of body) {
+    if (line) common = Math.min(common, line.search(/\S/u));
+  }
+  const parts = block || !row.value ? [] : [row.value];
+  const structured = /^(?:\s|>|[-*+]\s|\d+[.)]\s|#|```)/u;
+  let previous = '';
+  for (const raw of body) {
+    const line = raw.slice(common);
+    if (!parts.length && !line) continue;
+    if (row.value === '>' && previous && line && !structured.test(previous) && !structured.test(line)) {
+      parts[parts.length - 1] += ` ${line}`;
+    } else {
+      parts.push(line);
+    }
+    previous = line;
+  }
+  return parts.join('\n').trimEnd();
+}
+
 function w3ReadDossier(raw) {
   const original=String(raw?.content??raw??'');
   const cacheKey = loreW3DossierCacheKey(raw);
@@ -311,6 +335,9 @@ function w3ReadDossier(raw) {
     || (loreWorkshopWrapperRe.test(title) && worldbookHasManagedKey(raw));
   const isBook = parseWorldExpansionTitle(title)?.kind === '书籍' || title.startsWith('[DLC][书籍]')
     || (bookFallback && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
+  if (isBook && body.includes('\t')) {
+    for (const row of rows) row.indent = lines[row.line - 1].slice(0, row.indent).replace(/\t/g, '  ').length;
+  }
   let headerEnd = 0;
   while (rows[headerEnd]?.indent === 0 && (isBook ? loreW3BookHeaderKeys.has(rows[headerEnd].key)
     : ['编号', '状态', ...loreScannerAliasFields].includes(rows[headerEnd].key))) headerEnd++;
@@ -369,12 +396,17 @@ function w3ReadDossier(raw) {
       direct.push({ ...row, indent });
     }
   }
-  function readRecord(row,endLine){
+  function readRecord(row,endLine,chapter = false){
+    if (chapter) {
+      const text = loreW3ChapterText(row, lines.slice(row.line, endLine - 1));
+      return { ...row, endLine: endLine - 1, text, children: [] };
+    }
     const continuation=lines.slice(row.line,endLine-1).join('\n').trimEnd();
     const children=rows.filter(r=>r.line>row.line&&r.line<endLine&&r.indent>row.indent);
     const childIndent=Math.min(...children.map(c=>c.indent));
     const directChildren=children.filter(c=>c.indent===childIndent);
-    return {...row,endLine:endLine-1,text:[row.value,continuation].filter(Boolean).join('\n').trim(),children:directChildren.map((c,i)=>readRecord(c,directChildren[i+1]?.line??endLine))};
+    const chapters = isBook && row.key === '正文章节';
+    return {...row,endLine:endLine-1,text:[row.value,continuation].filter(Boolean).join('\n').trim(),children:directChildren.map((c,i)=>readRecord(c,directChildren[i+1]?.line??endLine,chapters))};
   }
   const records=Object.create(null),fields=Object.create(null),recordList=[];
   for(const [i,r] of direct.entries()){
