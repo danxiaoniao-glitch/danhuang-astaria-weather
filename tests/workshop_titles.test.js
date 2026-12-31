@@ -97,3 +97,99 @@ test('manifest selection respects the domain prefix and trims workshop tags and 
   assert.deepEqual(domain.worldbook.parseEntries(entries).map(row => row.name), ['青叶']);
   assert.equal(readDomainManifests([definition({ ...manifest, entryPrefix: '[DLC][草' })]).size, 0);
 });
+
+const atlas = { id: 'custom_atlas', label: '航志', entryPrefix: '[DLC][航志]', fields: [] };
+const atlasDefinition = (name, changes = {}) => ({ ...definition(atlas), uid: 47, disable: true, name, ...changes });
+const atlasNames = (names, entryPrefix = atlas.entryPrefix) => createManifestDomain({ ...atlas, entryPrefix })
+  .worldbook.parseEntries(names.map(name => ({ name, content: '外观: 蓝色' }))).map(e => e.name);
+const reserved = '天气 天象 气象 灾厄 现象 物候 材料 魔物 生物 生灵 伴生 植物 书籍 神秘学 总集 地理 事件 世界'.split(' ');
+const bait = ['参考 [DLC]', '说明：引用 [DLC][天气][生之雨] 与 [DLC]', '[WS]\n[DLC]', '[WS] 参考 [DLC]',
+  '[DLC][其他][说明] 引用 [DLC]', '[DLC][天气][说明] 引用 [DLC]', '[DLC][工坊包][DLC]',
+  '[DLC][玩法机制]\n', '[DLC][书坊]\u2028', '[DLC][　]', '[WS][dlc]', '[ＤＬＣ]', ...reserved.map(s => `[DLC][${s}]`)];
+
+test('manifest definitions accept workshop categories and nonzero UID without entering built-in routes', () => {
+  const { parseWorldExpansionTitle, isStructuredWorldbookTitle } = require('../src/catalog/worldbookTitleCatalog');
+  for (const kind of ['图鉴定义', '系统定义']) {
+    for (const group of ['', '[玩法机制]', '[扩展]', '[拓展]', '[某工坊大分类]']) {
+      const base = `[${kind}][航志]`;
+      const title = `[DLC]${group}${base}`;
+      if (group !== '[某工坊大分类]') assert.equal(worldbookDlcTitle(title), `[DLC]${base}`);
+      for (const name of [title, `[WS]${title} v1.0`, `[WS]　[DLC] ${group}\t[${kind}]　[ 航志 ]`]) {
+        const row = atlasDefinition(name), warnings = [];
+        assert.equal(readDomainManifests([row], warnings).get(atlas.id)?.label, '航志', name);
+        assert.deepEqual(warnings, []);
+        assert.equal(parseWorldExpansionTitle(name), null);
+        assert.equal(isStructuredWorldbookTitle(name), true);
+        assert.equal(classifyWorldbookEntry(row), null);
+      }
+    }
+  }
+});
+
+test('manifest title must be contiguous, non-nested and named; ignored markers warn once, bridges never warn', () => {
+  for (const name of [...bait.map(s => `${s}[图鉴定义][航志]`), '[DLC][图鉴定义]', '[DLC][材料][图鉴定义]',
+    '[DLC][系统定义][　]', '[DLC][系统定义][航志', '[DLC][其他][说明 引用 [DLC][图鉴定义][航志]]']) {
+    const warnings = [];
+    assert.equal(readDomainManifests([atlasDefinition(name, { _world: '书' })], warnings).size, 0, name);
+    assert.deepEqual(warnings, [{ code: 'IGNORED_DOMAIN_MANIFEST_TITLE', source: '书', uid: 47, severity: 'warning' }], name);
+  }
+  const warnings = [];
+  readDomainManifests([atlasDefinition('[DLC][天气][前端同步注入]'), atlasDefinition('引用', { world: '阿斯塔利亚同步' }),
+    { name: '说明', content: '<%# astaria-domain-manifest:v10 %>' }], warnings);
+  assert.deepEqual(warnings, []);
+});
+
+test('manifest entry matching consumes only the matched bracket path and requires a real name', () => {
+  for (const group of ['', '[某工坊大分类]', '[玩法机制]', '[扩展]', '[拓展]']) {
+    for (const start of ['[DLC]', '[WS] [DLC]']) {
+      const title = `${start}${group}[航志][潮刻秘册] v1.0`;
+      assert.deepEqual(atlasNames([title]), ['潮刻秘册'], title);
+      assert.deepEqual(atlasNames([title], `[DLC]${group}[航志]`), ['潮刻秘册'], title);
+    }
+  }
+  assert.deepEqual(atlasNames(['[WS]　[DLC] [书坊]\t[ 航志 ]　[ 潮刻秘册 ] V1.0'], '[DLC]　[航志]'), ['潮刻秘册']);
+  assert.deepEqual(atlasNames(['[DLC][书坊][甲][航志][乙]'], '[DLC][书坊][航志]'), []);
+  assert.deepEqual(atlasNames([...bait.map(s => `${s}[航志][潮刻秘册]`), '[DLC][其他][说明 引用 [DLC][航志][潮刻秘册]]',
+    '[DLC][航志]', '[DLC][航志] v1.0', '[DLC][航志][]', '[DLC][航志][ ]', '[DLC][航志] 引用 [DLC][航志][甲]',
+    '[DLC][航志][图鉴定义][潮刻秘册]', '[DLC][图鉴定义][航志][潮刻秘册]', '[DLC][系统定义][航志][潮刻秘册]']), []);
+  assert.deepEqual(atlasNames(['[DLC][天气][其他][乙]', '[DLC][材料][说明] 引用 [DLC][其他][X]', '[DLC][其他][说明] 引用 [DLC][其他][X]'], '[DLC][其他]'), []);
+  assert.deepEqual(atlasNames(['[DLC][材料][魔物] 诱饵'], '[DLC][魔物]'), []);
+  assert.deepEqual(atlasNames(['[DLC][图鉴定义][航志]'], '[DLC][图鉴定义]'), []);
+  assert.deepEqual(atlasNames(['[DLC][书坊][世界拓展-航志][甲]', '[世界扩展：航志]乙 v1.0']), ['甲','乙']);
+  assert.deepEqual(atlasNames(['[世界扩展：航志][乙]'], '[世界拓展-航志]'), ['乙']);
+});
+
+test('manifest invalid blocks and invalid prefixes warn; reserved layers cannot opt into cross-book ingestion', () => {
+  const validName = '[DLC][图鉴定义][航志]';
+  const invalid = [{ fields: [{ key: 'x', type: 'bad' }] }, { id: 'bad' }, { label: ' ' },
+    ...['[DLC][航志', '[DLC][ ]', '[DLC][航志] x', '[DLC][DLC][航志]', '[DLC][图鉴定义]', '[DLC][书坊][系统定义]',
+      '[世界拓展-天气]', '[世界拓展-总集]', '[世界拓展- ]'].map(entryPrefix => ({ entryPrefix }))];
+  for (const content of ['<%# astaria-domain-manifest:v1 { %>', ...invalid.map(opts => definition({ ...atlas, ...opts }).content)]) {
+    const warnings = [];
+    assert.equal(readDomainManifests([atlasDefinition(validName, { content, world: '书' })], warnings).size, 0);
+    assert.deepEqual(warnings, [{ code: 'INVALID_DOMAIN_MANIFEST', source: '书', uid: 47, severity: 'warning' }], content);
+  }
+  for (const group of [...reserved, '玩法机制', '拓展', '扩展', '书坊']) {
+    const entryPrefix = `[DLC][书坊][${group}]`;
+    const m = readDomainManifests([definition({ ...atlas, entryPrefix, allowCrossBookEntries: true })]).get(atlas.id);
+    assert.equal(m.allowCrossBookEntries, group === '书坊', group);
+    const rows = ['', '异书'].map((world,i) => ({ name: `${entryPrefix}[卷${i}]`, world }));
+    assert.deepEqual(createManifestDomain(m).worldbook.parseEntries(rows).map(e => e.name), group === '书坊' ? ['卷0','卷1'] : ['卷0']);
+  }
+});
+
+test('custom expansion labels preserve dossier names but cannot bypass the workshop boundary through references', () => {
+  const parse = createManifestDomain(atlas).worldbook.parseEntries;
+  const withDossier = name => ({ name, content: '真名: 初潮' });
+  for (const name of ['[世界拓展-航志]', '[WS][世界扩展：航志]', '[DLC][秋集][<关系][世界拓展-航志][占位](作者)']) {
+    assert.deepEqual(parse([withDossier(name)]).map(e => e.name), ['初潮'], name);
+  }
+  for (const name of ['[DLC][航志]', '[DLC][材料][航志]', '[DLC][书坊][天气][世界拓展-航志][乙]',
+    '参考 [世界拓展-航志][诱饵]', '[DLC][说明] 引用 [世界拓展-航志][诱饵]', '[DLC][书坊][DLC][世界拓展-航志][乙]']) {
+    assert.deepEqual(parse([withDossier(name)]), [], name);
+  }
+  const warnings = [];
+  const row = definition(atlas);
+  readDomainManifests([row, { ...row, uid: 1, disable: true, content: definition({ ...atlas, label: '乙' }).content }], warnings);
+  assert.deepEqual(warnings.map(w => w.code), ['UNMANAGED_DOMAIN_MANIFEST', 'DUPLICATE_DOMAIN_MANIFEST']);
+});

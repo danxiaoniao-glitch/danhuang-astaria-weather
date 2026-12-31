@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.5-player-3ddd5d53';
+  const ASTARIA_BUILD_TOKEN = '2.2.5-player-8a7f86b2';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -1205,8 +1205,9 @@ const match= WORLDBOOK_FIRST_LINE_PACK_RE.exec(firstLine);
 if (!match) return null;
 return firstLine.replace(/^(?:\/\/|#)[ \t]*/u,'').trim();
 }
-function worldbookDlcTitle(title){
+function worldbookDlcTitle(title,{preserveCategory= false}={}){
 const stripped= String(title|| '').trim().replace(/^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[DLC\])/u,'');
+if (preserveCategory) return stripped;
 const catMatch= WORLDBOOK_WORKSHOP_CATEGORY_RE.exec(stripped);
 if (!catMatch) return stripped;
 const category= catMatch[1];
@@ -1221,8 +1222,8 @@ if (/^七曜星辰与群星司职总则(?:\s*v?\d+\.\d+\.\d+)?$/iu.test(rest)) r
 if (/^\[(?:随机灾厄调度器|交融天象论)(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/iu.test(rest)) return `[DLC][灾厄]${rest}`;
 if (/^(?:随机灾厄调度器|交融天象论)(?:\s*v?\d+\.\d+\.\d+)?$/iu.test(rest)) return `[DLC][灾厄][${rest}]`;
 if (category=== '玩法机制'){
-if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|地理|世界|事件|扩展|拓展)\]/u.test(rest)) return `[DLC]${rest}`;
-} else if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义)\]/u.test(rest)){
+if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义|地理|世界|事件|扩展|拓展)\]/u.test(rest)) return `[DLC]${rest}`;
+} else if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义)\]/u.test(rest)){
 return `[DLC]${rest}`;
 }
 if (/^\[(天象|生物)\](\[[^\]]+\].*)$/u.test(rest)){
@@ -17874,38 +17875,84 @@ return{...rest,enabledSignals,dependsOnDomains,...(layout&& typeof layout==='obj
 function authoringReadCustomRule(content){
 return mergeAstariaRules(readAstariaRuleBlock(content,'rules'),readAstariaRuleBlock(content,'custom-rules'));
 }
-const authoringIsManifestTitle= title=> /^\[DLC\]\[(?:系统定义|图鉴定义)\]\[/u.test(worldbookDlcTitle(title));
-function authoringTitleName(title,entryPrefix){
-const suffix= title.replace(/\s*v?\d+(?:\.\d+)+$/i,'').trim();
-if (entryPrefix&& suffix.startsWith(entryPrefix)){
-return suffix.slice(entryPrefix.length).trim().replace(/^\[([^\]]+)\]$/,'$1');
+const authoringDefinitionTags= new Set(['系统定义','图鉴定义']);
+const authoringReservedTags= new Set(['天气','天象','灾厄','气象','现象','物候','生物','生灵','伴生','魔物','植物',
+'材料','书籍','神秘学','总集','地理','世界','事件',...authoringDefinitionTags]);
+const authoringWorkshopTags= new Set(['扩展','拓展','玩法机制']);
+function authoringTitleSegments(text,isPrefix= false){
+if (!text|| /[\r\n\v\f\u2028\u2029]|\[[\t\p{Zs}]*\]/u.test(text)) return null;
+const title= isPrefix? text.trim():worldbookDlcTitle(text,{preserveCategory:true});
+const rooted= title.startsWith('[DLC]');
+const token= /[\t\p{Zs}]*\[([^\[\]]+)\]/uy;
+const parts= [];
+let end= rooted? '[DLC]'.length:0;
+while (end < title.length){
+token.lastIndex= end;
+const match= token.exec(title);
+if (!match) break;
+const part= match[1].trim();
+if (!part|| /^DLC$/i.test(part)) return null;
+parts.push(part);
+end= token.lastIndex;
 }
-return suffix.match(/\[([^\]]+)\]$/)?.[1];
+if (!parts.length||(isPrefix? end !== title.length:/[\[\]]/u.test(title.slice(end)))) return null;
+return{parts,dlc:rooted? parts:null};
 }
-function authoringValidPrefix(prefix){
+function authoringIsManifestTitle(parts){
+if (!parts) return false;
+const index= parts.findIndex(part=> authoringReservedTags.has(part));
+return index >= 0&& authoringDefinitionTags.has(parts[index])&& index + 1 < parts.length;
+}
+function authoringManifestPrefix(prefix){
+if (typeof prefix !== 'string') return null;
+const parts= authoringTitleSegments(prefix,true)?.dlc;
+if (parts&& !parts.some(part=> authoringDefinitionTags.has(part))){
+return{parts,dedicated:!parts.some(part=> authoringReservedTags.has(part)|| authoringWorkshopTags.has(part))};
+}
 const expansion= parseWorldExpansionTitle(prefix);
-return /^\[DLC\](?:\[[^\[\]\r\n]+\])+$/u.test(prefix)|| Boolean(expansion&& !expansion.domain&& !expansion.isPack&& expansion.prefix=== prefix);
+if (!expansion?.label|| expansion.domain|| expansion.isPack|| expansion.prefix !== prefix) return null;
+return{label:expansion.label,dedicated:!authoringReservedTags.has(expansion.label)&& !authoringWorkshopTags.has(expansion.label)};
 }
-function authoringPrefixMatches(title,prefix){
+function authoringTitleName(title,prefix){
+const tokens= authoringTitleSegments(title);
+if (!prefix|| !tokens|| tokens.parts.some(part=> authoringDefinitionTags.has(part))) return null;
 const expansion= parseWorldExpansionTitle(title);
-if (!expansion) return title.startsWith(prefix);
-return !expansion.domain&& !expansion.isPack&&(prefix=== `[DLC][${expansion.label}]`|| parseWorldExpansionTitle(prefix)?.label=== expansion.label);
+if (expansion){
+const label= prefix.label||(prefix.parts.length=== 1&& prefix.parts[0]);
+if (expansion.domain|| expansion.isPack|| expansion.label !== label) return null;
+const index= tokens.parts.indexOf(expansion.prefix.slice(1,-1));
+if (index < 0|| tokens.parts.slice(0,index).some(part=> authoringReservedTags.has(part))) return null;
+return expansion.name;
+}
+const parts= tokens.dlc,path= prefix.parts;
+if (!parts|| !path) return null;
+for (let i= 0;i + path.length < parts.length;i++){
+if (path.every((part,j)=> part=== parts[i + j])) return parts[i + path.length];
+if (authoringReservedTags.has(parts[i])) break;
+}
+return null;
 }
 function readDomainManifests(rows,warnings= []){
 const defs= new Map(),counts= new Map();
 for (const row of rows){
-if (!authoringIsManifestTitle(readWorldbookRowTitle(row))|| isBridgeEntry(row)
-|| !/<%#\s*astaria-domain-manifest:v1\b/.test(row.content|| '')) continue;
+if (!/<%#\s*astaria-domain-manifest:v1\b/.test(row?.content|| '')|| isBridgeEntry(row)) continue;
 const book= row._world|| row.world|| row.book|| '';
 const warn= code=> warnings.push({code,source:book,uid:row.uid,severity:'warning'});
-if (!row.disable&& row.enabled !== false&& !worldbookHasManagedKey(row)) warn('UNMANAGED_DOMAIN_MANIFEST');
+if (!authoringIsManifestTitle(authoringTitleSegments(readWorldbookRowTitle(row))?.dlc)){
+warn('IGNORED_DOMAIN_MANIFEST_TITLE');
+continue;
+}
 const m= readAstariaRuleBlock(row.content,'domain-manifest');
-if (!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)|| typeof m.label !== 'string'|| !m.label.trim()
-|| typeof m.entryPrefix !== 'string'|| !authoringValidPrefix(m.entryPrefix)
+const prefix= authoringManifestPrefix(m.entryPrefix);
+if (typeof m.id !== 'string'|| !/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)|| typeof m.label !== 'string'|| !m.label.trim()|| !prefix
 || !Array.isArray(m.fields)|| m.fields.length > 16|| m.fields.some(f=> !f|| typeof f.key !== 'string'
-|| !f.key.trim()|| ['__proto__','constructor','prototype'].includes(f.key)|| !['text','textarea','select','number','tags'].includes(f.type))) continue;
+|| !f.key.trim()|| ['__proto__','constructor','prototype'].includes(f.key)|| !['text','textarea','select','number','tags'].includes(f.type))){
+warn('INVALID_DOMAIN_MANIFEST');
+continue;
+}
+if (!row.disable&& row.enabled !== false&& !worldbookHasManagedKey(row)) warn('UNMANAGED_DOMAIN_MANIFEST');
 const{styleCss,html,...data}= m;
-const dedicated= !/^\[DLC\]\[(?:天气|天象|灾厄|气象|现象|物候|生物|生灵|伴生|魔物|植物|材料|书籍|神秘学|系统定义|图鉴定义|总集|扩展|拓展|玩法机制)\]/u.test(m.entryPrefix);
+const{dedicated}= prefix;
 const spec= authoringManifestSpec({...data,book,allowCrossBookEntries:dedicated&& m.allowCrossBookEntries=== true,
 mode:m.mode=== 'codex_only'? 'codex_only':'sampled'});
 if (defs.has(m.id)){
@@ -17922,16 +17969,16 @@ return defs;
 }
 function createManifestDomain(manifest){
 const m=authoringManifestSpec(manifest);
+const prefix= authoringManifestPrefix(m.entryPrefix);
 const parseEntries= rows=>{
 const entries= new Map();
 for (const r of expandWorldbookPackRows(rows)){
-const title= worldbookDlcTitle(readWorldbookRowTitle(r));
 const local=(r._world|| r.world|| r.book|| '')===(m.book|| '');
-if ((!local&& !m.allowCrossBookEntries)|| r.disable|| r.enabled=== false|| isBridgeEntry(r)
-|| authoringIsManifestTitle(title)|| !authoringPrefixMatches(title,m.entryPrefix)) continue;
-const expansion= parseWorldExpansionTitle(title);
+if ((!local&& !m.allowCrossBookEntries)|| r.disable|| r.enabled=== false|| isBridgeEntry(r)) continue;
+const titleName= authoringTitleName(readWorldbookRowTitle(r),prefix);
+if (titleName== null) continue;
 const dossier= w3ReadDossier(r);
-const name= dossier.parent|| dossier.fields['真名']|| dossier.fields['名称']|| expansion?.name|| authoringTitleName(title,m.entryPrefix);
+const name= dossier.parent|| dossier.fields['真名']|| dossier.fields['名称']|| titleName;
 if (!name|| ['__proto__','constructor','prototype'].includes(name)||(!local&& entries.has(name))) continue;
 const body= stripWorkshopMeta(stripXsmRuleSectionsForProse(r.content|| '',m.id));
 const prose= readLoreDossier(body,m.id,name);

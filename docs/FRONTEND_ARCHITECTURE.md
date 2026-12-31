@@ -140,7 +140,7 @@
 
 #### 3.2.1 纯世界书声明式图鉴页（`custom_*`）
 
-定义和条目示例见 `ENGINE_REFERENCE.md` §4.2。清单是数据，不是 `registerCodexPage` 的脚本参数，不能提供渲染函数、原始 HTML 或 `styleCss`。无需单独调用 SDK 注册。
+定义和条目示例见 `ENGINE_REFERENCE.md` §4.2。工坊分类匹配与标题诊断由后端完成，页面只消费已注册的域与条目。清单是数据，不是 `registerCodexPage` 的脚本参数，不能提供渲染函数、原始 HTML 或 `styleCss`。无需单独调用 SDK 注册。
 
 - **页面归属**：`codexPageRegistry.syncManifestPages` 按数据修订从 `api.domains.list()` 发现域，由 `codexManifestPageFactory` 读取 `api.authoring.getDomainMeta(id)` 生成页面。`pageSource` 优先级为 `builtin > script > manifest`；保留内置 ID（含 `books`），同 ID 脚本页覆盖期间保留清单页定义，注销脚本后若清单仍在则恢复。清单消失不撤掉脚本页。替换时释放旧页面与页面状态；总控 `disabledCustomPages` 只控制显隐。
 - **耳签与导航**：`order` 默认 70，有限数值限制在 60–98；`iconKey` 只认内置单色图标。可见页数超过 6 时，`splitShellUnit` 使用 `.aw-ear-rail` 滚动轨、当前序号/总数及 `[data-aw-page-step]` 前后循环按钮，支持上下方向键，活动签滚入视野。只有耳签轨允许沿自身轴滚动，书页、抽屉及筛选栏不得横溢。深链打开时重置检索、过滤与临时查看。

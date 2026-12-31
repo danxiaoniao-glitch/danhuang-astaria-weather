@@ -60,8 +60,9 @@ function readWorldbookPackFirstLineHeader(content) {
   return firstLine.replace(/^(?:\/\/|#)[ \t]*/u, '').trim();
 }
 
-function worldbookDlcTitle(title) {
+function worldbookDlcTitle(title, { preserveCategory = false } = {}) {
   const stripped = String(title || '').trim().replace(/^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[DLC\])/u, '');
+  if (preserveCategory) return stripped; // Manifest paths may explicitly include the workshop category.
   const catMatch = WORLDBOOK_WORKSHOP_CATEGORY_RE.exec(stripped);
   if (!catMatch) return stripped;
   const category = catMatch[1];
@@ -76,8 +77,8 @@ function worldbookDlcTitle(title) {
   if (/^\[(?:随机灾厄调度器|交融天象论)(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/iu.test(rest)) return `[DLC][灾厄]${rest}`;
   if (/^(?:随机灾厄调度器|交融天象论)(?:\s*v?\d+\.\d+\.\d+)?$/iu.test(rest)) return `[DLC][灾厄][${rest}]`;
   if (category === '玩法机制') {
-    if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|地理|世界|事件|扩展|拓展)\]/u.test(rest)) return `[DLC]${rest}`;
-  } else if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义)\]/u.test(rest)) {
+    if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义|地理|世界|事件|扩展|拓展)\]/u.test(rest)) return `[DLC]${rest}`;
+  } else if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义)\]/u.test(rest)) {
     return `[DLC]${rest}`;
   }
   if (/^\[(天象|生物)\](\[[^\]]+\].*)$/u.test(rest)) {

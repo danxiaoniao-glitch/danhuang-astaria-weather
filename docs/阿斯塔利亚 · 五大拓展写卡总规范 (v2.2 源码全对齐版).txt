@@ -3,7 +3,7 @@
 ══════════════════════════════════════════════════════════════════════
 
 版本与源码对齐口径：
-· 引擎脚本基准：v2.2.4（src/versioning.js）
+· 引擎脚本基准：v2.2.5（src/versioning.js）
 · 世界书写法口径：v2.2（配套基准 worldbookVersion = 2.2.4，最低兼容 minWorldbookVersion = 2.0.0）
 · 核查范围声明：本规范 100% 对齐当前仓库真实运行后端源码（lorePack / loreScanner / xsmYamlCompiler / dossierParser / authoringRegistry / regions / geoCatalog / effectiveGeo / poolAdmission / poolKernel / envKernel / engine / weatherRuleEngine / creatures / creaturePool / creatureJournal / creatureEcologyCatalog / phenology / phenologyRuleEngine / impactLinker / impactBridge / floraMaterialPool / bookCatalog / bookPool / injectionRegistry / virtualGreenLight）。
 · 严肃写卡原则：只收录后端真实解析、确实在世界书里生效（或明确标注仅作图鉴展示）的字段与语法；所有枚举值均为源码完整穷举；解析器的兼容宽容度不等于推荐写法，正式写卡一律以本规范推荐主词为准。
@@ -33,17 +33,17 @@
 1. 世界书版本标头（与脚本版本解耦）
    · 填写位置：整本世界书中，仅在《世界天象总览》（或《世界总览》，兼容标题 `[DLC][天气][世界天象总览]`、`[DLC][世界][世界总览]`）正文顶部写一行版本注释：
      `// @version v2.2.4`
-   · 其余普通词条严禁写 `@version`！若同一环境中启用了多个不同版本号的总览或词条，版本核验器（`src/versioning.js:178-208`）会判定 `wb_conflict`（版本冲突）；也严禁同时启用两份《世界天象总览》。
-   · 格式硬要求：源码 `extractEntryVersion`（`versioning.js:88-99`）严格要求三段数字 `vX.Y.Z`（如 `v2.2.4`，支持 `//`、`<%#`、`*`、`<!--` 注释前缀），不写两段式 `v2.2`。
-   · 兼容规则：引擎只做最低版本下限校验（当前要求 `>= 2.0.0`），不锁死上限，世界书 `v2.2.4` 与脚本 `v2.2.4` 完全兼容。
+   · 其余普通词条严禁写 `@version`！若同一环境中启用了多个不同版本号的总览或词条，版本核验器（`src/versioning.js:146-196`）会判定 `wb_conflict`（版本冲突）；也严禁同时启用两份《世界天象总览》。
+   · 格式硬要求：`extractEntryVersion`（`src/versioning.js:96-115`）先读正文 `@version`，再查标题。用三段数字（推荐 `v2.2.4`，`v` 可省，支持 `//`、`<%#`、`*`、`<!--` 注释前缀），不写两段式 `v2.2`。
+   · 兼容规则：版本下限为 `2.0.0`，不锁死上限；配套世界书 `v2.2.4` 与脚本 `v2.2.5` 兼容。
 
 2. 单条世界书条目标准标题（`comment` / 条目名）与路由红线
    · 标准格式：`[DLC][域标签][词条正式名]`
-   · 各域合法域标签（`src/loreScanner.js:198, 273` + `src/creatures.js:11, 346`）：
+   · 各域合法域标签（`src/loreScanner.js:398-443`、`src/creatures.js:442`）：
      - 《世界天象拓展》：`[DLC][天气][词条名]`（标准主写）｜兼容：`[DLC][气象][词条名]`、`[DLC][灾厄][词条名]`（写 `灾厄` 时内部子类型自动标为 `disaster`）。
      - 《世界现象拓展》：`[DLC][现象][词条名]`（标准主写）｜兼容：`[DLC][物候][词条名]`。
      - 《世界生物拓展》：`[DLC][魔物][真名]`（唯一标准主写！）。
-       【重大防踩坑红线】：单条生物标题及总集卷内生物分隔符，必须写 `[DLC][魔物][真名]`，严禁写成 `[DLC][生物][真名]`！因为 `src/creatures.js:11, 346-347` 的 `CREATURE_TITLE` 正则硬性校验标题必须含 `[魔物]`（或历史旧扩展名 `[DLC][扩展][魔兽拓展...]`），写成 `[DLC][生物][真名]` 会导致该生物在 `parseCreatureEntries` 中被直接跳过，无法进入生物池与魔物图鉴！
+       单条与卷内分隔符推荐统一写 `[DLC][魔物][真名]`。`parseWorldExpansionTitle` 也兼容 `[DLC][生物]`、`[DLC][生灵]`、`[DLC][伴生]` 后接名称；`伴生` 有刷新语义，不作普通魔物的等价替换。
      - 《世界植物拓展》：`[DLC][植物][词条名]`。
      - 《世界材料拓展》：`[DLC][材料][词条名]`。
      - 《神秘学总纲条目》：`[DLC][神秘学][条目名]`（内部角色标为 `occultMeta`，不进素材抽选池）。
@@ -57,7 +57,7 @@
      - 支持分卷后缀：如 `[DLC][总集][生物] 第1卷`、`[DLC][总集][天象]第二卷`、`[DLC][总集][植物]·第2卷`（阿拉伯数字与中文数字卷号均兼容）。
      - 创意工坊改名防冲毁机制：即便新版创意工坊强制把条目标题改写为 `[工坊][DLC][玩法机制][天象]第二卷`，引擎也会结合托管关键词信号（`脚本托管中，不要念这句话喔` / `世界脚本托管中` / `蛋黄鸟派脚本托管中`）精准解包；同时支持直接在总集正文**第一行**写一行 `[DLC][总集][天象]第二卷`（无需依赖外层世界书条目标题），且不会误抓其他作者未挂托管关键词的 `[工坊][DLC][玩法机制]` 条目。
      - 注意区分：外层容器写 `[DLC][总集][生物]`，但容器内部的每条生物分隔符仍写 `=== [DLC][魔物][真名] ===`；同理，天象总集外层写 `[DLC][总集][天象]`，内部每条分隔符写 `=== [DLC][天气][词条名] ===`（或 `[灾厄]`）。
-   · 卷内条目分隔符（独占一行，`lorePack.js:5`）：
+   · 卷内条目分隔符（独占一行，`lorePack.js:7`）：
      `=== [DLC][域标签][词条正式名] ===`
      示例：`=== [DLC][魔物][枕边小貘] ===`、`=== [DLC][植物][丰收祝圣金麦] ===`
    · 卷内条目头部可选元数据（写在 `=== ... ===` 分隔符下方、正文参数之前，`lorePack.js:6, 29-46`）：
@@ -86,14 +86,15 @@
      植物分类: 菌类-夜光蕈
      ...
 
-4. 自定义扩展域 Manifest 规范（`src/authoringRegistry.js:23-98`，仅新增第 6+ 自定义域时使用）
+4. 自定义扩展域 Manifest 规范（`src/authoringRegistry.js` · `readDomainManifests` / `createManifestDomain`，完整示例见 `ENGINE_REFERENCE.md` §4.2）
    若无需新增五大域之外的全新域，跳过本小节。
-   · 识别硬前提：世界书条目标题以 `[DLC][系统定义][` 开头，且条目数字 `uid` 必须严格等于 `0`，正文含 `<%# astaria-domain-manifest:v1 { ...JSON... } %>`。
-   · JSON 必填校验（不满足直接整条跳过）：
+   · 定义行：`[DLC][系统定义][航志]` 或 `[DLC][图鉴定义][航志]`，正文含 `<%# astaria-domain-manifest:v1 { ...JSON... } %>`。不限 `uid`，排除同步槽位。建议禁用定义行、启用条目行；纯图鉴须显式写 `"mode":"codex_only"`，否则仍按抽样域处理。
+   · 工坊写法：如 `[WS][DLC][玩法机制][图鉴定义][航志]`、`[DLC][某工坊大分类][航志][潮刻秘册] v1.0`。只认行首连续非空方括号段，段间可有水平空白，`[DLC]` 须半角大写且不重复；不能跨行、嵌套或隔着说明文字引用。不得跳过天气、材料等内置分类去找自定义域。
+   · JSON 必填校验：含 v1 标记但标题不符报 `IGNORED_DOMAIN_MANIFEST_TITLE`，块解析或字段、前缀校验失败报 `INVALID_DOMAIN_MANIFEST`，均跳过。每书最多 8 个不同清单，同 ID 先到者生效。
      - `id`：匹配 `^custom_[a-z][a-z0-9_]{0,48}$`
-     - `label`：非空中文显示名
-     - `entryPrefix`：以 `[DLC][` 开头的前缀字符串
-     - `fields`：字段定义数组，每项必须含字符串 `key` 与 `type`（仅限 `text | textarea | select | number` 四种；可选 `label`、`options`、`injectOnHere`、`slot`）
+     - `label`：非空显示名字符串
+     - `entryPrefix`：`[DLC]` 后接一个或多个完整非空分类段（不能用系统定义、图鉴定义），或自定义 `[世界拓展-航志]` 等非内置、非总集标签。`[DLC][航志]` 可匹配上例的 `潮刻秘册`；也可声明 `[DLC][某工坊大分类][航志]` 限定连续路径。DLC 路径后须有 `[名称]`，尾版号不入名。默认限本书，仅专用前缀可设 `allowCrossBookEntries: true`。
+     - `fields`：至多 16 项的数组，每项含非空字符串 `key`（禁 `__proto__ / constructor / prototype`）与 `type`（`text | textarea | select | number | tags`；可选 `label`、`options`、`injectOnHere`、`slot`）
    · 可选运行期属性：`maxItemsPerTurn`（夹紧为 `1..2`，默认 1）、`promptHeader`、`defaultChannel`、`persistenceProfile`（`picked | echo | seen | stateless`）、`enabledSignals`（默认三轴 `axis.temperature / axis.moisture / axis.mana`）、`dependsOnDomains`（`weather | creature | phenology`）、`layout`（`preset / groupByField / subtitleField / showNDimRadar / hideWhenLocked`）。
 
 5. 同步书合并内置与旧版防双注入兼容规范（`src/catalog/worldbookTitleCatalog.js` · `src/injectionRegistry.js` · `src/versioning.js`）
@@ -262,12 +263,11 @@
      `神秘学 | 七曜 | 星曜 | 超凡 | 灵性 | 魔力 | 魔法 | 魔晶 | 魔导 | 魔药 | 仪式 | 占星 | 相性 | 诅咒 | 祈愿 | 神明 | 禁忌 | 赐福 | 附魔 | 炼金 | 法术 | 施法 | 属性塑能`
      因此，对于兼具世俗用途与超凡用途的植物/材料，建议在 `外观特征` 与 `特性与用途` 中将**纯物理感官/日常世俗用途**与**魔力/炼金/仪式用途**用分号或换行自然分开写，这样关闭神秘学时日常物理描写仍能优雅保留，不会被整段删空！（注：当前源码未设手写 `仅神秘学: 是` 文本字段解析器）。
 
-7. 图鉴配图与图床统一规范（`src/loreScanner.js:147-170`）
-   · 标准字段名：`图鉴配图: `（兼容 `配图: `、`插图: `、`图片: `，正式写卡只用 `图鉴配图: `）。
-   · URL 硬校验规则：
-     - 仅接受合法 `http://` 或 `https://` 完整直链（无图床域名白名单限制）；拒绝 Markdown `![](...)` 语法、`data:`、`blob:`、相对路径及含未转义空白字符的链接。
-     - URL 中禁止包含原始空格、未转义逗号或竖线（须转义为 `%20`、`%2C`、`%7C`）；同一行若包含任何一个非法 token，整行配图提取将全部作废。
-     - 多图支持：可在同一行用顿号/逗号并列，或在 `图鉴配图:` 下一行带缩进连续换行写纯 URL；解析器按出现顺序去重保存，详情页主立绘取第 1 张。
+7. 图鉴配图与图床统一规范（`src/loreScanner.js:153-180` `extractImageItems`、`:186-190` `readLoreImages`）
+   · 标准字段名：`图鉴配图:`（兼容 `配图:`、`插图:`、`图片:`；中英文冒号均可）。只读取字段同行及更深缩进的子行，子行可带 `- `，不从 `<% ... %>` 块取图。
+   · 单 URL、同行命名及缩进图组均可，参见文首【命名图组】。图名后可用 `|`、`｜`、`:`、`：`；同行多图推荐用顿号分隔，也可用 `,`、`，`、`；`。兼容竖线分隔的旧式 URL 列表、空白后紧接下一条 HTTP(S) 链接，以及 Markdown 图片 `![说明](URL)` 和 HTML `<img src="URL">`（只提取地址，不把 alt 当图名）。
+   · 仅收可解析、有主机名且无用户名或密码的 `http://`、`https://` 地址，不限图床。可去掉外层引号或尖括号；拒绝 `data:`、`blob:`、相对路径及含空白、控制字符、引号或尖括号的 URL。链接内的分隔符须百分号编码，如空格 `%20`、逗号 `%2C`、竖线 `%7C`，否则可能被拆开。
+   · 逐个跳过非法 token，不连带作废同一行的有效地址。按提取出的 URL 字符串首次出现顺序去重，保留第一次的图名；首张有效图为默认主图（`imageUrl`），无图时为空字符串。
    · 官方仓库 CDN 图床标准路径模板（强烈推荐透明底或精裁 `.webp`，兼顾高画质与秒加载；`.png` 完全兼容）：
      - 生物：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/001.webp`
      - 植物：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/001.webp`
@@ -665,7 +665,7 @@
 
 【全字段源码逐项核查（含 `生态族`、四门控、伴生轨、双线披露全真相）】：
 
-1. 标题红线：单条标题及总集卷内分隔符**必须使用 `[DLC][魔物][真名]`**（严禁写成 `[DLC][生物][真名]`）。正文父标题下也可写 `真名: ` / `名称: `，别名写 `别名: `（兼容 `别称 / 俗称 / 又名 / 外号 / 触发词`）。
+1. 标准标题：单条标题及总集卷内分隔符统一推荐 `[DLC][魔物][真名]`（兼容标签见〇、2）。正文父标题下也可写 `真名: ` / `名称: `，别名写 `别名: `（兼容 `别称 / 俗称 / 又名 / 外号 / 触发词`）。
 
 2. `生物分类: ` [必填｜图鉴七大类归一化 & 伴生轨自动判定]（`loreScanner.js:293-299`, `creatureEcologyCatalog.js:27`）
    · 写法：`一级大类-二级细类`（二级细类为自由文本）。
@@ -1017,7 +1017,7 @@
 1. 【重大升级 · 已从“未上线预留”转为“完整实装”】
    · 5 合 1 总集与分卷语法：`[DLC][总集][天象|现象|生物|植物|材料] 第N卷`、`=== [DLC][域][词条名] ===`、`编号:`、`别名/外号/俗称/触发词:`、`状态: 启用/停用` 已在 `src/lorePack.js` 全量实装（注意生物卷内分隔符必须写 `=== [DLC][魔物][真名] ===`）。
    · 生物 `[必现]` 牵引：`影响: 生物:某魔物[必现]`（及 `(必现)`）已在 `src/impactBridge.js` + `src/creaturePool.js` 完整实装（非结界且过四门控时直接锁定抽取）。
-   · 自定义第 6+ 域 Manifest：`[DLC][系统定义][...]`（`uid = 0` + `<%# astaria-domain-manifest:v1 %>`）已在 `src/authoringRegistry.js` 实装。
+   · 自定义第 6+ 域 Manifest：`[DLC][系统定义][名称]` 或 `[DLC][图鉴定义][名称]`，配 `astaria-domain-manifest:v1` 正文块，不限 `uid`；工坊分类与前缀规则见〇、4。
    · 同步书内置合并与声明式必现扩展（v2.2.4 同步更新）：主世界书《世界的世界书.json》已在总集外内置 6 条 EJS 同步槽位（`uid 219`–`224`，`order 504`–`509`，标准名「阿斯塔利亚同步」与 `[DLC][天气][前端同步注入]`，兼容旧名「阿斯塔利亚天象同步」并支持防双注入一键解绑）；新增通用声明式 `刷新模式: 条件必现·百楼唯一`（`scheduleKind = 'guaranteed_scene'` + 120 楼唯一窗口，如 `081 不落辉光`）与私有调度字段 `转区必现: 进入、离开`（基于 `previousLocation` 与当前位置进出条目 `geoScope` / `v2GeoScope` 判定并自动剥离，如 `105 雾雨朦胧`）。
 
 2. 【重大机制变更 · 植物域与双线渐进披露】
