@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.5-player-d97a65e1';
+  const ASTARIA_BUILD_TOKEN = '2.2.5-player-e4b2966e';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -28285,8 +28285,10 @@ s.onToggleImagePeek(false);
 }
 if (isSilBox) return;
 const images= Array.isArray(s.images)? s.images:[];
-let imageTitle= images[0]?.title|| '';
 const buttons= Array.from(box?.querySelectorAll?.('[data-aw-img-index]')|| []);
+const current= images[buttons.findIndex(button=> button.getAttribute('aria-pressed')=== 'true')]|| images[0];
+if (current) url= cleanIllustrationUrl(current.url);
+let imageTitle= current?.title|| '';
 const caption= findEl('[data-aw-img-caption]');
 const host= findEl('.aw-codex-img-err-host');
 buttons.forEach((button,index)=>{

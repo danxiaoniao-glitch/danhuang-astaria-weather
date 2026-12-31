@@ -477,8 +477,11 @@ function bindCodexIllustrationEvents(containerEl, spec) {
 
   if (isSilBox) return;
   const images = Array.isArray(s.images) ? s.images : [];
-  let imageTitle = images[0]?.title || '';
   const buttons = Array.from(box?.querySelectorAll?.('[data-aw-img-index]') || []);
+  // The 850ms refresh may rebind handlers without replacing the current figure.
+  const current = images[buttons.findIndex(button => button.getAttribute('aria-pressed') === 'true')] || images[0];
+  if (current) url = cleanIllustrationUrl(current.url);
+  let imageTitle = current?.title || '';
   const caption = findEl('[data-aw-img-caption]');
   const host = findEl('.aw-codex-img-err-host');
   buttons.forEach((button, index) => {

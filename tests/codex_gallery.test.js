@@ -96,6 +96,7 @@ test('gallery: selection updates the same image, retry target, caption and light
   assert.equal(img.src, b);
   assert.equal(buttons[1]['aria-pressed'], 'true');
   assert.equal(caption.textContent, '藏图乙');
+  bindCodexIllustrationEvents(box, { doc, imageUrl: a, images, title: '样本' });
   img.onerror();
   retry.onclick();
   assert.ok(img.src.startsWith(`${b}&_aw_retry=`));
