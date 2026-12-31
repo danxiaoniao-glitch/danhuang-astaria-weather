@@ -249,7 +249,7 @@ test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利
   const missingMergedReport = inspectWorldbookCompatibility(legacyMainRows, { bridgeResult: missingMergedRes });
   assert.equal(missingMergedReport.status, 'matched', 'v2.2.0 (>= 2.0.0) compatibility judgment preserved');
   assert.equal(missingMergedReport.bridgeState, 'missing_merged_slots');
-  assert.match(missingMergedReport.legacyUpgradeHint, /更新至最新世界书 v2\.2\.4 即可消除旧版全局同步书/);
+  assert.match(missingMergedReport.legacyUpgradeHint, /更新至最新世界书 v2\.2\.6 即可消除旧版全局同步书/);
   assert.equal(missingMergedReport.duplicateBridgeWarning, undefined);
 
   // 3. Legacy Astaria worldbook with already-bound standalone sync book: default untouched, concise single upgrade hint
@@ -272,9 +272,9 @@ test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利
   ], { bridgeResult: legacyStandaloneRes });
   assert.equal(legacyStandaloneReport.status, 'matched');
   assert.equal(legacyStandaloneReport.bridgeState, 'legacy_standalone');
-  assert.match(legacyStandaloneReport.legacyUpgradeHint, /兼容运行.*更新至最新世界书 v2\.2\.4 即可消除旧版全局同步书/);
+  assert.match(legacyStandaloneReport.legacyUpgradeHint, /兼容运行.*更新至最新世界书 v2\.2\.6 即可消除旧版全局同步书/);
   const legacyEval = evaluateUpdateState({ wbReport: legacyStandaloneReport });
-  assert.match(legacyEval.worldbookUpdateHint, /兼容运行.*更新至最新世界书 v2\.2\.4 即可消除旧版全局同步书/);
+  assert.match(legacyEval.worldbookUpdateHint, /兼容运行.*更新至最新世界书 v2\.2\.6 即可消除旧版全局同步书/);
 
   // 4. Explicit programmatic bindStandaloneBridgeBook creates 阿斯塔利亚同步 ONLY when explicitly called
   const manualBindRes = await reg.bindStandaloneBridgeBook(host);
@@ -399,7 +399,7 @@ test('Block 1B: standby/legacy paths never auto-create or auto-bind 阿斯塔利
     assert.equal(verSt.wbReport.status, 'matched');
     assert.equal(verSt.wbReport.bridgeState, 'legacy_standalone');
     assert.equal(verSt.wbReport.duplicateBridgeWarning, undefined);
-    assert.match(verSt.worldbookUpdateHint, /兼容运行.*更新至最新世界书 v2\.2\.4 即可消除旧版全局同步书/);
+    assert.match(verSt.worldbookUpdateHint, /兼容运行.*更新至最新世界书 v2\.2\.6 即可消除旧版全局同步书/);
   } finally {
     legacyBootHost.__astariaWeatherTeardown?.();
   }

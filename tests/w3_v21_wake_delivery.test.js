@@ -533,18 +533,18 @@ test('codex_only creature remains out of the random encounter pool', async () =>
 });
 
 test('a 清泉涌现 pick cannot deliver an explicitly codex-only target', async () => {
-  const rows = editPackedDossier('[DLC][材料][山泉活水]', body =>
+  const rows = editPackedDossier('[DLC][材料][矿泉水]', body =>
     body.replace(/^(  材料分类:)/m, '  刷新模式: 仅图鉴\n$1'));
   const { runtime, messages, commits } = await wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇', rows });
   const api = runtime.astariaApi;
-  const target = api.domains.getCatalog('material').all.find(row => row.name === '山泉活水');
+  const target = api.domains.getCatalog('material').all.find(row => row.name === '矿泉水');
   assert.ok(target);
   assert.equal(target.admission.reason, 'explicit_codex_only');
   messages.push({ role: 'assistant', message: '沿着石路前行。' });
   await runtime.syncLatest(false);
   assert.equal(api.domains.getEvaluatedState('phenology').picked?.name, '清泉涌现');
   const committed = commits.findLast(patch => patch.astaria_weather_history);
-  assert.doesNotMatch(committed.astaria_inject_material.text, /山泉活水/);
+  assert.doesNotMatch(committed.astaria_inject_material.text, /矿泉水/);
   assert.deepEqual(committed.astaria_weather_history.at(-1).domains.material.wake.guaranteedKeys, []);
   assert.ok(!committed.astaria_domain_material_journal?.some(row => row.entryId === target.id));
 });
@@ -552,7 +552,7 @@ test('a 清泉涌现 pick cannot deliver an explicitly codex-only target', async
 test('a real 清泉涌现 pick stages one bounded causal card and journal entry together', async () => {
   const { runtime, vars, messages, commits } = await wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇' });
   const api = runtime.astariaApi;
-  const target = api.domains.getCatalog('material').all.find(row => row.name === '山泉活水');
+  const target = api.domains.getCatalog('material').all.find(row => row.name === '矿泉水');
   assert.ok(target);
   assert.equal(target.admission.channel, 'impact_only');
   assert.equal(target.admission.reason, 'domain_on_demand');
@@ -562,7 +562,7 @@ test('a real 清泉涌现 pick stages one bounded causal card and journal entry 
   const committed = commits.findLast(patch => patch.astaria_weather_history);
   const text = committed.astaria_inject_material.text;
   assert.match(text, /^<world_materials>/);
-  const lines = text.split('\n').filter(line => line.includes('【材料｜山泉活水】'));
+  const lines = text.split('\n').filter(line => line.includes('【材料｜矿泉水】'));
   assert.equal(lines.length, 1);
   assert.match(lines[0], /受「清泉涌现」影响.*仅环境风物，未采集不入包/);
   assert.ok(estimateTextTokens(lines[0]) > 0);

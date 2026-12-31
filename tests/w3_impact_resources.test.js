@@ -181,7 +181,7 @@ test('guaranteed impact retains an eligible resource, while source-creature drop
   const index = buildImpactIndex({ material: catalogs });
   for (const [sourceName, targetName, localSite] of [
     ['天之泪雨·平息', '温银天泪', site({ weather: 'rain' })],
-    ['清泉涌现', '山泉活水', site({ regionId: 'augustium', subRegionId: 'augustium_capital',
+    ['清泉涌现', '矿泉水', site({ regionId: 'augustium', subRegionId: 'augustium_capital',
       siteName: '白石镇', siteTags: ['city', 'plain'], month: 5, periodId: 'noon' })],
   ]) {
     const entry = phenomena.find(row => row.name === sourceName);
@@ -205,8 +205,8 @@ test('guaranteed impact retains an eligible resource, while source-creature drop
     assert.equal(prompt.guaranteedKeys.length, 1);
     assert.equal(buildWorldMaterialsPrompt({ resources: guaranteed.candidates, estimateTokens: estimateTextTokens, quota: { capMaterial: 0 } }).text, '');
 
-    if (targetName === '山泉活水') {
-      const rows = editPackedDossier('[DLC][材料][山泉活水]', body =>
+    if (targetName === '矿泉水') {
+      const rows = editPackedDossier('[DLC][材料][矿泉水]', body =>
         body.replace(/^(  材料分类:)/m, '  刷新模式: 仅图鉴\n$1'));
       const blockedCatalogs = parseW3ResourceEntries(rows);
       const blockedEntry = blockedCatalogs.materials.find(row => row.name === targetName);

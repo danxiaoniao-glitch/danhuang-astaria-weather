@@ -328,7 +328,8 @@ test('unmodified main worldbook runs through coordinator with no implicit ambien
   assert.ok(catalog.plants.length && catalog.materials.length);
   assert.ok(catalog.plants.every(e => e.stableId === `plant:${e.code}` && e.code));
   assert.ok(catalog.materials.every(e => e.stableId === `material:${e.code}` && e.code));
-  assert.equal(catalog.byId['material:002'].name, '山泉活水');
+  assert.equal(catalog.byId['material:002'].name, '矿泉水');
+  assert.equal(catalog.byId['material:043'].name, '纯水');
   assert.equal(catalog.all.length, Object.keys(catalog.byId).length);
   assert.deepEqual(catalog.all.flatMap(e => e.diagnostics.filter(d => d.severity === 'error')), []);
   assert.deepEqual(catalog.ambientPlants, []);

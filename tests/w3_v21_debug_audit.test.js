@@ -125,7 +125,7 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
   };
   const pheno = row('random_pool', '清泉涌现');
   assert.match(pheno.reason, /随机池加权抽中.*weight=.*prob=/);
-  assert.match(row('impact_guaranteed', '山泉活水').reason, /清泉涌现.*必现/);
+  assert.match(row('impact_guaranteed', '矿泉水').reason, /清泉涌现.*必现/);
   assert.match(row('manual_cue', '温银天泪').reason, /告诉正文/);
   assert.match(row('silent_ask', '日曜石').reason, /问正文/);
   assert.match(row('green_light', '沙之魔晶').reason, /第0楼命中「沙之魔晶」/);
@@ -156,7 +156,7 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
   assert.equal(phenoCandidate.weight, pheno.weight);
   assert.equal(phenoCandidate.probability, pheno.probability);
   assert.ok(report.poolCandidates.some(item => item.domain === 'companion' && item.name === companion.name && item.picked && item.weight > 0));
-  assert.match(vars.astaria_inject_material.text, /山泉活水/);
+  assert.match(vars.astaria_inject_material.text, /矿泉水/);
   assert.deepEqual(api.debug.diag(), { enabled: true, lastTurn: { revision: 1, floor: 1, timestamp: report.timestamp, totals: report.totals } });
   assert.ok(!JSON.stringify(report).includes('private-text-for-audit-test'));
   assert.equal(report.totals.injectedPayloads, 3);
@@ -170,7 +170,7 @@ test('a committed turn audits actual phenomenon, companion, causal, wake and exp
   for (const [channel, name, pattern] of [
     ['random_pool', '清泉涌现', /清泉涌现/],
     ['companion_rail', companion.name, companion.name],
-    ['impact_guaranteed', '山泉活水', /山泉活水/],
+    ['impact_guaranteed', '矿泉水', /矿泉水/],
     ['green_light', '沙之魔晶', /沙之魔晶/],
     ['manual_cue', '温银天泪', /温银天泪/],
     ['silent_ask', '日曜石', /【玩家询问线索】仅依据上方条目回答，勿扩写未解锁内容。问题：有什么外观特征？/]

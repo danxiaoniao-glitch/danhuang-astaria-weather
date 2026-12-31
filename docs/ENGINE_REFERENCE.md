@@ -1,7 +1,7 @@
 # 阿斯塔利亚引擎参考手册
 
-文档版本：2.2.5
-适用发布基线：脚本 `2.2.5`（配套世界书 `2.2.4`，最低兼容 `2.0.0`）。脚本版本仅以 `src/versioning.js` 的 `SCRIPT_VERSION` 为准（品牌「阿斯塔利亚 · 世界」）。
+文档版本：2.2.6
+适用发布基线：脚本 `2.2.6`（配套世界书 `2.2.6`，最低兼容 `2.0.0`）。脚本版本仅以 `src/versioning.js` 的 `SCRIPT_VERSION` 为准（品牌「阿斯塔利亚 · 世界」）。
 版本单一事实源：`src/versioning.js:15-17`（`SCRIPT_VERSION` / `WORLDBOOK_VERSION` / `MIN_WORLDBOOK_VERSION`）；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步，bundle 头、build token、loader 与 `version.json` 均由同一信源派生。
 适用对象：所有参与后端设计、域扩展、规则编译、注入审计与验收的工程师与模型。
 
@@ -89,7 +89,7 @@
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/lorePack.js` | 121 | 5 合 1 总集世界书与散装世界书统一展开（兼容裸 `[DLC][总集]` 首行头标）：`expandWorldbookPackRows`、`readWorldbookRowTitle`、`worldbookDlcTitle`、`loreScannerAliases` |
-| `src/versioning.js` | 744 | 三段语义版本、解耦世界书基线、同步槽位多态区分（`bridgeState`：`pending` 未进卡待机 / `merged_ready` 合并槽位就绪且静默自动解绑后零提示 / `merged_slots_disabled` 合并槽位未开启 / `legacy_standalone` 与 `missing_merged_slots` 旧版单条更新提示 `legacyUpgradeHint` / `unbind_failed` 自动解绑失败时才输出 `duplicateBridgeWarning`）及 `AbortController` 5s 超时熔断探测：`SCRIPT_VERSION`（唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.4'`、`MIN_WORLDBOOK_VERSION = '2.0.0'`、`isBridgeEntry`、`inspectWorldbookCompatibility`、`compareSemVer`、`resolveRemoteVersionsFromTags`、`fetchRemoteVersionTags`、`evaluateUpdateState`（统一收敛非阻断 `worldbookUpdateHint`） |
+| `src/versioning.js` | 758 | 三段语义版本、解耦世界书基线、同步槽位多态区分（`bridgeState`：`pending` 未进卡待机 / `merged_ready` 合并槽位就绪且静默自动解绑后零提示 / `merged_slots_disabled` 合并槽位未开启 / `legacy_standalone` 与 `missing_merged_slots` 旧版单条更新提示 `legacyUpgradeHint` / `unbind_failed` 自动解绑失败时才输出 `duplicateBridgeWarning`）及 `AbortController` 5s 超时熔断探测：`SCRIPT_VERSION`（唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.6'`、`MIN_WORLDBOOK_VERSION = '2.0.0'`、`isBridgeEntry`、`inspectWorldbookCompatibility`、`compareSemVer`、`resolveRemoteVersionsFromTags`、`fetchRemoteVersionTags`、`evaluateUpdateState`（统一收敛非阻断 `worldbookUpdateHint`） |
 | `src/envKernel.js` | 1009 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:129`）、`projectSiteSafety`（`:144`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:333`）、`buildStandardEnvironment`（`:238`，透传 `ambiguousLocation` 与 `geoScopeSubRegionId`）、`dateFromTotalSlots` / `pickBaseWeather` / `buildRegionSchedule`（跨午夜连续时槽零重抽与今日四时段对齐）、`createEnvironmentExtensionRegistry` |
 | `src/domainSignals.js` | 223 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
 | `src/weatherRuleEngine.js` | 207 | 天象规则编译与匹配：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
@@ -113,7 +113,7 @@
 | `src/creaturePool.js` | 1393 | 魔物抽样池、场所门控、任务助手协议桥接与去重提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`）、`COOLDOWN_TURNS = 5`、`computeCreaturePool`、`isQuestAssistantProtocolEntry`、`computeQuestAssistantCommissionState` / `resolveQuestAssistantLastConsumedSig` / `detectQuestAssistantCommissionTurn`、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`；`buildCompanionPrompt`（环境静默单行、玩家直呼伴生名时按需透出未解锁小标题）、`buildNearCreaturePrompt`、`buildCreatureBluePrompt`、`buildWorldAppearPrompt`、`evaluateCreatureTurn`（含背包魔物本体 `op: 'acquire'` 与掉落材料 `op: 'on'` 解锁）、`createCreatureDomain` |
 | `src/domainPersistence.js` | 30 | 运行时持久化档位校验 `authoringPersistenceProfile` 与资源账本工厂 `createW3ResourcePersistence`，见 §3.4 |
 | `src/authoringRegistry.js` | 280 | 运行时元数据、档案正文、扩展信号与世界书声明式图鉴：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain`（静态与抽样，见 §4.2） |
-| `src/floraMaterialPool.js` | 856 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`、`computeRegionalPlantRumorPool`、`computeRegionalMaterialCommissionPool`（非当轮必现时过滤 `仅在…期间/显现之夜/发生时`、`唯有在…异变后` 与 `在…天象下` 等奇观限定材料）。通过 `poolAdmission` 共用有效地理、月份与时段门控；支持远景植物免按钮自由靠近/采摘桥接、`<item_info>` 物品卡与背包归一解锁（`op: 'acquire'` 点亮 `appearance + growth` 解盲），静态材料仅 `guaranteedEffective` 入池 |
+| `src/floraMaterialPool.js` | 856 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`、`computeRegionalPlantRumorPool`、`computeRegionalMaterialCommissionPool`（非当轮必现时过滤 `仅在…期间/显现之夜/发生时`、`唯有在…异变后`、`在…降下…雨时皆可收集/都可收集` 与 `在…天象下` 等奇观限定材料）。通过 `poolAdmission` 共用有效地理、月份与时段门控；支持远景植物免按钮自由靠近/采摘桥接、`<item_info>` 物品卡与背包归一解锁（`op: 'acquire'` 点亮 `appearance + growth` 解盲），静态材料仅 `guaranteedEffective` 入池 |
 | `src/bookCatalog.js` | 312 | 书籍档案、内容四分类、刊期与版本：`parseBookEntries`、`bookCatalogContentMode`（`codex_only / lost_tome / improvisable / fixed_canon`，先判 `isPeriodical` 再判章节）、`bookCatalogHasReadingGain`、`parseBookPublishSchedule`（支持可选 `HH:MM`）、`isBookPublishedToday`、`getBookIssueStatus`、`bookCatalogIsPurchasable`、`bookCatalogEliteLocation`、`selectBookBinding` |
 | `src/bookPromptBuilder.js` | 554 | 书籍提示词拼装、极简书架 `<world_book_shop>`（仅书名+装帧品质+刊期状态，0 `publicSummary`）、`<world_book_read>` 随文标签解析与双态楼层账本持久化：`bookPoolRenderWake`、`bookPoolWrapPassive`、`bookPoolRenderShopCatalog`、`bookPoolComposeShopIntentResult`、`bookPoolParseReadTags`、`bookPoolHasDirectTermMention`、`createBookJournalPersistence`（`acquired` + `readApplied` / `op: 'read_gain'`）、`bookPoolResolveFloorState` |
 | `src/bookPool.js` | 710 | `createBookDomain` 注册独立城野双档书籍发现槽（`BOOK_SHOP_SLOT`）与被动蓝灯唤醒槽（`BOOK_INJECTION_SLOT`）：`bookPoolSelectShopCatalog`、`bookPoolEvaluateShopTurn`（激活 `bookShopIntent` 时独占投递 `<book_shop_prompt>`，不拼接随机 `<world_book_shop>`）、`shopOccupiedIds` 选择性互斥去重（豁免当轮玩家直呼的极简在架书以便 `<world_books>` 按需唤醒完整摘要）、背包 `matchAcquiredLoreEntries` 表层整卡收录（含 `lost_tome` / `codex_only` 仅背包来源放行，严守暗层遮罩、`readEligibleIds` 过滤与 `readApplied` 隔离）、当楼可读白名单 `readEligibleIds` 及直呼/回溯分层 `read_gain` 结算 |
@@ -283,7 +283,7 @@
 
 ### 3.5 安全启动与 CDN 热更新（`src/cdnUpdater.js` + `src/main.js`）
 1. **启动只读版本链**：`getVersionState()` 在当前仓库还没有内存报告时预读同仓库五分钟内的持久化标签缓存，首屏直接投影版本与红点；过期或不属于当前仓库的缓存不可用于投影。`init()` 启动文本浮窗后、标记 SDK ready 前登记一次 1.2 秒的非阻塞 `checkUpdates(false)`，卸载时撤销且执行前检查当前激活 token。版本检查最多读取远端标签和版本 manifest、更新版本缓存，并在仍激活时广播 `version`；不会下载或接管脚本、写入宿主脚本库或用户世界书。热更新仍只接受显式操作。
-2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。原生 DLC 标题按行首匹配，普通说明中的 DLC 引用不计入；另有世界拓展标签和托管键兜底。仅启用的总览与内容行计入版本集合（含 `物候` 和归一后的 `[天气][世界总览]`）；同步槽、神秘学总则、调度规则、现象说明和系统/图鉴定义的修订号不投票。卷内块数包含管理行，不等于启用内容数。`MIN_WORLDBOOK_VERSION`（`2.0.0`）是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION`（`2.2.4`）/ manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；当本地版本处于 `[minWbSem, WORLDBOOK_VERSION)` 兼容区间（如 `2.0.0` / `2.1.x`）时保持 `matched` 与零红点，同时 `evaluateUpdateState` 置 `hasWorldbookUpdate = true` 并给出非阻断 `worldbookUpdateHint` 提示可升级至 `v2.2.4`；本地等于或高于基线的 `v2.2.4`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
+2. **版本兼容下限与脚本热更新解耦**（`src/versioning.js`）：`extractEntryVersion` 优先正文 `@version`，其次从去除工坊前缀的标题提取版本；`[WS][1.0.0][DLC]…` 的 `1.0.0` 不参与版本冲突判断。原生 DLC 标题按行首匹配，普通说明中的 DLC 引用不计入；另有世界拓展标签和托管键兜底。仅启用的总览与内容行计入版本集合（含 `物候` 和归一后的 `[天气][世界总览]`）；同步槽、神秘学总则、调度规则、现象说明和系统/图鉴定义的修订号不投票。卷内块数包含管理行，不等于启用内容数。`MIN_WORLDBOOK_VERSION`（`2.0.0`）是唯一兼容下限；版本化世界书只要 `installedWbSem >= minWbSem` 且总览、DLC 条目与注入桥接无缺损/冲突，即判 `matched`。`WORLDBOOK_VERSION`（`2.2.6`）/ manifest `worldbookVersion` 表示发布基线，不构成世界书版本上限；当本地版本处于 `[minWbSem, WORLDBOOK_VERSION)` 兼容区间（如 `2.0.0` / `2.1.x` / `2.2.4`）时保持 `matched` 与零红点，同时 `evaluateUpdateState` 置 `hasWorldbookUpdate = true` 并给出非阻断 `worldbookUpdateHint` 提示可升级至 `v2.2.6`；本地等于或高于基线的 `v2.2.6`、`v3.0.0` 不得产生 `script_outdated`、世界书更新提示或由版本差异导致的红点。远端 tag 解析对达到 `manifestMinWb` 的本地版本直接提供 `latestFrontend`，无 manifest 下限时回退使用本地 `MIN_WORLDBOOK_VERSION`；本地高版本时状态行明确注明“本地更高，兼容”。
 3. **固定版本防漂移**（`src/cdnUpdater.js:184,248,264,568-570`）：当目标为语义化固定版本（如 `vX.Y.Z`）时，允许切换镜像节点但**绝不静默回退至 `main` 分支**，且必须核验脚本头 `@version` / `SCRIPT_VERSION` 与固定标签一致。
 4. **先新后旧 Staged-v1 接管握手**（`src/cdnUpdater.js`、`src/main.js:564-600`）：
    - 替换运行中实例时拒绝缺少 `// @astaria-activation staged-v1` 标记的旧包（`unstaged_bundle`）；
@@ -317,7 +317,7 @@
 
 词典查询通过 `environment.biomeLexResolve`、`environment.biomeLexScan` 与 `authoring.normalizeCreatureRarity` 访问，不要求调用方执行 catalog 模块。
 
-当前 `v2.2.5` 实际对外暴露 **9 个顶层命名空间**：
+当前 `v2.2.6` 实际对外暴露 **9 个顶层命名空间**：
 1. `store`（`turnRuntimeActions.js:328`）：快照/楼层快照查询、偏好读写、订阅 `subscribe`、神秘学与触发频率配置
    - 总控 `masterFrequencyUnit.js` 读取 `getTriggerFrequencySummary()` 的 `config / caps / quota / passiveCooldownTurns / lastEvaluation`，按 `frequency / snapshot / wakeQuota` 更新。天象分区概率来自 `getSnapshot().currentRegion.candidates`，魔物门槛为百分数，植物与现象为 0–1，待机不伪造概率。7 个倍率与 8 个随机上限使用 `setTriggerFrequencyConfig`，关键词联动（内部 VGL）总量、分域及伴生沿用 `setWakeQuotaConfig` 的显式保存。
    - `patchPrefs` 仅改 `disclosureCardsEnabled / disclosureCardsMax`（默认开启、每轮 2 张，范围 1–6）时只刷新正文。四类卡共享逐楼 DOM 显示上限，不影响实际投递、图鉴披露、书架回放或回滚。正文书架和展卷仅消费当楼 `item.imageUrl`，主题与加载失败占位由 UI 处理，不向账本增加字段。

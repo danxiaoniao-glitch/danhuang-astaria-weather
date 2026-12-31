@@ -399,7 +399,7 @@ function floraMaterialCommissionAvailable(entry, guaranteed) {
   const definition = String(floraMaterialField(entry, '核心定义') || '');
   // A required atmospheric collection window is not a bonus yield. Routine harvesting followed
   // by an optional weather boost (or a storage instruction) must stay available.
-  const weatherWindow = /需在[^，。；]*?(?:降下|垂落|极端酷热)[^，。；]*?时|在[^，。；]*?降下[^，。；]*?雨时皆可收集/u;
+  const weatherWindow = /需在[^，。；]*?(?:降下|垂落|极端酷热)[^，。；]*?时|在[^，。；]*?降下[^，。；]*?雨时[皆都]可收集/u;
   return guaranteed || !(weatherWindow.test(acquisition)
     || /仅在.+?(?:期间|显现之[夜日时]|发生时)|唯有在.+?异变后/u.test(acquisition) || /在.+?天象下[、，]/u.test(definition));
 }

@@ -9407,7 +9407,7 @@ runTest('Master Control version card :: clean merged UI, failure-only unbind ret
   const { inspectWorldbookCompatibility, evaluateUpdateState } = require('../src/versioning');
 
   const mergedRows = [
-    { uid: 1, comment: '[DLC][天气][世界天象总览] v2.2.4', content: '// @version v2.2.4\n总览', disable: false, _world: '世界的世界书' },
+    { uid: 1, comment: '[DLC][天气][世界天象总览] v2.2.6', content: '// @version v2.2.6\n总览', disable: false, _world: '世界的世界书' },
     { uid: 2, comment: '[DLC][天气][流星雨]', content: '自然天象-流星雨:\n  景象: 流星。', disable: false, _world: '世界的世界书' },
     { uid: 219, comment: '[DLC][天气][前端同步注入]', content: "<%- getLocalVar('astaria_weather_inject') %>", disable: false, _world: '世界的世界书' }
   ];
@@ -9433,7 +9433,7 @@ runTest('Master Control version card :: clean merged UI, failure-only unbind ret
       api: {
         store: { getPrefs: () => ({}), subscribe: () => () => {} },
         cdn: {
-          getConfig: () => ({ enabled: false, repo: 'danhuang/astaria-weather', targetVersion: '2.2.4' }),
+          getConfig: () => ({ enabled: false, repo: 'danhuang/astaria-weather', targetVersion: '2.2.6' }),
           getVersionState: () => curVerState
         },
         injection: {
@@ -9477,7 +9477,7 @@ runTest('Master Control version card :: clean merged UI, failure-only unbind ret
   });
   page.render(ctx, shell, {}, { forceRebuild: true });
   const legacyHint = shell.bodyDiv.querySelector('[data-aw-wb-update-hint]');
-  assert.ok(legacyHint && legacyHint.innerHTML.includes('更新至最新世界书 v2.2.4 即可消除旧版全局同步书'), 'renders single concise legacy upgrade hint');
+  assert.ok(legacyHint && legacyHint.innerHTML.includes('更新至最新世界书 v2.2.6 即可消除旧版全局同步书'), 'renders single concise legacy upgrade hint');
   assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-bridge-dup-warn]'), null);
   assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-unbind-legacy-bridge]'), null);
   assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-bind-legacy-bridge]'), null);

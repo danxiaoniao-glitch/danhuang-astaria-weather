@@ -39,7 +39,7 @@ test('the deployed worldbook has unique, domain-qualified string codes and no da
       ids.add(item.stableId);
     }
   }
-  assert.equal(ids.size, 447);
+  assert.equal(ids.size, 448);
   assert.deepEqual(domains.getEntryDiagnostics(), []);
 });
 

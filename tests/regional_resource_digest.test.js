@@ -16,7 +16,7 @@ const real = { material: parseW3ResourceEntries(rows), creature: { all: parseCre
   book: createBookDomain().worldbook.parseEntries(rows) };
 const find = (entries, name) => entries.find(e => e.name === name);
 const sheep = find(real.creature.all, '哆咩');
-const water = find(real.material.materials, '山泉活水');
+const water = find(real.material.materials, '矿泉水');
 const flower = find(real.material.plants, '风信铃');
 const keys = ['materials', 'plants', 'creatures', 'books'];
 function fixture() {
@@ -115,6 +115,18 @@ test('regional digest: forbidden channels, season, muted aliases, exclusive rows
   assert.deepEqual(get().materials, []);
   for (const policy of Object.values(policies)) policy.enabled = false;
   assert.ok(keys.every(k => !get()[k].length));
+});
+
+test('regional digest: both rain collection phrasings require a current receipt', () => {
+  const f = fixture();
+  for (const word of ['皆', '都']) {
+    f.catalogs.material = { materials: [{ ...water, fields: { ...water.fields,
+      获取与保存方式: `在当地降下微光冷雨时${word}可收集` } }] };
+    f.impacts = null;
+    assert.deepEqual(f.get().materials, [], word);
+    f.impacts = { guaranteedRefs: [{ entryId: water.stableId }] };
+    assert.deepEqual(f.get().materials.map(e => e.name), [water.name], word);
+  }
 });
 
 test('regional digest: real atmospheric-only harvest windows need a current receipt, ordinary weather boosts do not', () => {

@@ -308,7 +308,7 @@ test('matchesCurrentRegion & codexResolveCurrentRegionInfo: macro-region rollup,
 
   // 2. Continent-wide / unrestricted entries remain visible in any macro-region
   const wanderer = REAL_WB.creatures.find(e => e.name === '游荡雨狩');
-  const springWater = REAL_WB.materials.find(e => e.name === '山泉活水');
+  const springWater = REAL_WB.materials.find(e => e.name === '矿泉水');
   assert.ok(wanderer && springWater, 'real worldbook contains unrestricted entries');
   assert.equal(matchesCurrentRegion(wanderer, 'endless_trees', { effectiveGeo: effGeo, api }), true);
   assert.equal(matchesCurrentRegion(springWater, 'endless_trees', { effectiveGeo: effGeo, api }), true);
@@ -436,7 +436,7 @@ test('All 5 codex pages render 当前地区 right next to 全览, share UI.codex
     weather: { all: 104, here: 33 },
     creature: { all: 148, here: 86 },
     phenology: { all: 83, here: 33 },
-    material: { all: 42, here: 3 },
+    material: { all: 43, here: 4 },
     book: { all: 70, here: 36 }
   };
 
@@ -491,7 +491,7 @@ test('All 5 codex pages render 当前地区 right next to 全览, share UI.codex
       assert.ok(!bodyText.includes('森林疯长') && !bodyText.includes('腐瘴云弥漫'), 'phenology: locked endless_trees phenomena true names never leak');
       assert.ok(bodyText.includes('??? · 未知自然现象'));
     } else if (domain === 'material') {
-      assert.ok(!bodyText.includes('山泉活水'), 'material: locked material true name never leaks');
+      assert.ok(!bodyText.includes('矿泉水'), 'material: locked material true name never leaks');
       assert.ok(bodyText.includes('???'));
     } else if (domain === 'book') {
       assert.ok(!bodyText.includes('环大陆旅行记'), 'book: locked book true name never leaks');
