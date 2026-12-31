@@ -785,6 +785,16 @@ function getAwCodexCss() {
         gap: 0;
       }
       .aw-codex-img-box > .aw-codex-img-wrap { margin-top: 0; }
+      .aw-img-gallery { min-width: 0; text-align: center; }
+      .aw-img-choices { display: flex; gap: 5px; overflow-x: auto; padding: 5px 2px 1px; justify-content: safe center; }
+      .aw-img-choice {
+        flex: none; max-width: 90%; padding: 3px 10px; border-radius: 999px; background: transparent;
+        border: 1px solid var(--aw-book-brass); color: inherit; font-size: calc(11px * var(--aw-font-scale, 1));
+        white-space: nowrap; text-overflow: ellipsis; overflow: hidden; cursor: pointer;
+      }
+      .aw-img-choice[aria-pressed="true"] { background: color-mix(in srgb, var(--aw-book-brass) 22%, transparent); font-weight: 700; }
+      .aw-img-caption { margin-top: 4px; overflow-wrap: anywhere; font-size: calc(11px * var(--aw-font-scale, 1)); }
+      .aw-img-caption:empty { display: none; }
       .aw-codex-img-wrap {
         margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);

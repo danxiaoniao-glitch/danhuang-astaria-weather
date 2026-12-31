@@ -1,3 +1,4 @@
+const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 const { getLoreAuthorSource } = require('./loreScanner');
 const { readVisibleDossierText } = require('./dossierParser');
 const { BOOK_POOL_VGL } = require('./bookPool');
@@ -274,7 +275,7 @@ function w3Field(entry, ...names) {
 }
 function w3PublicProse(value, max, occultEnabled = false, { usages = false, allowConditionalHook = false, occultNotes } = {}) {
   if (typeof value !== 'string') return '';
-  const lines = value.replace(/<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)/g, '\n').split(/\r?\n/);
+  const lines = value.replace(LORE_IMAGE_BLOCK_RE, '').replace(/<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)/g, '\n').split(/\r?\n/);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i].trim().replace(/^[-*]\s+/, '');
@@ -322,7 +323,7 @@ function w3FragmentText(entry, lit, key, occultEnabled, max) {
 function w3ExtractFallbackProse(entry) {
   const body = entry?.body ?? entry?.content;
   if (typeof body !== 'string') return '';
-  const prose = body.split(/\r?\n/).filter(line => {
+  const prose = body.replace(LORE_IMAGE_BLOCK_RE, '').split(/\r?\n/).filter(line => {
     const text = line.trim();
     if (!text) return false;
     const label = /^([^\s:：]{1,24})\s*[:：]/.exec(text)?.[1];

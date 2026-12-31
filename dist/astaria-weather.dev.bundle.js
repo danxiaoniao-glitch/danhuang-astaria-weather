@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.5-dev-aefe5c1c';
+  const ASTARIA_BUILD_TOKEN = '2.2.5-dev-06c85545';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -790,6 +790,13 @@ const ECOLOGY_TERRAIN_PATTERNS = GEO_ECOLOGY_TERRAIN_PATTERNS;
 const TERRAIN_ALIASES = GEO_ECOLOGY_TERRAIN_ALIASES;
 const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级', '外观特征', '出现地貌', '触发时段', '稀有权重'];
 const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
+// Shared field boundary: consume the header and only its indented descendants.
+// Keep blank lines within a block; never treat a sibling field as another image.
+function loreImageBlockPattern(labels) {
+  const keys = labels.map(key => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return new RegExp(String.raw`^([ \t]*)(?:${keys})[ \t]*[:：]([^\r\n]*(?:(?:\r\n?|\n)(?:\1[ \t][^\r\n]*|[ \t]*(?=[\r\n]|$)))*)` + String.raw`(?:\r\n?|\n|$)`, 'gm');
+}
+const LORE_IMAGE_BLOCK_RE = loreImageBlockPattern(CREATURE_IMAGE_FIELDS);
 const CREATURE_BASE_FRAGMENT_KEYS = ['appearance', 'size', 'habitat'];
 const CREATURE_ECOLOGY_DYNAMIC_MATRIX = Object.freeze([
   '进食/汲能', '饮水/沐浴调温', '休憩/浅眠伪装', '潜猎/警觉放哨',
@@ -1551,7 +1558,7 @@ function matchClosedRange(value, range, fallback = true) {
 // ---- entryIdentity.js ----
 // A code belongs to a business domain, never to a host UID or a display name.
 function entryIdentity(domain, raw, name, legacyW3Id) {
-  const token = raw?._packCode ?? /^[ \t]*编号[ \t]*[:：][ \t]*([^\r\n]+)/mu.exec(String(raw?.content ?? ''))?.[1];
+  const token = raw?._packCode ?? /^[ \t]*编号[ \t]*[:：][ \t]*([^\r\n]+)/mu.exec(String(raw?.content ?? '').replace(LORE_IMAGE_BLOCK_RE, ''))?.[1];
   const code = String(token ?? '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
   return { code, stableId: code ? `${domain}:${code}` : legacyW3Id || `${domain}:name:${name}`, legacyW3Id: legacyW3Id || '' };
 }
@@ -4952,7 +4959,9 @@ function splitEntrySections(rawContent,domain){
   const comments=Array.from(raw.matchAll(/<%#[\s\S]*?%>/g));
   const lineAt=i=>1+(raw.slice(0,i).match(/\n/g)||[]).length;
   const legacyBlocks=comments.filter(m=>new RegExp(`^<%#\\s*astaria-${xsmYamlProtocols[domain]}:v1\\b`).test(m[0])).map(m=>({key:xsmYamlProtocols[domain],start:m.index,end:m.index+m[0].length,line:lineAt(m.index),endLine:lineAt(m.index+m[0].length-1),indent:0,text:m[0]}));
-  const safe=lines.map(row=>comments.some(m=>row.start<m.index+m[0].length&&row.end>m.index)?'':row.text);
+  // Image captions may be identical to rule names; mask them without moving source spans.
+  const masked = raw.replace(LORE_IMAGE_BLOCK_RE, block => block.replace(/[^\r\n]/g, ' '));
+  const safe=lines.map(row=>comments.some(m=>row.start<m.index+m[0].length&&row.end>m.index)?'':masked.slice(row.start,row.start+row.text.length));
   // Loose cards retain the metadata that pack expansion strips before compilation.
   const skyDomain=domain==='weather'||domain==='phenology';
   const first=safe.findIndex(s=>s.trim()&&!/^\s*#/.test(s)&&!(skyDomain&&/^\s*(?:编号|外号|俗称|别名|触发词|状态)\s*[:：]/.test(s)));
@@ -5724,7 +5733,7 @@ function xsmFailClosedAdmission(admission,reason='xsm_rule_error'){
   return Object.freeze({...admission,poolEligible:false,reason,badgeText:'规则错误 · 不进入随机池'});
 }
 function stripXsmRuleSectionsForProse(rawContent,domain){
-  return splitEntrySections(rawContent,domain).narrativeBody.replace(/<%#[\s\S]*?%>/g,'');
+  return splitEntrySections(rawContent,domain).narrativeBody.replace(LORE_IMAGE_BLOCK_RE, '').replace(/<%#[\s\S]*?%>/g,'');
 }
 
 function xsmYamlComparable(domain,rule){
@@ -6400,7 +6409,7 @@ const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
 const loreScannerAliasGeneric = /^(?:脚本托管中，不要念这句话喔|蛋黄鸟派脚本托管中|世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
 
 function loreScannerAliases(raw, name, fields = {}) {
-  const body = stripWorkshopMeta(String(raw?.content || ''));
+  const body = stripWorkshopMeta(String(raw?.content || '').replace(LORE_IMAGE_BLOCK_RE, ''));
   const listed = [raw?.keysecondary, raw?.key, raw?.keys, raw?.strategy?.keys?.keys, raw?.strategy?.keys_secondary?.keys,
     ...loreScannerAliasFields.flatMap(key => [fields[key], raw?.[key]])];
   for (const line of body.split(/\r\n|\n|\r/u)) {
@@ -8901,33 +8910,44 @@ function collectFields(content, labels) {
   return parts.join(' ');
 }
 
-// Read only labelled image fields plus indented URL-only backup lines.
-function extractImageUrls(rawContent, labels = ['图鉴配图', '配图', '插图', '图片']) {
-  const lines = stripWorkshopMeta(rawContent).split(/\r?\n/), urls = [];
-  const add=text=>{
-    const normalized=String(text||'')
-      .replace(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g,' $1 ')
-      .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>/gi,(_,q1,q2,q3)=>` ${q1||q2||q3||''} `);
-    const tokens=normalized.replace(/["'“”‘’<>]/g,'').trim().split(/[\s，,、|]+/).filter(Boolean);
-    if(!tokens.length||tokens.some(url=>!/^https?:\/\//i.test(url)))return false;
-    const parsed=[];
-    for(const url of tokens){
-      try{if(!new URL(url).hostname)return false;parsed.push(url);}catch{return false;}
-    }
-    for(const url of parsed)if(!urls.includes(url))urls.push(url);
-    return true;
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const field = /^\s*([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(lines[i]);
-    if (!field || !labels.includes(field[1].trim())) continue;
-    add(field[2]);
-    for (let j = i + 1; j < lines.length; j++) {
-      const line=lines[j];
-      if(!/^\s+/.test(line)||!add(line))break;
-      i=j;
+// Image names are display metadata, never dossier keys. Preserve first occurrence order.
+function extractImageItems(rawContent, labels = CREATURE_IMAGE_FIELDS) {
+  const items = [], seen = new Set();
+  const pattern = labels === CREATURE_IMAGE_FIELDS ? LORE_IMAGE_BLOCK_RE : loreImageBlockPattern(labels);
+  const source = String(rawContent ?? '').replace(/<%[\s\S]*?%>/g, '');
+  const unquote = text => text.trim().replace(/^["'“‘]|["'”’]$/g, '').trim();
+  for (const block of source.matchAll(pattern)) {
+    for (const line of block[2].split(/\r\n?|\n/)) {
+      const normalized = line.trim().replace(/^-\s+/, '')
+        .replace(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g, ' $1 ')
+        .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>/gi,
+          (_, q1, q2, q3) => ` ${q1 || q2 || q3 || ''} `)
+        .replace(/([|｜:：])\s+(?=["'“‘<]*https?:\/\/)/gi, '$1');
+      for (const part of normalized.split(/[，,、；]|(?<=\S)\s+(?=["'“‘<]*https?:\/\/)/i)) {
+        // A pipe following a URL separates two old-style URLs, not a caption.
+        const named = /^(?!["'“‘<]*https?:\/\/)([^|｜:：]+?)\s*[|｜:：]\s*(.+)$/i.exec(part.trim());
+        const title = named ? unquote(named[1]) : '';
+        for (const value of (named ? named[2] : part).split(/[|｜]/)) {
+          const url = value.trim().replace(/^["'“‘<]+|["'”’>]+$/g, '');
+          if (!/^https?:\/\/[^\s"'<>]+$/i.test(url) || seen.has(url)) continue;
+          try { const parsed = new URL(url); if (!parsed.hostname || parsed.username || parsed.password || /[\x00-\x1f\x7f]/.test(url)) continue; } catch { continue; }
+          seen.add(url);
+          items.push({ title, url });
+        }
+      }
     }
   }
-  return urls;
+  return items;
+}
+
+function extractImageUrls(rawContent, labels) {
+  return extractImageItems(rawContent, labels).map(item => item.url);
+}
+
+function readLoreImages(content) {
+  const images = extractImageItems(content);
+  const imageUrls = images.map(item => item.url);
+  return { images, imageUrls, imageUrl: imageUrls[0] || '' };
 }
 function extractGeoPatchesFromLorebooks(rawRows) {
   const patches=[],warnings=[];
@@ -8954,7 +8974,7 @@ function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(S
 const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现日期 星期 时刻 出现时间 现象组 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
 for (const key of '出现大区 出现子区 出现城市-区域 出现城市/区域 出现地貌 栖息地貌 栖息地 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
-const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态', '转区必现', '兼任底色', '环境底色', '底色槽位', '科属']);
+const loreScannerPrivateDossierFields = new Set([...CREATURE_IMAGE_FIELDS, ...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态', '转区必现', '兼任底色', '环境底色', '底色槽位', '科属']);
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material'],书籍:['book','book']};
 const loreW3BookHeaderKeys = new Set(['编号', '外号', '状态', '背后的故事']);
@@ -9040,7 +9060,8 @@ function w3ReadDossier(raw) {
   }
   loreW3DossierStats.misses++;
   // Preserve physical line numbers while excluding workshop metadata from the parse copy.
-  const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
+  const body = original.replace(/<%[\s\S]*?%>/g, m => m.replace(/[^\r\n]/g, ' '))
+    .replace(LORE_IMAGE_BLOCK_RE, m => m.replace(/[^\r\n]/g, ''));
   const lines=body.split(/\r\n|\n|\r/u), rows=lines.flatMap((text,i)=>{
     const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
   });
@@ -9201,8 +9222,9 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   if(!classification||!dossier.w3&&classification.role==='entry')return null;
   const {domain,subkind,role,name,sourceKey}=classification, fields=dossier.fields;
   const w3Id=`${domain}:${subkind?subkind+':':''}${sourceKey}`;
-  const body=stripWorkshopMeta(splitEntrySections(raw.content,subkind==='plant'?'plant':domain).narrativeBody).replace(/<%[\s\S]*?%>/g,'');
-  const imageUrls=extractImageUrls(body), compiled=role==='entry'?w3CompileRules(dossier,subkind==='plant'?'plant':domain,getEffectiveGeo()):null;
+  const narrative = splitEntrySections(raw.content, subkind === 'plant' ? 'plant' : domain).narrativeBody.replace(/<%[\s\S]*?%>/g, '');
+  const body = narrative.replace(LORE_IMAGE_BLOCK_RE, '').trim();
+  const compiled=role==='entry'?w3CompileRules(dossier,subkind==='plant'?'plant':domain,getEffectiveGeo()):null;
   const resourceFallback = role !== 'entry' ? '' : subkind === 'plant' ? '奇异植物' : domain === 'material' ? '超凡材料' : '';
   const rawCategory = resourceFallback
     ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
@@ -9229,7 +9251,7 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
     allowedPeriods:compiled?.patch.periodSpec?.allowedPeriods||[],biomeIds:compiled?.patch.biomeIds||[],
     occultProperty:fields['性质与神秘学定性']||null,
     grade:fields['品质与层级']||null,appearance:fields['外观特征']||fields['外形']||'',usage:fields['特性与用途']||'',
-    sourceCreature:fields['来源生物']||'',summary:fields['景象']||fields['核心定义']||fields['外观特征']||'',imageUrls,imageUrl:imageUrls[0]||'',
+    sourceCreature:fields['来源生物']||'',summary:fields['景象']||fields['核心定义']||fields['外观特征']||'',...readLoreImages(narrative),
     ...(compiled?{rule:compiled.patch,diagnostics:compiled.diagnostics}:{}),
   },raw);
 }
@@ -9239,7 +9261,7 @@ function rememberLoreAuthorSource(entry,raw){loreAuthorSources.set(entry,raw);re
 function getLoreAuthorSource(entry){return loreAuthorSources.get(entry);}
 function readLoreDossier(body, domain, name, naturalSplit) {
   const split=naturalSplit||splitEntrySections(body,domain);
-  const normalizedBody = stripWorkshopMeta(split.narrativeBody);
+  const normalizedBody = stripWorkshopMeta(split.narrativeBody.replace(LORE_IMAGE_BLOCK_RE, ''));
   const parsed = parseIndentedFields(normalizedBody, { indent: split.sections[0]?.indent ?? 0 });
   const headers = parsed.lineEntries.filter(entry => entry.key);
   const [intro, shell, child] = headers;
@@ -9637,7 +9659,7 @@ function parseLoreEntries(rawEntries, opts) {
     if (w3Dossier.warnings?.length) scanWarnings.push(...w3Dossier.warnings);
     const w3Entity=w3Classification?.domain==='weather'?w3ReadEntity(raw,w3Classification,w3Dossier):null;
     const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
-    const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody);
+    const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody.replace(LORE_IMAGE_BLOCK_RE, ''));
     const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name,natural.split);
     const explicitTier=w3Dossier.fields['天象层级'] || w3Dossier.fields['气象层级'] || extractField(content,['天象层级','气象层级']);
     const cardEffects=parseWeatherEffectFields(fields);
@@ -9669,8 +9691,6 @@ function parseLoreEntries(rawEntries, opts) {
     const explicitIcon = w3Dossier.fields['气象图标'] || w3Dossier.fields['图标'] || extractField(content, ['气象图标', '图标']);
     const iconKey = inferIconKey(name, tier, explicitIcon);
     const weatherCondition = inferWeatherCondition(name, content);
-    const imageUrls = extractImageUrls(hasNatural?body:raw.content);
-    const imageUrl = imageUrls[0] || '';
 
     const defaults=tier==='disaster'?{effects:{disasterTier:'L2'}}:{};
     const inferred={schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}};
@@ -9782,8 +9802,7 @@ function parseLoreEntries(rawEntries, opts) {
       disabled,
       summary,
       explicitIcon,
-      imageUrls,
-      imageUrl,
+      ...readLoreImages(natural.split.narrativeBody),
       rule, iconKey:rule.icon, regionIds:geoScope?.restricted ? effGeoScopeParents(geoScope) : rule.geo.regionIds, subRegionIds:geoScope?.restricted ? geoScope.subRegionIds : rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
       content: loreScannerStripPrivateDossierFields(body), fields: sceneFields, aliases, travelerNote, travelerNoteLabel,
@@ -10804,15 +10823,15 @@ function parseCreatureEntries(entries) {
     const w3Entity = classificationInfo?.domain === 'creature' ? w3ReadEntity(raw, classificationInfo) : null;
     const legacy=readAstariaRuleBlock(raw.content,'creature-rules');
     const natural=event?null:compileXsmNaturalYaml(raw.content,'creature',getEffectiveGeo(),{authorityTier:legacy.authorityTier});
-    const hasNatural=natural?.split.hasNatural, body=stripWorkshopMeta(hasNatural?natural.split.narrativeBody:raw.content);
+    const hasNatural = natural?.split.hasNatural;
+    const narrative = String((hasNatural ? natural.split.narrativeBody : raw.content) ?? '');
+    const body = stripWorkshopMeta(narrative.replace(LORE_IMAGE_BLOCK_RE, ''));
     const disabled = Boolean(event) || raw.disable === true || raw.enabled === false;
 
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
     const fields = {...(w3Entity?.fields || {}), ...(parsed?.fields || {})};
     if (expansion?.label === '伴生' && !['刷新模式','调度模式','生态定位','入池策略'].some(k => fields[k])) fields['刷新模式'] = '伴生';
-    const imageUrls = extractImageUrls(hasNatural?body:raw.content, CREATURE_IMAGE_FIELDS);
-    const imageUrl = imageUrls[0] || '';
     const bareName = value => String(value || '').trim().replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
     const taggedName = /^\[DLC\]\[魔物\]\[([^\]]+)\]/.exec(normalizedTitle)?.[1] || bareName(normalizedTitle);
     const name = event ? `${event[1]}·${event[3]}` : (expansion && classificationInfo?.name) || parsed?.name || fields['真名'] || fields['名称'] || w3Entity?.name || taggedName;
@@ -10829,7 +10848,7 @@ function parseCreatureEntries(entries) {
       { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
     );
     const definition = fields['核心定义'] || fields['外观特征'] || fields['外形'] || (event ? '潮陆裂天事件条目'
-      : classification || (!CREATURE_IMAGE_FIELDS.some(key => Object.hasOwn(fields, key)) ? body : ''));
+      : classification || body);
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['生态频率'] ?? fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
@@ -10874,8 +10893,7 @@ function parseCreatureEntries(entries) {
       tier: lifeLevel.max,
       body,
       summary,
-      imageUrls,
-      imageUrl,
+      ...readLoreImages(narrative),
       silhouette: event ? '' : buildSilhouette(fields, raw, [name, parsed.name || '', bareName(raw.comment), bareName(raw.name), ...aliases]),
       subdomain: 'monster',
       disabled,
@@ -11636,6 +11654,8 @@ function phenoAttachIdentity(entry, raw, catalogIdentity) {
   // Historical loose-card JSON is a byte-stable public format. The domain catalog
   // needs enumerable keys for its frozen DTO, even when the card has no code.
   if (identity.code) entry.id = identity.stableId;
+  // Empty galleries must not change the legacy loose-card JSON fingerprint.
+  if (!catalogIdentity && !entry.images.length) Object.defineProperty(entry, 'images', { enumerable: false });
   if (catalogIdentity || identity.code || entry.w3) Object.assign(entry, identity);
   else for (const [key, value] of Object.entries(identity)) Object.defineProperty(entry, key, { value });
   return rememberLoreAuthorSource(entry, raw);
@@ -11653,7 +11673,7 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
     const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);
     if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
     const natural=compileXsmNaturalYaml(raw.content,'phenology',getEffectiveGeo());
-    const hasNatural=natural.split.hasNatural,narrativeBody=stripWorkshopMeta(natural.split.narrativeBody);
+    const hasNatural=natural.split.hasNatural,narrativeBody=stripWorkshopMeta(natural.split.narrativeBody.replace(LORE_IMAGE_BLOCK_RE, ''));
     const dossier = readLoreDossier(narrativeBody, 'phenology', name,natural.split);
     const body = dossier.unwrapped ? dossier.publicBody : narrativeBody;
     const field = (...keys) => keys.map(k => dossier.fields[k]).find(Boolean) || '';
@@ -11673,7 +11693,7 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
     const aliases = loreScannerAliases(raw, name, dossier.fields);
     // No invented properties on historical rows that never declared banner data or aliases.
     const bannerFields = w3Entity || durationText || scopeText || salienceText ? { durationText, scopeText, salienceText } : {};
-    const legacy=phenoLegacySkyRule(raw.content);
+    const legacy=phenoLegacySkyRule(String(raw.content || '').replace(LORE_IMAGE_BLOCK_RE, ''));
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null, explicitRule=authored?.rule||legacy;
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
@@ -11761,7 +11781,6 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
     const category = hasNatural || (v2?.valence != null && natureCode !== rule.valence)
       ? PHENO_VALENCE_LABELS[rule.valence] || nature : nature;
     const severityLabel = (PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0];
-    const imageUrls=extractImageUrls(hasNatural?narrativeBody:raw.content);
     const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
     let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
       {id:'phenology',hasPoolPrerequisites:()=>Boolean(isGuaranteedMode||v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint))})
@@ -11773,7 +11792,7 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
       ...(!w3Entity && field('影响') ? { impactText: field('影响') } : {}),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw,catalogIdentity)];
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,...readLoreImages(natural.split.narrativeBody),...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw,catalogIdentity)];
   });
 }
 
@@ -19561,7 +19580,8 @@ function createManifestDomain(manifest) {
     const dossier=expansion && w3ReadDossier(r);
     const name=expansion ? dossier.parent || dossier.fields['真名'] || dossier.fields['名称'] || expansion.name : authoringTitleName(title,m.entryPrefix);
     if(!name)return [];
-    const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(body,[f.key])]));
+    const prose = body.replace(LORE_IMAGE_BLOCK_RE, '');
+    const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(f.slot === 'illustration' ? body : prose,[f.key])]));
     const rules=normalizeCustomRule(authoringReadCustomRule(r.content));
     return [{id:name,name, fields,rules, admission:poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'})}]; });
   const persistence = authoringManifestPersistence(m);
@@ -19584,7 +19604,7 @@ function createManifestDomain(manifest) {
       }
       const limit = Math.min(2, Math.max(1, Number(m.maxItemsPerTurn) || 1));
       const picked = items.sort((a, b) => a.score - b.score).slice(0, limit).map(item => item.entry);
-      const lines = picked.map(entry => [entry.name, ...m.fields.filter(field => field.injectOnHere)
+      const lines = picked.map(entry => [entry.name, ...m.fields.filter(field => field.injectOnHere && field.slot !== 'illustration')
         .map(field => entry.fields[field.key])].filter(Boolean).join('：'));
       const text = lines.join('；');
       const result = { pickedIds: picked.map(entry => entry.id), customSummary: text ? `${m.promptHeader || m.label}：${text}` : '' };
@@ -20028,7 +20048,7 @@ function parseBookEntries(rows) {
         return val ? `${key}: ${val}` : '';
       })
       .filter(Boolean);
-    const imageUrls = extractImageUrls([...headerImageLines, raw.content || ''].join('\n'));
+    const illustrations = readLoreImages([...headerImageLines, raw.content || ''].join('\n'));
     entries.push(rememberLoreAuthorSource({
       ...identity, id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
       domain: 'book', subkind: 'book', name, title: readWorldbookRowTitle(raw),
@@ -20047,7 +20067,7 @@ function parseBookEntries(rows) {
       geoScope: poolAdmParseGeo(fields, getEffectiveGeo()),
       chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.value })),
       readingGain: fields['阅读收获'] ?? '',
-      imageUrls, imageUrl: imageUrls[0] || '',
+      ...illustrations,
       directMentionOnly: infoTier === '失传',
       admission: Object.freeze({ ...admission, ...(admission.channel === 'impact_only' ? { badgeText: '按需唤醒' } : {}),
         onDemandEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier !== '失传',
@@ -21645,7 +21665,7 @@ function w3Field(entry, ...names) {
 }
 function w3PublicProse(value, max, occultEnabled = false, { usages = false, allowConditionalHook = false, occultNotes } = {}) {
   if (typeof value !== 'string') return '';
-  const lines = value.replace(/<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)/g, '\n').split(/\r?\n/);
+  const lines = value.replace(LORE_IMAGE_BLOCK_RE, '').replace(/<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)/g, '\n').split(/\r?\n/);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i].trim().replace(/^[-*]\s+/, '');
@@ -21693,7 +21713,7 @@ function w3FragmentText(entry, lit, key, occultEnabled, max) {
 function w3ExtractFallbackProse(entry) {
   const body = entry?.body ?? entry?.content;
   if (typeof body !== 'string') return '';
-  const prose = body.split(/\r?\n/).filter(line => {
+  const prose = body.replace(LORE_IMAGE_BLOCK_RE, '').split(/\r?\n/).filter(line => {
     const text = line.trim();
     if (!text) return false;
     const label = /^([^\s:：]{1,24})\s*[:：]/.exec(text)?.[1];
@@ -30020,9 +30040,22 @@ function extractIllustrationHostLabel(rawUrl) {
   }
 }
 
+// The image box owns its selection. No gallery payload is serialized into the DOM.
+function awOverlayGalleryHtml(images) {
+  if (!images?.length) return '';
+  const caption = images[0].title || '';
+  if (images.length === 1 && !caption) return '';
+  const buttons = images.length > 1 ? images.map((item, index) => {
+    const label = item.title || `${index + 1} / ${images.length}`;
+    return `<button type="button" class="aw-img-choice" data-aw-img-index="${index}" aria-pressed="${index === 0}">${esc(label)}</button>`;
+  }).join('') : '';
+  return `<div class="aw-img-gallery" data-aw-img-gallery="1">${buttons ? `<div class="aw-img-choices" role="group" aria-label="选择配图">${buttons}</div>` : ''}
+    <div class="aw-img-caption" data-aw-img-caption="1" aria-live="polite">${esc(caption)}</div></div>`;
+}
+
 function renderCodexIllustrationHtml(spec) {
   const s = spec || {};
-  const url = cleanIllustrationUrl(s.imageUrl);
+  const url = cleanIllustrationUrl(s.images?.[0]?.url || s.imageUrl);
   if (!url) return '';
 
   const concealed = Boolean(s.concealed);
@@ -30068,6 +30101,7 @@ function renderCodexIllustrationHtml(spec) {
         <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试加载</button>
       </div>
     </div>
+    ${awOverlayGalleryHtml(s.images)}
     ${peekStatusBar}
   </div>`;
 }
@@ -30076,7 +30110,7 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   if (!containerEl || typeof containerEl.querySelector !== 'function') return;
   const s = spec || {};
   const doc = preferCodexOwnerDoc(s.doc || containerEl.ownerDocument);
-  const url = cleanIllustrationUrl(s.imageUrl);
+  let url = cleanIllustrationUrl(s.images?.[0]?.url || s.imageUrl);
   if (!url || !doc) return;
 
   const box = s.boxSelector
@@ -30169,6 +30203,27 @@ function bindCodexIllustrationEvents(containerEl, spec) {
     };
   }
 
+  if (isSilBox) return;
+  const images = Array.isArray(s.images) ? s.images : [];
+  let imageTitle = images[0]?.title || '';
+  const buttons = Array.from(box?.querySelectorAll?.('[data-aw-img-index]') || []);
+  const caption = findEl('[data-aw-img-caption]');
+  const host = findEl('.aw-codex-img-err-host');
+  buttons.forEach((button, index) => {
+    button.onclick = ev => {
+      ev?.stopPropagation?.();
+      const next = cleanIllustrationUrl(images[index]?.url);
+      if (!img || !next || next === url) return;
+      url = next;
+      imageTitle = images[index].title || '';
+      buttons.forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+      if (caption) caption.textContent = imageTitle;
+      if (host) host.textContent = `图床：${extractIllustrationHostLabel(url)}`;
+      markErrorState(false);
+      img.setAttribute('src', url);
+    };
+  });
+
   const zoomWrap = findEl('[data-aw-img-zoom="1"]');
   const handleOpenLightbox = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -30178,7 +30233,7 @@ function bindCodexIllustrationEvents(containerEl, spec) {
     const displayTitle = (!s.concealed || s.nameRevealed)
       ? String(s.title || '')
       : String(s.maskedTitle || '未知图鉴原图');
-    const lb = openAwImageLightbox(doc, url, displayTitle, s.subtitle || '', {
+    const lb = openAwImageLightbox(doc, url, displayTitle, imageTitle || s.subtitle || '', {
       themeSourceEl: s.themeSourceEl || null,
       onClose: s.onCloseLightbox
     });
@@ -32719,6 +32774,16 @@ function getAwCodexCss() {
         gap: 0;
       }
       .aw-codex-img-box > .aw-codex-img-wrap { margin-top: 0; }
+      .aw-img-gallery { min-width: 0; text-align: center; }
+      .aw-img-choices { display: flex; gap: 5px; overflow-x: auto; padding: 5px 2px 1px; justify-content: safe center; }
+      .aw-img-choice {
+        flex: none; max-width: 90%; padding: 3px 10px; border-radius: 999px; background: transparent;
+        border: 1px solid var(--aw-book-brass); color: inherit; font-size: calc(11px * var(--aw-font-scale, 1));
+        white-space: nowrap; text-overflow: ellipsis; overflow: hidden; cursor: pointer;
+      }
+      .aw-img-choice[aria-pressed="true"] { background: color-mix(in srgb, var(--aw-book-brass) 22%, transparent); font-weight: 700; }
+      .aw-img-caption { margin-top: 4px; overflow-wrap: anywhere; font-size: calc(11px * var(--aw-font-scale, 1)); }
+      .aw-img-caption:empty { display: none; }
       .aw-codex-img-wrap {
         margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
@@ -38667,7 +38732,7 @@ function loreResolveBuiltinDomain(rawContent, entryOrOpts) {
 }
 
 function loreSanitizeBuiltinProse(rawContent, entryOrOpts) {
-  const str = String(rawContent || '');
+  const str = String(rawContent || '').replace(LORE_IMAGE_BLOCK_RE, '');
   const domain = loreResolveBuiltinDomain(str, entryOrOpts);
   if (domain && typeof awLoreAuthoringApi?.authoring?.stripRuleSections === 'function') {
     try { return awLoreAuthoringApi.authoring.stripRuleSections(domain, str).trim(); } catch (e) { /* conservative prose */ }
@@ -39846,9 +39911,10 @@ function bindCodexDetailActions(containerEl, spec) {
       if (!imageUrl) return;
       const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
       const artSpec = typeof s.illustrationSpec === 'function' ? s.illustrationSpec(box, imageUrl, isSil) : s.illustrationSpec;
-      bindCodexIllustrationEvents(containerEl, Object.assign({
+      bindCodexIllustrationEvents(boxes.length > 1 ? box : containerEl, Object.assign({
         doc,
         imageUrl,
+        images: s.entry?.images,
         title: s.name || s.title || '',
         maskedTitle: `未知${s.domainTitle || '词条'} · 临时偷看原图`,
         subtitle: s.domainTitle || '',
@@ -52623,7 +52689,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
         } : { mode: 'hidden' },
       entryCue: { active: cueActive },
       illustrationHtml: selected.imageUrl ? renderCodexIllustrationHtml({
-        imageUrl: selected.imageUrl, title: selected.name, maskedTitle: `未知${tier} · 临时偷看原图`,
+        imageUrl: selected.imageUrl, images: selected.images, title: selected.name, maskedTitle: `未知${tier} · 临时偷看原图`,
         concealed: !showTrueVisual, isPeekedImage: isImagePeeked, nameRevealed: showTrueTitle,
         wrapAttrs: 'data-aw-cx-img-wrap="1"', imgAttrs: 'data-aw-cx-img="1"'
       }) : '',
@@ -53263,8 +53329,8 @@ function phenologyCodexAdapterArticle(row, view) {
   const titlePeeked = peekView.title;
   const fullPeeked = peekView.full;
   const imagePeeked = Boolean(isMasked && !fullPeeked && peekView.image);
-  const imageUrl = entry.imageUrl || (String(entry.body || entry.content || '').match(/^\s*(?:图鉴配图|配图|插图|图片)\s*[:：]\s*([^\r\n]+)/m) || [])[1] || '';
-  const imageHtml = imageUrl ? renderCodexIllustrationHtml({ imageUrl, title: entry.name, maskedTitle: `${maskedTitle} · 临时偷看原图`,
+  const imageUrl = entry.imageUrl || entry.imageUrls?.[0] || '';
+  const imageHtml = imageUrl ? renderCodexIllustrationHtml({ imageUrl, images: entry.images, title: entry.name, maskedTitle: `${maskedTitle} · 临时偷看原图`,
     concealed: isMasked && !fullPeeked, isPeekedImage: imagePeeked, nameRevealed: !isMasked || titlePeeked,
     wrapAttrs: 'data-aw-pheno-img-wrap="1"', imgAttrs: 'data-aw-pheno-img="1"' }) : '';
   const regionHint = phenologyCodexAdapterRegionHint(entry, view.geo);
@@ -54089,7 +54155,7 @@ function creatureResourceRenderDetail(cfg) {
   const imageUrl = entry.imageUrl || (Array.isArray(entry.imageUrls) && entry.imageUrls[0]) || '';
   const illustrationHtml = imageUrl
     ? renderCodexIllustrationHtml({
-      imageUrl,
+      imageUrl, images: entry.images,
       title: entry.name,
       maskedTitle: idInfo.maskedTitle,
       concealed: !showTrueVisual,
@@ -55493,7 +55559,7 @@ function createCreatureCodexPage(ctx) {
         policyBarHtml: isCodexOnlySel ? `<span class="aw-weight-seg aw-weight-ctrl-bar" data-aw-weight-ctrl="1">${resetHtml}</span>` : controls,
         peekBannerHtml,
         illustrationHtml: renderCodexIllustrationHtml({
-          imageUrl: selected.imageUrl || (Array.isArray(selected.imageUrls) && selected.imageUrls[0]),
+          images: selected.images, imageUrl: selected.imageUrl || (Array.isArray(selected.imageUrls) && selected.imageUrls[0]),
           title: selected.name,
           maskedTitle: idInfo.maskedTitle,
           concealed: !showTrueVisual,
@@ -58481,7 +58547,7 @@ function renderBookDossierParts(entry, options = {}) {
   </div>`;
   const illustrationHtml = imageUrl
     ? renderCodexIllustrationHtml({
-      imageUrl,
+      imageUrl, images: entry.images,
       title: realTitle,
       maskedTitle: BOOK_UNKNOWN_TITLE,
       concealed: !revealed && !browseAll,

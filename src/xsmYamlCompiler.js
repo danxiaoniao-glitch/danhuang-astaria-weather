@@ -1,3 +1,4 @@
+const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 const { entryReferenceToken } = require('./entryIdentity');
 const { xsmYamlLexicon } = require('./catalog/xsmLexiconCatalog');
 const { PHENO_SLOT_DOSSIER_CODES, PHENO_SEVERITY_CODES, PHENO_VALENCE_CODES, SKY_DOSSIER_WEATHER_CODES, SKY_JUST_CLEARED_LABEL, WEATHER_TIER_CODES } = require('./catalog/domainSignalCatalog');
@@ -22,7 +23,9 @@ function splitEntrySections(rawContent,domain){
   const comments=Array.from(raw.matchAll(/<%#[\s\S]*?%>/g));
   const lineAt=i=>1+(raw.slice(0,i).match(/\n/g)||[]).length;
   const legacyBlocks=comments.filter(m=>new RegExp(`^<%#\\s*astaria-${xsmYamlProtocols[domain]}:v1\\b`).test(m[0])).map(m=>({key:xsmYamlProtocols[domain],start:m.index,end:m.index+m[0].length,line:lineAt(m.index),endLine:lineAt(m.index+m[0].length-1),indent:0,text:m[0]}));
-  const safe=lines.map(row=>comments.some(m=>row.start<m.index+m[0].length&&row.end>m.index)?'':row.text);
+  // Image captions may be identical to rule names; mask them without moving source spans.
+  const masked = raw.replace(LORE_IMAGE_BLOCK_RE, block => block.replace(/[^\r\n]/g, ' '));
+  const safe=lines.map(row=>comments.some(m=>row.start<m.index+m[0].length&&row.end>m.index)?'':masked.slice(row.start,row.start+row.text.length));
   // Loose cards retain the metadata that pack expansion strips before compilation.
   const skyDomain=domain==='weather'||domain==='phenology';
   const first=safe.findIndex(s=>s.trim()&&!/^\s*#/.test(s)&&!(skyDomain&&/^\s*(?:编号|外号|俗称|别名|触发词|状态)\s*[:：]/.test(s)));
@@ -794,7 +797,7 @@ function xsmFailClosedAdmission(admission,reason='xsm_rule_error'){
   return Object.freeze({...admission,poolEligible:false,reason,badgeText:'规则错误 · 不进入随机池'});
 }
 function stripXsmRuleSectionsForProse(rawContent,domain){
-  return splitEntrySections(rawContent,domain).narrativeBody.replace(/<%#[\s\S]*?%>/g,'');
+  return splitEntrySections(rawContent,domain).narrativeBody.replace(LORE_IMAGE_BLOCK_RE, '').replace(/<%#[\s\S]*?%>/g,'');
 }
 
 function xsmYamlComparable(domain,rule){

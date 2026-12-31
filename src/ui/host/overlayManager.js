@@ -312,9 +312,22 @@ function extractIllustrationHostLabel(rawUrl) {
   }
 }
 
+// The image box owns its selection. No gallery payload is serialized into the DOM.
+function awOverlayGalleryHtml(images) {
+  if (!images?.length) return '';
+  const caption = images[0].title || '';
+  if (images.length === 1 && !caption) return '';
+  const buttons = images.length > 1 ? images.map((item, index) => {
+    const label = item.title || `${index + 1} / ${images.length}`;
+    return `<button type="button" class="aw-img-choice" data-aw-img-index="${index}" aria-pressed="${index === 0}">${esc(label)}</button>`;
+  }).join('') : '';
+  return `<div class="aw-img-gallery" data-aw-img-gallery="1">${buttons ? `<div class="aw-img-choices" role="group" aria-label="选择配图">${buttons}</div>` : ''}
+    <div class="aw-img-caption" data-aw-img-caption="1" aria-live="polite">${esc(caption)}</div></div>`;
+}
+
 function renderCodexIllustrationHtml(spec) {
   const s = spec || {};
-  const url = cleanIllustrationUrl(s.imageUrl);
+  const url = cleanIllustrationUrl(s.images?.[0]?.url || s.imageUrl);
   if (!url) return '';
 
   const concealed = Boolean(s.concealed);
@@ -360,6 +373,7 @@ function renderCodexIllustrationHtml(spec) {
         <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试加载</button>
       </div>
     </div>
+    ${awOverlayGalleryHtml(s.images)}
     ${peekStatusBar}
   </div>`;
 }
@@ -368,7 +382,7 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   if (!containerEl || typeof containerEl.querySelector !== 'function') return;
   const s = spec || {};
   const doc = preferCodexOwnerDoc(s.doc || containerEl.ownerDocument);
-  const url = cleanIllustrationUrl(s.imageUrl);
+  let url = cleanIllustrationUrl(s.images?.[0]?.url || s.imageUrl);
   if (!url || !doc) return;
 
   const box = s.boxSelector
@@ -461,6 +475,27 @@ function bindCodexIllustrationEvents(containerEl, spec) {
     };
   }
 
+  if (isSilBox) return;
+  const images = Array.isArray(s.images) ? s.images : [];
+  let imageTitle = images[0]?.title || '';
+  const buttons = Array.from(box?.querySelectorAll?.('[data-aw-img-index]') || []);
+  const caption = findEl('[data-aw-img-caption]');
+  const host = findEl('.aw-codex-img-err-host');
+  buttons.forEach((button, index) => {
+    button.onclick = ev => {
+      ev?.stopPropagation?.();
+      const next = cleanIllustrationUrl(images[index]?.url);
+      if (!img || !next || next === url) return;
+      url = next;
+      imageTitle = images[index].title || '';
+      buttons.forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+      if (caption) caption.textContent = imageTitle;
+      if (host) host.textContent = `图床：${extractIllustrationHostLabel(url)}`;
+      markErrorState(false);
+      img.setAttribute('src', url);
+    };
+  });
+
   const zoomWrap = findEl('[data-aw-img-zoom="1"]');
   const handleOpenLightbox = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -470,7 +505,7 @@ function bindCodexIllustrationEvents(containerEl, spec) {
     const displayTitle = (!s.concealed || s.nameRevealed)
       ? String(s.title || '')
       : String(s.maskedTitle || '未知图鉴原图');
-    const lb = openAwImageLightbox(doc, url, displayTitle, s.subtitle || '', {
+    const lb = openAwImageLightbox(doc, url, displayTitle, imageTitle || s.subtitle || '', {
       themeSourceEl: s.themeSourceEl || null,
       onClose: s.onCloseLightbox
     });

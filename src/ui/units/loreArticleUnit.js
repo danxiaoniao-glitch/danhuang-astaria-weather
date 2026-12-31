@@ -1,3 +1,4 @@
+const { LORE_IMAGE_BLOCK_RE } = require('../../catalog/creatureEcologyCatalog');
 const { esc } = require('../host/domUtils');
 const { renderUiIcon } = require('../../icons');
 const {
@@ -60,7 +61,7 @@ function loreResolveBuiltinDomain(rawContent, entryOrOpts) {
 }
 
 function loreSanitizeBuiltinProse(rawContent, entryOrOpts) {
-  const str = String(rawContent || '');
+  const str = String(rawContent || '').replace(LORE_IMAGE_BLOCK_RE, '');
   const domain = loreResolveBuiltinDomain(str, entryOrOpts);
   if (domain && typeof awLoreAuthoringApi?.authoring?.stripRuleSections === 'function') {
     try { return awLoreAuthoringApi.authoring.stripRuleSections(domain, str).trim(); } catch (e) { /* conservative prose */ }
@@ -1239,9 +1240,10 @@ function bindCodexDetailActions(containerEl, spec) {
       if (!imageUrl) return;
       const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
       const artSpec = typeof s.illustrationSpec === 'function' ? s.illustrationSpec(box, imageUrl, isSil) : s.illustrationSpec;
-      bindCodexIllustrationEvents(containerEl, Object.assign({
+      bindCodexIllustrationEvents(boxes.length > 1 ? box : containerEl, Object.assign({
         doc,
         imageUrl,
+        images: s.entry?.images,
         title: s.name || s.title || '',
         maskedTitle: `未知${s.domainTitle || '词条'} · 临时偷看原图`,
         subtitle: s.domainTitle || '',

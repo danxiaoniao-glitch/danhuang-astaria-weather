@@ -900,7 +900,7 @@ function createCreatureCodexPage(ctx) {
         policyBarHtml: isCodexOnlySel ? `<span class="aw-weight-seg aw-weight-ctrl-bar" data-aw-weight-ctrl="1">${resetHtml}</span>` : controls,
         peekBannerHtml,
         illustrationHtml: renderCodexIllustrationHtml({
-          imageUrl: selected.imageUrl || (Array.isArray(selected.imageUrls) && selected.imageUrls[0]),
+          images: selected.images, imageUrl: selected.imageUrl || (Array.isArray(selected.imageUrls) && selected.imageUrls[0]),
           title: selected.name,
           maskedTitle: idInfo.maskedTitle,
           concealed: !showTrueVisual,

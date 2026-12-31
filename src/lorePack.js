@@ -1,3 +1,4 @@
+const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 const { stripWorkshopMeta } = require("./dossierParser");
 const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
@@ -9,7 +10,7 @@ const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
 const loreScannerAliasGeneric = /^(?:脚本托管中，不要念这句话喔|蛋黄鸟派脚本托管中|世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
 
 function loreScannerAliases(raw, name, fields = {}) {
-  const body = stripWorkshopMeta(String(raw?.content || ''));
+  const body = stripWorkshopMeta(String(raw?.content || '').replace(LORE_IMAGE_BLOCK_RE, ''));
   const listed = [raw?.keysecondary, raw?.key, raw?.keys, raw?.strategy?.keys?.keys, raw?.strategy?.keys_secondary?.keys,
     ...loreScannerAliasFields.flatMap(key => [fields[key], raw?.[key]])];
   for (const line of body.split(/\r\n|\n|\r/u)) {

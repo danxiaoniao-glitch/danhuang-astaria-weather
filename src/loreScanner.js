@@ -105,6 +105,7 @@ function loreScannerEvaluateEphemeris(rows, statData, meteorDays) {
 
 const { poolAdmResolve, poolAdmParseGeo, poolAdmMonths, poolAdmPeriods } = require('./poolAdmission');
 const { inspectWorldbookCompatibility } = require('./versioning');
+const { CREATURE_IMAGE_FIELDS, LORE_IMAGE_BLOCK_RE, loreImageBlockPattern } = require('./catalog/creatureEcologyCatalog');
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
 const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields } = require('./lorePack');
 const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
@@ -148,33 +149,44 @@ function collectFields(content, labels) {
   return parts.join(' ');
 }
 
-// Read only labelled image fields plus indented URL-only backup lines.
-function extractImageUrls(rawContent, labels = ['图鉴配图', '配图', '插图', '图片']) {
-  const lines = stripWorkshopMeta(rawContent).split(/\r?\n/), urls = [];
-  const add=text=>{
-    const normalized=String(text||'')
-      .replace(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g,' $1 ')
-      .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>/gi,(_,q1,q2,q3)=>` ${q1||q2||q3||''} `);
-    const tokens=normalized.replace(/["'“”‘’<>]/g,'').trim().split(/[\s，,、|]+/).filter(Boolean);
-    if(!tokens.length||tokens.some(url=>!/^https?:\/\//i.test(url)))return false;
-    const parsed=[];
-    for(const url of tokens){
-      try{if(!new URL(url).hostname)return false;parsed.push(url);}catch{return false;}
-    }
-    for(const url of parsed)if(!urls.includes(url))urls.push(url);
-    return true;
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const field = /^\s*([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(lines[i]);
-    if (!field || !labels.includes(field[1].trim())) continue;
-    add(field[2]);
-    for (let j = i + 1; j < lines.length; j++) {
-      const line=lines[j];
-      if(!/^\s+/.test(line)||!add(line))break;
-      i=j;
+// Image names are display metadata, never dossier keys. Preserve first occurrence order.
+function extractImageItems(rawContent, labels = CREATURE_IMAGE_FIELDS) {
+  const items = [], seen = new Set();
+  const pattern = labels === CREATURE_IMAGE_FIELDS ? LORE_IMAGE_BLOCK_RE : loreImageBlockPattern(labels);
+  const source = String(rawContent ?? '').replace(/<%[\s\S]*?%>/g, '');
+  const unquote = text => text.trim().replace(/^["'“‘]|["'”’]$/g, '').trim();
+  for (const block of source.matchAll(pattern)) {
+    for (const line of block[2].split(/\r\n?|\n/)) {
+      const normalized = line.trim().replace(/^-\s+/, '')
+        .replace(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g, ' $1 ')
+        .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>/gi,
+          (_, q1, q2, q3) => ` ${q1 || q2 || q3 || ''} `)
+        .replace(/([|｜:：])\s+(?=["'“‘<]*https?:\/\/)/gi, '$1');
+      for (const part of normalized.split(/[，,、；]|(?<=\S)\s+(?=["'“‘<]*https?:\/\/)/i)) {
+        // A pipe following a URL separates two old-style URLs, not a caption.
+        const named = /^(?!["'“‘<]*https?:\/\/)([^|｜:：]+?)\s*[|｜:：]\s*(.+)$/i.exec(part.trim());
+        const title = named ? unquote(named[1]) : '';
+        for (const value of (named ? named[2] : part).split(/[|｜]/)) {
+          const url = value.trim().replace(/^["'“‘<]+|["'”’>]+$/g, '');
+          if (!/^https?:\/\/[^\s"'<>]+$/i.test(url) || seen.has(url)) continue;
+          try { const parsed = new URL(url); if (!parsed.hostname || parsed.username || parsed.password || /[\x00-\x1f\x7f]/.test(url)) continue; } catch { continue; }
+          seen.add(url);
+          items.push({ title, url });
+        }
+      }
     }
   }
-  return urls;
+  return items;
+}
+
+function extractImageUrls(rawContent, labels) {
+  return extractImageItems(rawContent, labels).map(item => item.url);
+}
+
+function readLoreImages(content) {
+  const images = extractImageItems(content);
+  const imageUrls = images.map(item => item.url);
+  return { images, imageUrls, imageUrl: imageUrls[0] || '' };
 }
 
 const { normalizeGeoPatchPayload, getEffectiveGeo, effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoScopeParents } = require('./effectiveGeo');
@@ -203,7 +215,7 @@ function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(S
 const DOSSIER_SYSTEM_FIELDS = new Set(('出现时段 出现日期 星期 时刻 出现时间 现象组 出现城市-区域 现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
 for (const key of '出现大区 出现子区 出现城市-区域 出现城市/区域 出现地貌 栖息地貌 栖息地 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreScannerAdmissionFields = ['刷新模式', '入池策略', '调度模式'];
-const loreScannerPrivateDossierFields = new Set([...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态', '转区必现', '兼任底色', '环境底色', '底色槽位', '科属']);
+const loreScannerPrivateDossierFields = new Set([...CREATURE_IMAGE_FIELDS, ...loreScannerAdmissionFields, ...loreScannerAliasFields, '编号', '状态', '转区必现', '兼任底色', '环境底色', '底色槽位', '科属']);
 for (const key of [...loreScannerPrivateDossierFields, '持续时间', '影响广度', '显著度', '现象名称', '场景表现', '天象表现', '现象表现']) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material'],书籍:['book','book']};
 const loreW3BookHeaderKeys = new Set(['编号', '外号', '状态', '背后的故事']);
@@ -289,7 +301,8 @@ function w3ReadDossier(raw) {
   }
   loreW3DossierStats.misses++;
   // Preserve physical line numbers while excluding workshop metadata from the parse copy.
-  const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
+  const body = original.replace(/<%[\s\S]*?%>/g, m => m.replace(/[^\r\n]/g, ' '))
+    .replace(LORE_IMAGE_BLOCK_RE, m => m.replace(/[^\r\n]/g, ''));
   const lines=body.split(/\r\n|\n|\r/u), rows=lines.flatMap((text,i)=>{
     const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
   });
@@ -450,8 +463,9 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   if(!classification||!dossier.w3&&classification.role==='entry')return null;
   const {domain,subkind,role,name,sourceKey}=classification, fields=dossier.fields;
   const w3Id=`${domain}:${subkind?subkind+':':''}${sourceKey}`;
-  const body=stripWorkshopMeta(splitEntrySections(raw.content,subkind==='plant'?'plant':domain).narrativeBody).replace(/<%[\s\S]*?%>/g,'');
-  const imageUrls=extractImageUrls(body), compiled=role==='entry'?w3CompileRules(dossier,subkind==='plant'?'plant':domain,getEffectiveGeo()):null;
+  const narrative = splitEntrySections(raw.content, subkind === 'plant' ? 'plant' : domain).narrativeBody.replace(/<%[\s\S]*?%>/g, '');
+  const body = narrative.replace(LORE_IMAGE_BLOCK_RE, '').trim();
+  const compiled=role==='entry'?w3CompileRules(dossier,subkind==='plant'?'plant':domain,getEffectiveGeo()):null;
   const resourceFallback = role !== 'entry' ? '' : subkind === 'plant' ? '奇异植物' : domain === 'material' ? '超凡材料' : '';
   const rawCategory = resourceFallback
     ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
@@ -478,7 +492,7 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
     allowedPeriods:compiled?.patch.periodSpec?.allowedPeriods||[],biomeIds:compiled?.patch.biomeIds||[],
     occultProperty:fields['性质与神秘学定性']||null,
     grade:fields['品质与层级']||null,appearance:fields['外观特征']||fields['外形']||'',usage:fields['特性与用途']||'',
-    sourceCreature:fields['来源生物']||'',summary:fields['景象']||fields['核心定义']||fields['外观特征']||'',imageUrls,imageUrl:imageUrls[0]||'',
+    sourceCreature:fields['来源生物']||'',summary:fields['景象']||fields['核心定义']||fields['外观特征']||'',...readLoreImages(narrative),
     ...(compiled?{rule:compiled.patch,diagnostics:compiled.diagnostics}:{}),
   },raw);
 }
@@ -488,7 +502,7 @@ function rememberLoreAuthorSource(entry,raw){loreAuthorSources.set(entry,raw);re
 function getLoreAuthorSource(entry){return loreAuthorSources.get(entry);}
 function readLoreDossier(body, domain, name, naturalSplit) {
   const split=naturalSplit||splitEntrySections(body,domain);
-  const normalizedBody = stripWorkshopMeta(split.narrativeBody);
+  const normalizedBody = stripWorkshopMeta(split.narrativeBody.replace(LORE_IMAGE_BLOCK_RE, ''));
   const parsed = parseIndentedFields(normalizedBody, { indent: split.sections[0]?.indent ?? 0 });
   const headers = parsed.lineEntries.filter(entry => entry.key);
   const [intro, shell, child] = headers;
@@ -886,7 +900,7 @@ function parseLoreEntries(rawEntries, opts) {
     if (w3Dossier.warnings?.length) scanWarnings.push(...w3Dossier.warnings);
     const w3Entity=w3Classification?.domain==='weather'?w3ReadEntity(raw,w3Classification,w3Dossier):null;
     const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
-    const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody);
+    const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody.replace(LORE_IMAGE_BLOCK_RE, ''));
     const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name,natural.split);
     const explicitTier=w3Dossier.fields['天象层级'] || w3Dossier.fields['气象层级'] || extractField(content,['天象层级','气象层级']);
     const cardEffects=parseWeatherEffectFields(fields);
@@ -918,8 +932,6 @@ function parseLoreEntries(rawEntries, opts) {
     const explicitIcon = w3Dossier.fields['气象图标'] || w3Dossier.fields['图标'] || extractField(content, ['气象图标', '图标']);
     const iconKey = inferIconKey(name, tier, explicitIcon);
     const weatherCondition = inferWeatherCondition(name, content);
-    const imageUrls = extractImageUrls(hasNatural?body:raw.content);
-    const imageUrl = imageUrls[0] || '';
 
     const defaults=tier==='disaster'?{effects:{disasterTier:'L2'}}:{};
     const inferred={schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}};
@@ -1031,8 +1043,7 @@ function parseLoreEntries(rawEntries, opts) {
       disabled,
       summary,
       explicitIcon,
-      imageUrls,
-      imageUrl,
+      ...readLoreImages(natural.split.narrativeBody),
       rule, iconKey:rule.icon, regionIds:geoScope?.restricted ? effGeoScopeParents(geoScope) : rule.geo.regionIds, subRegionIds:geoScope?.restricted ? geoScope.subRegionIds : rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
       content: loreScannerStripPrivateDossierFields(body), fields: sceneFields, aliases, travelerNote, travelerNoteLabel,
@@ -1281,5 +1292,5 @@ module.exports = {
   parseLoreEntries, expandWorldbookPackRows, loreScannerAliases,
   scanActiveWorldbooks,
   findBracketedLoreTerms,
-  extractImageUrls
+  extractImageItems, extractImageUrls, readLoreImages
 };

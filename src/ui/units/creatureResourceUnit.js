@@ -794,7 +794,7 @@ function creatureResourceRenderDetail(cfg) {
   const imageUrl = entry.imageUrl || (Array.isArray(entry.imageUrls) && entry.imageUrls[0]) || '';
   const illustrationHtml = imageUrl
     ? renderCodexIllustrationHtml({
-      imageUrl,
+      imageUrl, images: entry.images,
       title: entry.name,
       maskedTitle: idInfo.maskedTitle,
       concealed: !showTrueVisual,

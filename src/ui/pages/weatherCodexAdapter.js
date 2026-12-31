@@ -657,7 +657,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
         } : { mode: 'hidden' },
       entryCue: { active: cueActive },
       illustrationHtml: selected.imageUrl ? renderCodexIllustrationHtml({
-        imageUrl: selected.imageUrl, title: selected.name, maskedTitle: `未知${tier} · 临时偷看原图`,
+        imageUrl: selected.imageUrl, images: selected.images, title: selected.name, maskedTitle: `未知${tier} · 临时偷看原图`,
         concealed: !showTrueVisual, isPeekedImage: isImagePeeked, nameRevealed: showTrueTitle,
         wrapAttrs: 'data-aw-cx-img-wrap="1"', imgAttrs: 'data-aw-cx-img="1"'
       }) : '',

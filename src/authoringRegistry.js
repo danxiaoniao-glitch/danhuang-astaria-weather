@@ -1,3 +1,4 @@
+const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 const { readAstariaRuleBlock, mergeAstariaRules, normalizeWeatherRule } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, serializeXsmNaturalYaml, xsmYamlLeafRecords, xsmYamlComparable, xsmYamlEditNatural,
   xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet, stripXsmRuleSectionsForProse, splitEntrySections } = require('./xsmYamlCompiler');
@@ -96,7 +97,8 @@ function createManifestDomain(manifest) {
     const dossier=expansion && w3ReadDossier(r);
     const name=expansion ? dossier.parent || dossier.fields['真名'] || dossier.fields['名称'] || expansion.name : authoringTitleName(title,m.entryPrefix);
     if(!name)return [];
-    const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(body,[f.key])]));
+    const prose = body.replace(LORE_IMAGE_BLOCK_RE, '');
+    const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(f.slot === 'illustration' ? body : prose,[f.key])]));
     const rules=normalizeCustomRule(authoringReadCustomRule(r.content));
     return [{id:name,name, fields,rules, admission:poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'})}]; });
   const persistence = authoringManifestPersistence(m);
@@ -119,7 +121,7 @@ function createManifestDomain(manifest) {
       }
       const limit = Math.min(2, Math.max(1, Number(m.maxItemsPerTurn) || 1));
       const picked = items.sort((a, b) => a.score - b.score).slice(0, limit).map(item => item.entry);
-      const lines = picked.map(entry => [entry.name, ...m.fields.filter(field => field.injectOnHere)
+      const lines = picked.map(entry => [entry.name, ...m.fields.filter(field => field.injectOnHere && field.slot !== 'illustration')
         .map(field => entry.fields[field.key])].filter(Boolean).join('：'));
       const text = lines.join('；');
       const result = { pickedIds: picked.map(entry => entry.id), customSummary: text ? `${m.promptHeader || m.label}：${text}` : '' };

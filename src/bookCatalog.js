@@ -1,7 +1,7 @@
 const { entryIdentity } = require('./entryIdentity');
 const { expandWorldbookPackRows } = require('./lorePack');
 const { readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
-const { classifyWorldbookEntry, w3ReadDossier, rememberLoreAuthorSource, extractImageUrls } = require('./loreScanner');
+const { classifyWorldbookEntry, w3ReadDossier, rememberLoreAuthorSource, readLoreImages } = require('./loreScanner');
 const { poolAdmParseGeo, poolAdmResolve, poolAdmResourceWeight } = require('./poolAdmission');
 const { getEffectiveGeo } = require('./effectiveGeo');
 const { parseWorldTime } = require('./calendar');
@@ -97,7 +97,7 @@ function parseBookEntries(rows) {
         return val ? `${key}: ${val}` : '';
       })
       .filter(Boolean);
-    const imageUrls = extractImageUrls([...headerImageLines, raw.content || ''].join('\n'));
+    const illustrations = readLoreImages([...headerImageLines, raw.content || ''].join('\n'));
     entries.push(rememberLoreAuthorSource({
       ...identity, id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
       domain: 'book', subkind: 'book', name, title: readWorldbookRowTitle(raw),
@@ -116,7 +116,7 @@ function parseBookEntries(rows) {
       geoScope: poolAdmParseGeo(fields, getEffectiveGeo()),
       chapters: (records['正文章节']?.children ?? []).map(row => ({ title: row.key, text: row.value })),
       readingGain: fields['阅读收获'] ?? '',
-      imageUrls, imageUrl: imageUrls[0] || '',
+      ...illustrations,
       directMentionOnly: infoTier === '失传',
       admission: Object.freeze({ ...admission, ...(admission.channel === 'impact_only' ? { badgeText: '按需唤醒' } : {}),
         onDemandEligible: admission.channel === 'impact_only' && refreshMode === '按需唤醒' && infoTier !== '失传',

@@ -533,7 +533,7 @@ function renderBookDossierParts(entry, options = {}) {
   </div>`;
   const illustrationHtml = imageUrl
     ? renderCodexIllustrationHtml({
-      imageUrl,
+      imageUrl, images: entry.images,
       title: realTitle,
       maskedTitle: BOOK_UNKNOWN_TITLE,
       concealed: !revealed && !browseAll,

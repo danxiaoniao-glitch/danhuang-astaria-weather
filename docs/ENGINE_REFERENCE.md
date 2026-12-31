@@ -10,6 +10,9 @@
 ### 世界拓展标题
 `parseWorldExpansionTitle` 独立识别分组中的扩展标记，原生 DLC 内置域优先；宿主标题不改写。未知领域禁止回落至正文猜域。
 
+### 命名图组
+六类实体的 `images: [{title,url}]` 按 URL 首次出现去重；兼容 `imageUrls`、`imageUrl`。目录、XSM、提示及虚拟蓝灯在解析前隔离整块图片元数据（含缩进子项）。
+
 ## 1. 系统总览与三段式统一管线（In → Decide → Out）
 
 阿斯塔利亚后端以确定性事务管线驱动每一楼的世界推演，全部 5 个内置域（`weather / creature / phenology / material / book`，`src/main.js:119-120`）与扩展域均遵循无环单向依赖链与三段式架构：

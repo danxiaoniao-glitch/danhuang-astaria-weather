@@ -491,8 +491,8 @@ function phenologyCodexAdapterArticle(row, view) {
   const titlePeeked = peekView.title;
   const fullPeeked = peekView.full;
   const imagePeeked = Boolean(isMasked && !fullPeeked && peekView.image);
-  const imageUrl = entry.imageUrl || (String(entry.body || entry.content || '').match(/^\s*(?:图鉴配图|配图|插图|图片)\s*[:：]\s*([^\r\n]+)/m) || [])[1] || '';
-  const imageHtml = imageUrl ? renderCodexIllustrationHtml({ imageUrl, title: entry.name, maskedTitle: `${maskedTitle} · 临时偷看原图`,
+  const imageUrl = entry.imageUrl || entry.imageUrls?.[0] || '';
+  const imageHtml = imageUrl ? renderCodexIllustrationHtml({ imageUrl, images: entry.images, title: entry.name, maskedTitle: `${maskedTitle} · 临时偷看原图`,
     concealed: isMasked && !fullPeeked, isPeekedImage: imagePeeked, nameRevealed: !isMasked || titlePeeked,
     wrapAttrs: 'data-aw-pheno-img-wrap="1"', imgAttrs: 'data-aw-pheno-img="1"' }) : '';
   const regionHint = phenologyCodexAdapterRegionHint(entry, view.geo);

@@ -1,7 +1,8 @@
+const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 const { entryIdentity, entryLooksLikeId, entryReferenceToken } = require('./entryIdentity');
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, readLoreImages, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
@@ -292,6 +293,8 @@ function phenoAttachIdentity(entry, raw, catalogIdentity) {
   // Historical loose-card JSON is a byte-stable public format. The domain catalog
   // needs enumerable keys for its frozen DTO, even when the card has no code.
   if (identity.code) entry.id = identity.stableId;
+  // Empty galleries must not change the legacy loose-card JSON fingerprint.
+  if (!catalogIdentity && !entry.images.length) Object.defineProperty(entry, 'images', { enumerable: false });
   if (catalogIdentity || identity.code || entry.w3) Object.assign(entry, identity);
   else for (const [key, value] of Object.entries(identity)) Object.defineProperty(entry, key, { value });
   return rememberLoreAuthorSource(entry, raw);
@@ -309,7 +312,7 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
     const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);
     if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
     const natural=compileXsmNaturalYaml(raw.content,'phenology',getEffectiveGeo());
-    const hasNatural=natural.split.hasNatural,narrativeBody=stripWorkshopMeta(natural.split.narrativeBody);
+    const hasNatural=natural.split.hasNatural,narrativeBody=stripWorkshopMeta(natural.split.narrativeBody.replace(LORE_IMAGE_BLOCK_RE, ''));
     const dossier = readLoreDossier(narrativeBody, 'phenology', name,natural.split);
     const body = dossier.unwrapped ? dossier.publicBody : narrativeBody;
     const field = (...keys) => keys.map(k => dossier.fields[k]).find(Boolean) || '';
@@ -329,7 +332,7 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
     const aliases = loreScannerAliases(raw, name, dossier.fields);
     // No invented properties on historical rows that never declared banner data or aliases.
     const bannerFields = w3Entity || durationText || scopeText || salienceText ? { durationText, scopeText, salienceText } : {};
-    const legacy=phenoLegacySkyRule(raw.content);
+    const legacy=phenoLegacySkyRule(String(raw.content || '').replace(LORE_IMAGE_BLOCK_RE, ''));
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null, explicitRule=authored?.rule||legacy;
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
@@ -417,7 +420,6 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
     const category = hasNatural || (v2?.valence != null && natureCode !== rule.valence)
       ? PHENO_VALENCE_LABELS[rule.valence] || nature : nature;
     const severityLabel = (PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0];
-    const imageUrls=extractImageUrls(hasNatural?narrativeBody:raw.content);
     const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
     let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
       {id:'phenology',hasPoolPrerequisites:()=>Boolean(isGuaranteedMode||v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded||(parsedAppearTime?.valid&&parsedAppearTime?.hasConstraint))})
@@ -429,7 +431,7 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
       ...(!w3Entity && field('影响') ? { impactText: field('影响') } : {}),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw,catalogIdentity)];
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,...readLoreImages(natural.split.narrativeBody),...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw,catalogIdentity)];
   });
 }
 

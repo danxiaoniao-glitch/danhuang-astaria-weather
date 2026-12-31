@@ -1,6 +1,7 @@
+const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 // A code belongs to a business domain, never to a host UID or a display name.
 function entryIdentity(domain, raw, name, legacyW3Id) {
-  const token = raw?._packCode ?? /^[ \t]*编号[ \t]*[:：][ \t]*([^\r\n]+)/mu.exec(String(raw?.content ?? ''))?.[1];
+  const token = raw?._packCode ?? /^[ \t]*编号[ \t]*[:：][ \t]*([^\r\n]+)/mu.exec(String(raw?.content ?? '').replace(LORE_IMAGE_BLOCK_RE, ''))?.[1];
   const code = String(token ?? '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
   return { code, stableId: code ? `${domain}:${code}` : legacyW3Id || `${domain}:name:${name}`, legacyW3Id: legacyW3Id || '' };
 }

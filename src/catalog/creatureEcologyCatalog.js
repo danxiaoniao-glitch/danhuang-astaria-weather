@@ -5,6 +5,13 @@ const TERRAIN_ALIASES = GEO_ECOLOGY_TERRAIN_ALIASES;
 const { CALENDAR_PERIOD_TERMS, PERIODS, CALENDAR_OPENING_SEASONS, normalizePeriodId, normalizePeriodIds, PERIOD_CANONICAL_LABELS } = require('./calendarCatalog');
 const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级', '外观特征', '出现地貌', '触发时段', '稀有权重'];
 const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
+// Shared field boundary: consume the header and only its indented descendants.
+// Keep blank lines within a block; never treat a sibling field as another image.
+function loreImageBlockPattern(labels) {
+  const keys = labels.map(key => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return new RegExp(String.raw`^([ \t]*)(?:${keys})[ \t]*[:：]([^\r\n]*(?:(?:\r\n?|\n)(?:\1[ \t][^\r\n]*|[ \t]*(?=[\r\n]|$)))*)` + String.raw`(?:\r\n?|\n|$)`, 'gm');
+}
+const LORE_IMAGE_BLOCK_RE = loreImageBlockPattern(CREATURE_IMAGE_FIELDS);
 const CREATURE_BASE_FRAGMENT_KEYS = ['appearance', 'size', 'habitat'];
 const CREATURE_ECOLOGY_DYNAMIC_MATRIX = Object.freeze([
   '进食/汲能', '饮水/沐浴调温', '休憩/浅眠伪装', '潜猎/警觉放哨',
@@ -129,4 +136,5 @@ const FLORA_MATERIAL_PERIOD_ALIASES = Object.freeze(Object.fromEntries(Object.en
 
 module.exports = { CREATURE_ECOLOGY_DYNAMIC_MATRIX, CREATURE_PHYSIOLOGICAL_BODIES,
   CREATURE_WILD_SIGHTING_SLICES, PLANT_WILD_SIGHTING_SLICES,
+  LORE_IMAGE_BLOCK_RE, loreImageBlockPattern,
   CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_AUTHORING_CATEGORIES, CREATURE_AUTHORING_LIFE_LEVELS, CREATURE_AUTHORING_SIZE_OPTIONS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, CREATURE_RARITY_ALIASES, RARITY_WEIGHT_RANGES, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, FLORA_MATERIAL_PERIOD_ALIASES };
