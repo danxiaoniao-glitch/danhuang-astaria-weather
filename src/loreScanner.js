@@ -307,7 +307,10 @@ function w3ReadDossier(raw) {
     const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
   });
   const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
-  const isBook = parseWorldExpansionTitle(title)?.kind === '书籍' || title.startsWith('[DLC][书籍]') || ((!title.startsWith('[DLC]') || (loreWorkshopWrapperRe.test(title) && worldbookHasManagedKey(raw))) && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
+  const bookFallback = !title.startsWith('[DLC]') || loreAstariaSubpackRe.test(title)
+    || (loreWorkshopWrapperRe.test(title) && worldbookHasManagedKey(raw));
+  const isBook = parseWorldExpansionTitle(title)?.kind === '书籍' || title.startsWith('[DLC][书籍]')
+    || (bookFallback && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
   let headerEnd = 0;
   while (rows[headerEnd]?.indent === 0 && (isBook ? loreW3BookHeaderKeys.has(rows[headerEnd].key)
     : ['编号', '状态', ...loreScannerAliasFields].includes(rows[headerEnd].key))) headerEnd++;
@@ -401,6 +404,8 @@ function classifyWorldbookEntry(raw, options) {
   if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(content))return null;
   const originalTitle=readWorldbookRowTitle(raw);
   const title=worldbookDlcTitle(originalTitle);
+  // A quoted or broken DLC root is not a bare dossier title.
+  if (!title.startsWith('[DLC]') && title.includes('[DLC]')) return null;
   const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
   const expansion = !explicit && parseWorldExpansionTitle(originalTitle);
   if (expansion) {
@@ -414,7 +419,7 @@ function classifyWorldbookEntry(raw, options) {
   const legacyPhenomenon=!explicit ? /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title) : null;
   const legacyCreature=!explicit&&!legacyPhenomenon ? loreCreatureTitle(title) : null;
   const managedKey=!explicit ? worldbookHasManagedKey(raw) : false;
-  const subpackMatch=!explicit&&!legacyPhenomenon&&!legacyCreature ? loreAstariaSubpackRe.exec(title) : null;
+  const subpackMatch=!explicit&&!legacyPhenomenon ? loreAstariaSubpackRe.exec(title) : null;
   if(!explicit && !legacyPhenomenon && !legacyCreature && title.startsWith('[DLC]') && !managedKey && !subpackMatch) return null;
   const workshopForeign=loreWorkshopWrapperRe.test(title) && !managedKey && !subpackMatch;
   const needDossier=(explicit && !(explicit[2]||explicit[3].trim())) || Boolean(legacyPhenomenon || legacyCreature)
@@ -435,7 +440,10 @@ function classifyWorldbookEntry(raw, options) {
   if(!route){
     if(!legacyPhenomenon&&!legacyCreature)return null;
     route=loreW3Domains[legacyPhenomenon?'现象':'魔物'];
-    name=legacyPhenomenon?.[1]||dossier?.fields['真名']||dossier?.parent||title.replace(/^(?:\[[^\]]+\]\s*)+/,'').trim();
+    // Flat legacy cards may have their leading 真名 parsed as the introductory note.
+    const leadingName = ['真名', '名称'].includes(dossier?.note?.label) ? dossier.note.text : '';
+    name = legacyPhenomenon?.[1] || dossier?.fields['真名'] || dossier?.fields['名称'] || dossier?.parent
+      || leadingName || title.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
   }
   const [domain,subkind]=route;
   if(domain==='weather'&&loreW3Management(name||'')||domain==='phenology'&&(raw.constant===true||raw.strategy?.type==='constant'||/总览|参数说明/.test(name)))role='meta';
@@ -896,27 +904,27 @@ function parseLoreEntries(rawEntries, opts) {
   const items = [];
   const byName = {};
   const scanWarnings = [];
+  const weatherSources = [];
 
   for (const raw of list) {
     if (!raw || loreGeoMetadataOnly(raw) || isBridgeEntry(raw)) continue;
+    const w3Classification = classifyWorldbookEntry(raw);
+    const title = readWorldbookRowTitle(raw);
+    const normalized = worldbookDlcTitle(title);
+    // The source inventory also retains native overview and automation rows.
+    if (w3Classification?.domain === 'weather' || /^\[DLC\]\[(天气|灾厄|气象)\]/.test(normalized)
+        || parseWorldExpansionTitle(title)?.domain === 'weather') weatherSources.push(raw);
+    if (w3Classification?.domain !== 'weather' || w3Classification.role !== 'entry') continue;
     // Executable host event emitters are automation, not drawable dossiers.
     const source = String(raw.content || '');
     if (/^\s*<%[_=-]?/.test(source) && !/^\s*<%#\s*astaria-rules\b/.test(source) && /^\s*(?:<event>|$)/.test(source.replace(/<%[\s\S]*?%>/g,''))) continue;
-    const title = readWorldbookRowTitle(raw);
     const disabled = raw.disable === true || raw.enabled === false;
-    const normalizedDlcTitle = worldbookDlcTitle(title);
-    const m = /^\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(normalizedDlcTitle);
-    const fallbackWeather = !m && (parseWorldExpansionTitle(title) || worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedDlcTitle)) ? classifyWorldbookEntry(raw) : null;
-    if (!m && fallbackWeather?.domain !== 'weather') continue;
-
-    const categoryTag = m ? m[1] : (fallbackWeather.subkind === 'disaster' ? '灾厄' : '天气');
-    const name = (m ? m[2] : fallbackWeather.name).trim();
-    if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
-
-    const w3Classification = classifyWorldbookEntry(raw);
+    const categoryTag = w3Classification.subkind === 'disaster' ? '灾厄'
+      : normalized.startsWith('[DLC][气象]') ? '气象' : '天气';
+    const name = w3Classification.name;
     const w3Dossier = w3ReadDossier(raw);
     if (w3Dossier.warnings?.length) scanWarnings.push(...w3Dossier.warnings);
-    const w3Entity=w3Classification?.domain==='weather'?w3ReadEntity(raw,w3Classification,w3Dossier):null;
+    const w3Entity = w3ReadEntity(raw, w3Classification, w3Dossier);
     const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
     const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody.replace(LORE_IMAGE_BLOCK_RE, ''));
     const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name,natural.split);
@@ -1097,7 +1105,7 @@ function parseLoreEntries(rawEntries, opts) {
   };
   // Keep the archival source inventory available without changing legacy JSON fingerprints.
   Object.defineProperty(result, 'environmentText', { value:opts?.environmentText ?? readWorldbookEnvironmentText(list) });
-  Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && !isBridgeEntry(raw) && (/^\[DLC\]\[(天气|灾厄|气象)\]/.test(worldbookDlcTitle(readWorldbookRowTitle(raw))) || parseWorldExpansionTitle(readWorldbookRowTitle(raw))?.domain === 'weather')), enumerable: false });
+  Object.defineProperty(result, 'sourceList', { value: weatherSources, enumerable: false });
   Object.defineProperty(result, 'scanWarnings', { value: scanWarnings, enumerable: false });
   return result;
 }
@@ -1219,9 +1227,8 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   // warnings from cached or classified Astaria dossiers without reparsing foreign lore.
   const warnings = allEntries.flatMap(raw => {
     if (!raw || typeof raw !== 'object') return [];
-    if (loreHasCachedW3Dossier(raw) || classifyWorldbookEntry(raw)) {
-      return w3ReadDossier(raw).warnings || [];
-    }
+    // A cached parse is not proof of admission: rejected rows may have been parsed for diagnostics.
+    if (classifyWorldbookEntry(raw)) return w3ReadDossier(raw).warnings || [];
     const normTitle = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const rawBody = String(raw.content || '');
     if (loreWorkshopWrapperRe.test(normTitle) && !worldbookHasManagedKey(raw) && loreW3DossierHintRe.test(rawBody)) {
@@ -1239,7 +1246,7 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
         }];
       }
     }
-    return [];
+    return loreHasCachedW3Dossier(raw) ? w3ReadDossier(raw).warnings || [] : [];
   });
   if (cache) cache.warnings = warnings;
   report({

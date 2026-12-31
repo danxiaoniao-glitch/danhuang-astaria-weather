@@ -2,8 +2,7 @@ const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 const { entryIdentity, entryLooksLikeId, entryReferenceToken } = require('./entryIdentity');
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, readLoreImages, rememberLoreAuthorSource, rememberLoreCompilation, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
-const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, readLoreImages, rememberLoreAuthorSource, rememberLoreCompilation, classifyWorldbookEntry, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
 const { poolAdmissionAllows } = require('./poolKernel');
@@ -303,14 +302,10 @@ function phenoAttachIdentity(entry, raw, catalogIdentity) {
 function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
   return expandWorldbookPackRows(Object.values(rows || {})).flatMap(raw=>{
-    const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
-    const dlc = title.startsWith('[DLC]');
-    const dlcName = /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(title)?.[1];
-    if (dlc && !dlcName && parseWorldExpansionTitle(title)?.domain !== 'phenology' && !(isAstariaExtensionSubpackTitle(title) || (/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw)))) return [];
     const classification = classifyWorldbookEntry(raw);
-    const w3Entity = classification?.domain === 'phenology' ? w3ReadEntity(raw, classification) : null;
-    const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);
-    if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
+    if (classification?.domain !== 'phenology' || classification.role !== 'entry') return [];
+    const { name } = classification;
+    const w3Entity = w3ReadEntity(raw, classification);
     const natural=compileXsmNaturalYaml(raw.content,'phenology',getEffectiveGeo());
     const hasNatural=natural.split.hasNatural,narrativeBody=stripWorkshopMeta(natural.split.narrativeBody.replace(LORE_IMAGE_BLOCK_RE, ''));
     const dossier = readLoreDossier(narrativeBody, 'phenology', name,natural.split);

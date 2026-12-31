@@ -3,6 +3,7 @@
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
 const { expandWorldbookPackRows } = require('./lorePack');
+const { META_SKIP_NAMES } = require('./catalog/weatherLoreCatalog');
 const {
   parseWorldExpansionTitle, worldbookDlcTitle,
   readWorldbookRowTitle,
@@ -120,13 +121,25 @@ function isOverviewTitle(title, rawEntry) {
   const expansion = parseWorldExpansionTitle(title);
   if (expansion?.domain === 'weather' && /^(?:世界天象总览|世界总览)$/.test(expansion.name)) return true;
   if (/^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
-    || /^\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
+    || /^\[DLC\]\[(?:天气|灾厄|气象)\]\[世界(?:天象)?总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
     || /^\[DLC\]\[世界\]\[世界总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)) return true;
   if (rawEntry && worldbookHasManagedKey(rawEntry) && /(?:世界天象总览|世界总览)/.test(s)) return true;
   return false;
 }
 
-const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|书籍|世界)\]\[([^\]]+)\]/;
+const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|物候|生物|魔物|植物|材料|书籍|世界)\]\[([^\]]+)\]/;
+
+// Definition revisions and reference rules are independent of the content release.
+function versionIsReferenceRow(raw, title, expansion) {
+  if (title.startsWith('[DLC][神秘学]') || expansion?.kind === '神秘学') return true;
+  if (/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/u.test(String(raw.content || ''))) return true;
+  if (worldbookHasManagedKey(raw)) {
+    if (/七曜星辰与群星司职总则/u.test(title) || (/^\s*定性铁律\s*[:：]/mu.test(raw.content) && /七曜与次级司职/u.test(raw.content))) return true;
+    if (!versionWorldbookDlcTitle.test(title) && /^\[DLC\](?:\[[^\[\]\r\n]+\])*\[(?:图鉴定义|系统定义)\]\[[^\]]+\]/u.test(title)) return true;
+  }
+  const phenomenon = expansion?.domain === 'phenology' || /^\[DLC\]\[(?:现象|物候)\]/u.test(title);
+  return phenomenon && (raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/u.test(expansion?.name || title));
+}
 const versionNonBrokenBridgeReasons = new Set(['no_api', 'pending', 'missing_merged_slots']);
 
 function versionFormatUnbindReason(errCode) {
@@ -167,20 +180,21 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       continue;
     }
 
+    const normalized = worldbookDlcTitle(title);
+    const expansion = parseWorldExpansionTitle(title);
+    if (versionIsReferenceRow(raw, normalized, expansion)) continue;
     if (isOverviewTitle(title, raw)) {
       overviewEntries.push({ raw, disabled, ver, title });
       if (!disabled && ver) enabledVersions.set(ver.raw, ver);
       continue;
     }
 
-    const expansion = parseWorldExpansionTitle(title);
-    const dlc = versionWorldbookDlcTitle.exec(worldbookDlcTitle(title)) || (expansion?.domain && [title, expansion.name]);
-    if (!dlc && !worldbookHasManagedKey(raw)) continue;
-    if (!disabled && ver) enabledVersions.set(ver.raw, ver);
-    const innerName = (dlc ? dlc[1] : title.replace(/^(?:\[[^\]]+\]\s*)+/u, '')).trim().replace(/\s+v?\d+\.\d+\.\d+$/i, '');
-    if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端同步注入' || innerName === '前端天象同步注入' || innerName === '七曜星辰与群星司职总则') continue;
-    if (!dlc && !/\S\s*[:：]/.test(String(raw.content || ''))) continue;
+    const dlc = versionWorldbookDlcTitle.exec(normalized) || (expansion?.domain && [title, expansion.name]);
+    if (!dlc && (!worldbookHasManagedKey(raw) || !/\S\s*[:：]/.test(String(raw.content || '')))) continue;
+    const innerName = (dlc ? dlc[1] : normalized.replace(/^(?:\[[^\]]+\]\s*)+/u, '')).trim().replace(/\s+v?\d+\.\d+\.\d+$/i, '');
+    if (META_SKIP_NAMES.has(innerName) || innerName === '七曜星辰与群星司职总则') continue;
     loreEntries.push({ raw, disabled, ver, title });
+    if (!disabled && ver) enabledVersions.set(ver.raw, ver);
   }
 
   const enabledOverview = overviewEntries.filter(x => !x.disabled);

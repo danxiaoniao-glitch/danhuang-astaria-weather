@@ -39,7 +39,8 @@ const WORLDBOOK_FIRST_LINE_PACK_RE = /^[ \t]*(?:(?:\/\/|#)[ \t]*)?\[DLC\]\[总�
 
 function worldbookHasManagedKey(row) {
   if (!row || typeof row !== 'object') return false;
-  const rawKeys = [row.key, row.keys, row.keysecondary, row.strategy?.keys?.keys, row.strategy?.keys_secondary?.keys];
+  const primary = row.strategy?.keys;
+  const rawKeys = [row.key, row.keys, row.keysecondary, Array.isArray(primary) ? primary : primary?.keys, row.strategy?.keys_secondary?.keys];
   for (const group of rawKeys) {
     const items = Array.isArray(group) ? group : typeof group === 'string' ? [group] : [];
     for (const item of items) {
@@ -61,7 +62,8 @@ function readWorldbookPackFirstLineHeader(content) {
 }
 
 function worldbookDlcTitle(title, { preserveCategory = false } = {}) {
-  const stripped = String(title || '').trim().replace(/^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[DLC\])/u, '');
+  const rooted = String(title || '').trim().replace(/^(?:\[[^\[\]\r\n]+\][^\S\r\n]*)*?(?=\[DLC\])/u, '');
+  const stripped = rooted.replace(/^\[DLC\][\t\p{Zs}]+(?=\[)/u, '[DLC]');
   if (preserveCategory) return stripped; // Manifest paths may explicitly include the workshop category.
   const catMatch = WORLDBOOK_WORKSHOP_CATEGORY_RE.exec(stripped);
   if (!catMatch) return stripped;
@@ -76,11 +78,8 @@ function worldbookDlcTitle(title, { preserveCategory = false } = {}) {
   if (/^七曜星辰与群星司职总则(?:\s*v?\d+\.\d+\.\d+)?$/iu.test(rest)) return `[DLC][神秘学][${rest}]`;
   if (/^\[(?:随机灾厄调度器|交融天象论)(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/iu.test(rest)) return `[DLC][灾厄]${rest}`;
   if (/^(?:随机灾厄调度器|交融天象论)(?:\s*v?\d+\.\d+\.\d+)?$/iu.test(rest)) return `[DLC][灾厄][${rest}]`;
-  if (category === '玩法机制') {
-    if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义|地理|世界|事件|扩展|拓展)\]/u.test(rest)) return `[DLC]${rest}`;
-  } else if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义)\]/u.test(rest)) {
-    return `[DLC]${rest}`;
-  }
+  if (/^\[(?:天气|气象|灾厄|现象|物候|魔物|生灵|伴生|植物|材料|神秘学|书籍|系统定义|图鉴定义)\]/u.test(rest)
+      || (category === '玩法机制' && /^\[(?:地理|世界|事件|扩展|拓展)\]/u.test(rest))) return `[DLC]${rest}`;
   if (/^\[(天象|生物)\](\[[^\]]+\].*)$/u.test(rest)) {
     const [, kind, tail] = /^\[(天象|生物)\](\[[^\]]+\].*)$/u.exec(rest);
     return `[DLC][${kind === '天象' ? '天气' : '魔物'}]${tail}`;

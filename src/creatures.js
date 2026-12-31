@@ -449,12 +449,10 @@ function parseCreatureEntries(entries) {
     const expansion = parseWorldExpansionTitle(normalizedTitle);
     const title = !expansion && loreCreatureTitle(normalizedTitle);
     const event = EVENT_TITLE.exec(normalizedTitle);
-    const hasManagedKey = !event && !title ? (expansion?.kind === '魔物' || worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedTitle)) : false;
-    if (!event && !title && !hasManagedKey) continue;
+    if (!event && !title && expansion?.kind !== '魔物' && !worldbookHasManagedKey(raw) && !isAstariaExtensionSubpackTitle(normalizedTitle)) continue;
     const classificationInfo = classifyWorldbookEntry(raw);
-    const managedMonster = !event && !title && hasManagedKey && classificationInfo?.domain === 'creature' && classificationInfo.subkind === 'monster';
-    if (!event && !title && !managedMonster) continue;
-    const w3Entity = classificationInfo?.domain === 'creature' ? w3ReadEntity(raw, classificationInfo) : null;
+    if (!event && (classificationInfo?.domain !== 'creature' || classificationInfo.subkind !== 'monster' || classificationInfo.role !== 'entry')) continue;
+    const w3Entity = event ? null : w3ReadEntity(raw, classificationInfo);
     const legacy=readAstariaRuleBlock(raw.content,'creature-rules');
     const natural=event?null:compileXsmNaturalYaml(raw.content,'creature',getEffectiveGeo(),{authorityTier:legacy.authorityTier});
     const hasNatural = natural?.split.hasNatural;

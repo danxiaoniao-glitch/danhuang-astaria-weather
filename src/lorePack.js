@@ -1,13 +1,25 @@
 const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
 const { stripWorkshopMeta } = require("./dossierParser");
-const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
+const { WORLDBOOK_MANAGED_KEYS, parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
 
 const loreScannerPackTitle = /^\[DLC\]\[总集\](?:(?:\[(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)\]|(天象|天气|现象|物候|生物|魔物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?|(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?(?=$|\s))/u;
-const loreScannerPackDelimiter = /^===[ \t]*((?:\[DLC\]|\[世界(?:拓展|扩展)[-:：－—])[^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
+const loreScannerPackDelimiter = /^===[ \t]*(\[[^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
+function loreScannerPackBlockTitle(title, managedKey) {
+  const dlc = worldbookDlcTitle(title);
+  if (/^\[DLC\]\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|书籍|神秘学|事件|扩展|拓展)\]/u.test(dlc)) return true;
+  // Only trusted containers can lend their managed key to custom DLC paths.
+  if (managedKey && /^\[DLC\](?:\[(?!DLC\])[^\[\]\r\n]+\]){2,}(?:\s+v?\d+\.\d+\.\d+)?$/u.test(dlc)) return true;
+  const expansion = parseWorldExpansionTitle(title);
+  if (!expansion || expansion.isPack) return false;
+  // An expansion tag must follow only grouping tags, never a prose reference.
+  return /^(?:\[[^\[\]\r\n]+\][\t\p{Zs}]*)*$/u.test(dlc.slice(0, dlc.indexOf(expansion.prefix)));
+}
 const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
-const loreScannerAliasGeneric = /^(?:脚本托管中，不要念这句话喔|蛋黄鸟派脚本托管中|世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
+// Match official phrases at alias boundaries before the embedded comma can split them.
+const loreScannerManagedAlias = new RegExp(`(^|${loreScannerAliasSplit.source})\\s*(?:${WORLDBOOK_MANAGED_KEYS.join('|')})\\s*(?=$|${loreScannerAliasSplit.source})`, 'gu');
+const loreScannerAliasGeneric = /^(?:__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
 
 function loreScannerAliases(raw, name, fields = {}) {
   const body = stripWorkshopMeta(String(raw?.content || '').replace(LORE_IMAGE_BLOCK_RE, ''));
@@ -19,7 +31,9 @@ function loreScannerAliases(raw, name, fields = {}) {
   }
   const normalize = text => String(text || '').normalize('NFKC').toLowerCase();
   const seen = new Set([normalize(name)]);
-  return listed.flat().filter(text => typeof text === 'string').flatMap(text => text.split(loreScannerAliasSplit)).map(text => text.trim()).filter(text => {
+  return listed.flat().filter(text => typeof text === 'string').flatMap(text => {
+    return text.replace(loreScannerManagedAlias, '$1').split(loreScannerAliasSplit);
+  }).map(text => text.trim()).filter(text => {
     const id = normalize(text);
     if (Array.from(id).length < 2 || worldbookDlcTitle(id.toUpperCase()).startsWith('[DLC]') || loreScannerAliasGeneric.test(id) || seen.has(id)) return false;
     seen.add(id);
@@ -54,9 +68,9 @@ function expandWorldbookPackRows(rows) {
     const title = readWorldbookRowTitle(row);
     const text = String(row.content || '');
     const firstLineHeader = readWorldbookPackFirstLineHeader(text);
-    const blocks = text.includes('===') ? [...text.matchAll(loreScannerPackDelimiter)] : [];
-    const named = parseWorldExpansionTitle(title)?.isPack || loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
     const managedKey = worldbookHasManagedKey(row);
+    const blocks = text.includes('===') ? [...text.matchAll(loreScannerPackDelimiter)].filter(m => loreScannerPackBlockTitle(m[1], managedKey)) : [];
+    const named = parseWorldExpansionTitle(title)?.isPack || loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
     if (!named && !(blocks.length && (managedKey || !/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(worldbookDlcTitle(title))))) {
       expanded.push(row);
       continue;
@@ -79,7 +93,7 @@ function expandWorldbookPackRows(rows) {
       const headerEnd = delimiterEnd + (/^(?:\r\n|\n|\r)/u.exec(text.slice(delimiterEnd))?.[0].length || 0);
       const bodyEnd = managed && idx + 1 < blocks.length && text[next - 1] === '\n' ? next - 1 : next;
       const body = text.slice(headerEnd, bodyEnd);
-      const titleParts = /^\[DLC\]\[([^\]]+)\]\[([^\]]+)\](.*)$/u.exec(comment);
+      const titleParts = /^\[DLC\]\[([^\]]+)\]\[([^\]]+)\](.*)$/u.exec(worldbookDlcTitle(comment));
       const expansion = parseWorldExpansionTitle(comment);
       const name = expansion?.name || (['扩展', '拓展'].includes(titleParts?.[1]) && titleParts[3].trim() ? titleParts[3].trim() : titleParts?.[2]);
       const head = loreScannerPackHead(body, name);

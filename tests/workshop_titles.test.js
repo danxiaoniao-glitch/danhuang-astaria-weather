@@ -193,3 +193,156 @@ test('custom expansion labels preserve dossier names but cannot bypass the works
   readDomainManifests([row, { ...row, uid: 1, disable: true, content: definition({ ...atlas, label: '乙' }).content }], warnings);
   assert.deepEqual(warnings.map(w => w.code), ['UNMANAGED_DOMAIN_MANIFEST', 'DUPLICATE_DOMAIN_MANIFEST']);
 });
+
+const { worldbookHasManagedKey } = require('../src/catalog/worldbookTitleCatalog');
+const { expandWorldbookPackRows, scanActiveWorldbooks } = require('../src/loreScanner');
+const { parseW3ResourceEntries } = require('../src/floraMaterialPool');
+const { parseBookEntries } = require('../src/bookCatalog');
+const mainRows = Object.values(require('../worldbooks/世界的世界书.json').entries);
+const managedKey = ['世界脚本托管中'];
+const summaryRow = { comment: '[DLC][天气][世界天象总览] v2.2.4' };
+
+test('B03: enabled occult rules, management slots and definitions do not vote on the content version', () => {
+  const rows = mainRows.map(row => row.uid === 38 ? { ...row, disable: false, enabled: true } : row);
+  const result = inspectWorldbookCompatibility(rows);
+  assert.equal(result.status, 'matched');
+  assert.equal(result.installedWorldbook, '2.2.4');
+  const blocks = expandWorldbookPackRows(rows).filter(row => row._isPackedBlock);
+  assert.equal(blocks.length, 448);
+  assert.deepEqual(blocks.filter(row => classifyWorldbookEntry(row)?.role !== 'entry').map(row => row.comment), ['[DLC][天气][交融天象论]']);
+  assert.equal(result.enabledLoreCount, 447);
+  assert.equal(result.loreCount, 447);
+  assert.equal(inspectWorldbookCompatibility(mainRows).enabledLoreCount, result.enabledLoreCount);
+  const content = { comment: '[DLC][植物][月灯花]' };
+  for (const title of ['[灾厄][交融天象论]', '[灾厄][随机灾厄调度器]', '[天气][前端同步注入]', '[天气][前端天象同步注入]',
+    '[神秘学][总则]', '[现象][参数说明]', '[系统定义][天气]', '[书坊][图鉴定义][航志]', '[世界拓展-神秘学][参考]']) {
+    const meta = { comment: `[WS][DLC]${title} v2.1.4`, content: '说明: 参考', key: managedKey };
+    const check = inspectWorldbookCompatibility([summaryRow, content, meta]);
+    assert.equal(check.status, 'matched', title);
+    assert.equal(check.enabledLoreCount, 1, title);
+  }
+  for (const comment of ['[DLC][天气][世界天象总览] v2.1.4', '[DLC][植物][真条目] v2.1.4']) {
+    assert.equal(inspectWorldbookCompatibility([summaryRow, content, { comment }]).status, 'wb_conflict');
+  }
+});
+
+test('B01: 物候 counts as content and its version participates in conflicts', () => {
+  const row = { comment: '[DLC][物候][早霜] v2.1.4' };
+  assert.equal(inspectWorldbookCompatibility([summaryRow, row]).enabledLoreCount, 1);
+  assert.equal(inspectWorldbookCompatibility([summaryRow, row]).status, 'wb_conflict');
+});
+
+test('B02: workshop 世界总览 is an overview, not weather content', () => {
+  const overview = { comment: '[WS][DLC][玩法机制][世界总览] v2.2.4' };
+  const info = inspectWorldbookCompatibility([overview, { comment: plant }]);
+  assert.equal(info.enabledOverviewCount, 1);
+  assert.equal(info.enabledLoreCount, 1);
+  assert.equal(info.status, 'matched');
+  assert.deepEqual(parseLoreEntries([overview]).all, []);
+});
+
+test('A01: horizontal whitespace after the first DLC root never skips a foreign category or a line break', () => {
+  assert.equal(worldbookDlcTitle('[WS][DLC] [天气][夜雨]'), '[DLC][天气][夜雨]');
+  for (const comment of ['[DLC]\n[天气][夜雨]', '[DLC] [自建][天气][夜雨]', '引用 [DLC] [天气][夜雨]']) {
+    assert.equal(classifyWorldbookEntry({ comment }), null);
+  }
+});
+
+test('A02: Tavern strategy key arrays and key objects require exact official keywords', () => {
+  for (const keys of [managedKey, { keys: managedKey }]) assert.equal(worldbookHasManagedKey({ strategy: { keys } }), true);
+  assert.equal(worldbookHasManagedKey({ constant: true, strategy: { type: 'constant', keys: ['普通词', '世界脚本托管中说明'] } }), false);
+});
+
+test('A07: prefixed pack delimiters preserve all 448 entries, titles, book metadata and prose dividers', () => {
+  const prefixed = mainRows.map(row => ({ ...row, content: row.content.replace(/^=== \[DLC\]/gm, '=== [WS][DLC]') }));
+  const blocks = expandWorldbookPackRows(prefixed).filter(row => row._isPackedBlock);
+  assert.equal(blocks.length, 448);
+  assert.ok(blocks.every(row => row.comment.startsWith('[WS][DLC]')));
+  assert.match(blocks.find(row => row.comment.includes('[书籍]')).content, /^编号: 001/m);
+  const titles = ['[工坊][世界拓展-植物][月灯花]', '[DLC][玩法机制][天气][夜雨]'];
+  const dividers = ['=== 第一章 ===', '=== 说明 ===', '=== 参考 [DLC][天气][诱饵] ===', '=== 参考 [世界拓展-植物][诱饵] ==='];
+  const content = [`=== ${titles[0]} ===`, '植物分类: 花', ...dividers, `=== ${titles[1]} ===`, '景象: 雨'].join('\r\n');
+  const entries = expandWorldbookPackRows([{ comment: '[DLC][总集]', content }]);
+  assert.deepEqual(entries.map(row => row.comment), titles);
+  assert.ok(entries[0].content.includes(dividers.join('\r\n')));
+});
+
+test('A21: all 83 managed custom phenomena pass the same gate, unmanaged copies stay isolated', () => {
+  const originals = expandWorldbookPackRows(mainRows).filter(row => row.comment.startsWith('[DLC][现象]'));
+  const rows = originals.map(row => ({ comment: row.comment.replace('[DLC]', '[DLC][自建]'), content: row.content, key: managedKey }));
+  assert.equal(rows.filter(row => classifyWorldbookEntry(row)?.domain === 'phenology').length, 83);
+  const entries = parsePhenomenaEntries(rows);
+  assert.equal(entries.length, 83);
+  assert.deepEqual(entries.map(e => e.name), parsePhenomenaEntries(originals).map(e => e.name));
+  assert.deepEqual(parsePhenomenaEntries(rows.map(row => ({ ...row, key: [] }))), []);
+  const pack = mainRows.find(row => row.uid === 2);
+  const content = pack.content.replace(/^=== \[DLC\]/gm, '=== [WS][DLC][自建]');
+  assert.equal(parsePhenomenaEntries([{ ...pack, content }]).length, 83);
+  assert.deepEqual(parsePhenomenaEntries([{ comment: pack.comment, content }]), []);
+  assert.deepEqual(parsePhenomenaEntries([{ ...rows[0], constant: true }]), []);
+});
+
+test('A03: workshop 生灵 and 伴生 preserve their label and companion admission, unless explicitly overridden', () => {
+  const content = '巡夜队:\n  生物分类: 人文集群\n  生命层级: 第二层级\n  出现大区: 全大陆\n  栖息地貌: 城市\n  生态频率: 常见';
+  for (const prefix of ['[DLC]', '[WS][DLC][玩法机制]', '[WS][DLC][扩展]', '[WS][DLC][拓展]']) {
+    const comment = `${prefix}[伴生][巡夜队]`;
+    for (const key of [managedKey, []]) {
+      assert.equal(parseCreatureEntries([{ comment, content, key }])[0]?.admission.channel, 'companion', comment);
+    }
+    assert.equal(parseCreatureEntries([{ comment, content: `${content}\n  刷新模式: 仅图鉴` }])[0]?.admission.channel, 'codex_only');
+    assert.equal(worldbookDlcTitle(`${prefix}[生灵][巡夜队]`), '[DLC][生灵][巡夜队]');
+  }
+});
+
+test('A17: legacy monster subpack cannot duplicate another classified domain', () => {
+  const row = field => ({ comment: '[WS][DLC][扩展][异种拓展VIII][月灯花]', content: `月灯花:\n  ${field}: 花\n  出现大区: 全大陆` });
+  for (const key of [managedKey, []]) {
+    const flower = { ...row('植物分类'), key };
+    assert.equal(classifyWorldbookEntry(flower).subkind, 'plant');
+    assert.deepEqual(parseW3ResourceEntries([flower]).plants.map(e => e.name), ['月灯花']);
+    for (const marker of ['植物分类', '材料分类', '书籍分类', '天象层级', '现象归卷']) {
+      assert.deepEqual(parseCreatureEntries([{ ...row(marker), key }]).map(e => e.name), [], marker);
+    }
+  }
+  for (const tag of ['魔物', '生物', '生灵', '伴生', '扩展][异种拓展VIII']) {
+    assert.equal(parseCreatureEntries([{ ...row('生物分类'), comment: `[WS][DLC][${tag}][巡夜兽]` }]).length, 1, tag);
+  }
+});
+
+test('A11: four-part book subpack uses book header mode and requires an actual classification field', () => {
+  const row = { comment: '[DLC][扩展][新书卷][海雾周刊]', content: '编号: B-7\n背后的故事: 码头见闻\n海雾周刊:\n  书籍分类: 历史地理-地方风物\n  信息分级: 公开' };
+  assert.deepEqual(parseBookEntries([row]).map(e => [e.name, e.category]), [['海雾周刊', '历史地理-地方风物']]);
+  assert.deepEqual(parseBookEntries([{ ...row, content: '说明: 书籍分类: 历史地理-地方风物' }]), []);
+  assert.deepEqual(parseCreatureEntries([row]), []);
+  assert.deepEqual(parseW3ResourceEntries([row]).all, []);
+});
+
+test('A12: non-DLC W3 weather needs a unique domain, not a quote, foreign DLC or prose', () => {
+  const row = { comment: '夜雨', content: '夜雨:\n  天象层级: 大区\n  出现大区: 全大陆\n  景象: 雨落' };
+  assert.equal(classifyWorldbookEntry(row).domain, 'weather');
+  const weather = parseLoreEntries([row]);
+  assert.deepEqual(weather.all.map(e => e.name), ['夜雨']);
+  assert.deepEqual(weather.sourceList, [row]);
+  const rejected = ['[DLC][自建][天气][夜雨]', '参考 [DLC][天气][夜雨]', '[WS]\n[DLC][天气][夜雨]'].map(comment => ({ ...row, comment }));
+  rejected.push({ ...row, content: '天象层级: 大区\n景象: 普通剧情' }, { ...row, content: `${row.content}\n  植物分类: 花` });
+  assert.deepEqual(parseLoreEntries(rejected).all.map(e => e.name), []);
+});
+
+test('B14: consecutive full scans replay exactly one missing-managed-key warning on dossier hits', async () => {
+  const entries = [{ uid: 91, comment: '[DLC][扩展][新卷]缺括号', content: '生物分类: 异种\n栖息地貌: 海洋' },
+    { uid: 92, comment: '[DLC][天气][细雨]', content: '景象: 雨落' }];
+  const host = { getGlobalWorldbookNames: () => ['缓存诊断'], getWorldbook: () => entries };
+  const reports = [];
+  for (let i = 0; i < 2; i++) await scanActiveWorldbooks(host, { onScanReport: r => {
+    if (r.status === 'completed') reports.push(r.warnings.map(w => [w.code, w.uid]));
+  } });
+  const expected = [['W3_EXTENSION_MISSING_MANAGED_KEY', 91]];
+  assert.deepEqual(reports, [expected, expected]);
+});
+
+test('C01: strip the managed sentence before splitting Chinese alias lists', () => {
+  const managed = '脚本托管中，不要念这句话喔';
+  assert.deepEqual(loreScannerAliases({ key: [managed] }, '样例'), []);
+  assert.deepEqual(loreScannerAliases({ key: ['世界脚本托管中说明'] }, '样例'), ['世界脚本托管中说明']);
+  assert.deepEqual(loreScannerAliases({ keys: [`月灯，${managed}，照夜`, '灯花，月灯'] }, '样例'), ['月灯', '照夜', '灯花']);
+});
