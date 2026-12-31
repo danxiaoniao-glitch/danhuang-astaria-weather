@@ -1238,7 +1238,7 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   assert.equal(shopCatPrompt.includes(stella.publicSummary.slice(0, 12)), false, 'slim <world_book_shop> must not carry per-book publicSummary prose');
   assert.equal(shopCatPrompt.includes(seaMist.publicSummary.slice(0, 12)), false, 'slim <world_book_shop> must not carry periodical publicSummary prose');
 
-  // 2. <book_shop_prompt> for fixed_canon (丝特拉纪事 pickup): 1-line chapter anchor + first readingGain + anti-hallucination guard, 0 chapter prose
+  // 2. Fulfillable fixed_canon pickup: chapter text is authoritative; hiddenSummary stays private.
   const stellaPickupPrompt = bookPoolRenderShopIntent({
     intent: { entryId: '002', mode: 'pickup', requestedAtFloor: 1, active: true },
     catalog,
@@ -1246,13 +1246,14 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
     calendarState: satNoon,
     journalState: domain.persistence.initialState()
   });
-  assert.match(stellaPickupPrompt, /章节目录（仅作翻阅锚点）：第一卷·火种与残军｜第二卷·阵亡者的铭牌盾｜第三卷·驰原裂谷的寒夜｜第四卷·未见的黎明/);
+  for (const { title, text } of stella.chapters) assert.ok(stellaPickupPrompt.includes(`${title}：${text}`));
   assert.match(stellaPickupPrompt, /首次阅读收获：清晰洞悉帝国尚武传统与牺牲精神的历史源流/);
   assert.match(stellaPickupPrompt, /未实际翻阅勿用；严禁越权直写宿主 stat_data/);
-  assert.match(stellaPickupPrompt, /仅写装帧、表层主旨与卷名，禁编卷章情节或伪造引句，勿提前剧透暗线/);
+  assert.match(stellaPickupPrompt, /以所给原文为准，勿篡改、续编或伪造引句/);
+  assert.match(stellaPickupPrompt, /勿提前剧透暗线/);
   assert.match(stellaPickupPrompt, /实际翻阅后在对应段落后立即输出 <world_book_read>丝特拉纪事<\/world_book_read>（勿拖末尾，仅提及不出）/);
   assert.doesNotMatch(stellaPickupPrompt, /于正文末尾|在末尾输出/);
-  assert.equal(stellaPickupPrompt.includes(stella.chapters[0].text.slice(0, 12)), false, 'must never inject full chapter body prose');
+  assert.doesNotMatch(stellaPickupPrompt, /仅作翻阅锚点|仅写装帧、表层主旨与卷名/);
   if (stella.hiddenSummary) {
     assert.equal(stellaPickupPrompt.includes(stella.hiddenSummary.slice(0, 10)), false, 'must never leak hiddenSummary');
   }
@@ -1375,6 +1376,7 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   messages.push({ is_user: true, message: '我俯身拾起《丝特拉纪事》，仔细翻阅封面与扉页。' });
   await runtime.syncLatest(false, { skipCodex: true });
   assert.match(vars[BOOK_SHOP_SLOT.varKey]?.text || '', /首次阅读收获：清晰洞悉帝国尚武传统/);
+  for (const ch of stella.chapters) assert.ok(vars[BOOK_SHOP_SLOT.varKey].text.includes(ch.text));
 
   // Assistant floor 3: completes deal -> records acquire + read_gain at floor 3
   messages.push({ is_user: false, message: '你翻开深灰布面烫银硬壳的史馆铅印本。<world_book_read>丝特拉纪事</world_book_read>' });
@@ -1390,6 +1392,7 @@ test('anti-hallucination prompt contracts, readingGain anti-freeloader/anti-refa
   await runtime.syncLatest(false, { skipCodex: true });
   const wakeAt4 = vars[BOOK_INJECTION_SLOT.varKey]?.text || '';
   assert.match(wakeAt4, /已读领悟留存：清晰洞悉帝国尚武传统/);
+  for (const ch of stella.chapters) assert.ok(wakeAt4.includes(ch.text));
   assert.doesNotMatch(wakeAt4, /首次阅读收获/);
 
   // Rollback floor 4 & floor 3 (swipe/delete assistant reply floor 3 -> cutoff = 2): read_gain rolled back, restores 首次阅读收获!

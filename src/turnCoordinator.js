@@ -362,6 +362,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         resources:resources.candidates||[],resourceIntent:resources.resourceIntent===true,
         occultEnabled:occultEnabled,wakeMessages:turnCtx.wakeMessages,
         bookJournalState: bookId ? journals[bookId]?.state || null : null,
+        inventoryBookIds: bookOut?.inventoryBookIds,
         inventoryItems: Array.isArray(turnCtx.statData?.inventoryItems) ? turnCtx.statData.inventoryItems : [],
         userText: currentVisible,
         previousAssistantText:previousVisible,

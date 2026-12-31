@@ -247,6 +247,8 @@
    - 紧凑居中横幅，展示本次新点亮的条目真名与字段胶囊；渲染时把已解析的 `data-aw-books-domain` 写到横幅上，点击 `activateBooksInfoJump` 优先直接读取该域并按魔物/植物归入 `creature` 打开顶层完整图鉴。横幅不绑定 DOM0 `onclick`，只由文档级 `click` 委托处理，并用 `_awDisclosureHandled` 保证一次点击只跳转一次；域缺失时才使用 `TF.publicIndex` / 同修订 matcher 缓存查表，禁止每次点击全量重建目录索引。
    - `openCodexForTerm` 优先走 `renderCodexModal` / `requestRender` 的图鉴轻路径，只有旧上下文缺少该入口时才回退 `renderAll`；打开图鉴保持 `cm.style.display = 'flex'`。`buildCatalogMatcher` 按 `getDisclosureIndex().revision + bracket` 缓存同修订结果，`creatureResourceCollectPlants` 按 state/catalog/materialState 身份复用同轮收集结果。
 
+书籍正文边界：`bookCodexPage` 的 `bookFormatRichTextHtml` 将 `chapters[].text` 作为纯文本转义并把换行转为 `<br>`，不解析 Markdown。图鉴使用本地完整章节；模型槽的授权投递或预算节选不改变图鉴遮罩、书单与展卷 DTO，偷看与全览也不授权模型读取。
+
 正文书籍封面数据：两类当楼白名单 DTO 均有 `imageUrl`。未授权或未配图时为空；不得凭当前 `unlocked` 按书名回查原图，避免把后来收录的图片带回更早楼层。`bookShelfCardCoverHtml / bookShelfCardBindCovers` 共用静默 SVG 书封；仅授权的 HTTP(S) 链接生成无标题、空 alt 的缩略图，失败移除 src、保留原框印记。原文和封面差分键存 WeakMap，撤权重绘。`textFloat.syncBookTheme` 在新建与签名命中时同步 `data-aw-book-theme`，`getAwBookThemeCss` 为图鉴和正文书架、展卷共用 journal / parchment / archive / minimal 四组令牌；仅换肤不重建书卡。
 
 3. **交互书单卡 `.aw-book-shelf-card`**（`src/ui/units/bookShelfCardUnit.js`、`src/textFloat.js`、`src/ui/styles/textFloatStyles.js`）：

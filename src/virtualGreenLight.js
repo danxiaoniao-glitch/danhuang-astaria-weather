@@ -777,7 +777,12 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     const card = hit.ref.subkind === 'plant' ? plantDisclosure(hit.entry, hit.ref, projected, true) : projected;
     const nextAnchor = passiveAnchor || Boolean(card.occultRelevant);
     const slotId = policy.renderer === 'monster' && policy.receiptSlot === 'creature' ? 'material' : policy.receiptSlot;
+    // Price optional detail against the same assembled slots (including shared footers) as final admission.
+    const fitsPassive = text => passiveCost({ passive: [...passive, routed(text, slotId)], resources: resourceLines }, nextAnchor) <= passiveBudget;
     const body = policy.renderPassive ? policy.renderPassive(hit, {
+      fitsPassive,
+      userText: current.userText,
+      inventoryBookIds: window.inventoryBookIds,
       site: window.site,
       occultEnabled,
       scalar: w3Scalar,
@@ -787,7 +792,7 @@ function buildWorldMaterialsPrompt({ index, cues = [], occupied = [], resources 
     }) : w3CardLines(card);
     if (!body) { block('无有效正文描述'); continue; }
     const line = routed(body, slotId);
-    if (passiveCost({ passive: [...passive, line], resources: resourceLines }, nextAnchor) > passiveBudget) { block('Token预算截断'); continue; }
+    if (!fitsPassive(body)) { block('Token预算截断'); continue; }
     deliver?.(hit.entry, card.ref, 'green_light', reason, line.text ?? line, slotId);
     passive.push(line); passiveAnchor = nextAnchor; used.add(card.key); charge(card.ref); greenLightKeys.push(card.key);
     receipts.push({key:card.key,ref:card.ref,kind:'passive',slotId});
