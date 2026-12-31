@@ -1227,7 +1227,10 @@ function bindCodexDetailActions(containerEl, spec) {
     boxes.forEach(box => {
       const img = (box.querySelector ? box.querySelector('.aw-codex-img') : null)
         || (containerEl.querySelector ? containerEl.querySelector('.aw-codex-img') : null);
-      const imageUrl = img && img.getAttribute ? img.getAttribute('src') : '';
+      const imageUrl = (img && img.getAttribute ? img.getAttribute('src') : '')
+        || s.entry?.imageUrl
+        || s.entry?.images?.[0]?.url
+        || '';
       if (!imageUrl) return;
       const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
       const artSpec = typeof s.illustrationSpec === 'function' ? s.illustrationSpec(box, imageUrl, isSil) : s.illustrationSpec;

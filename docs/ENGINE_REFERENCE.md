@@ -11,7 +11,7 @@
 `parseWorldExpansionTitle` 独立识别分组中的 `[世界拓展-类别]` / `[世界扩展-类别]`，原生 DLC 内置域优先；宿主标题不改写。`[DLC][生物]`、`[DLC][生灵]`、`[DLC][伴生]` 均可路由到魔物。未知拓展不得由正文猜成内置域，但仍可被匹配的自定义清单接收（§4.2）。
 
 ### 命名图组
-`extractImageItems`（`src/loreScanner.js:153-180`）支持单 URL、同行 `图名|URL`、缩进命名图组及 Markdown 图片、HTML `img src`。逐个跳过非法地址，仅收有主机、无凭据的 HTTP(S) URL。六类实体的 `images: [{title,url}]` 按 URL 首次出现去重并保留首个图名；兼容 `imageUrls`，首张有效图为 `imageUrl`（无图为 `''`）。目录、XSM、提示及虚拟蓝灯在解析前隔离整块图片元数据（含缩进子项）。
+`extractImageItems`（`src/loreScanner.js:165-239`）支持单/多裸 URL、同行 `图名|URL`、可选图片简介（同行 `图名: URL | 简介` / `URL | 简介`、缩进子行 `简介:` 或 `- 标题 / 链接 / 简介`）及 Markdown 图片、HTML `img src`。逐个跳过非法地址，仅收有主机、无凭据的 HTTP(S) URL。六类实体的 `images: [{title,url,description?}]` 按 URL 首次出现去重并保留首个图名与可选简介（未写简介时不附空键）；兼容 `imageUrls`，首张有效图为 `imageUrl`（无图为 `''`）。目录、XSM、提示及虚拟蓝灯在解析前经 `LORE_IMAGE_BLOCK_RE` 隔离整块图片元数据（含标题、简介与缩进子项），可选标题与简介严禁进入 AI 正文或任何提示词注入槽。
 
 ## 1. 系统总览与三段式统一管线（In → Decide → Out）
 

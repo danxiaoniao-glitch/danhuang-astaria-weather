@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.5-dev-d034e996';
+  const ASTARIA_BUILD_TOKEN = '2.2.5-dev-dd42af22';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -8925,29 +8925,89 @@ function collectFields(content, labels) {
   return parts.join(' ');
 }
 
-// Image names are display metadata, never dossier keys. Preserve first occurrence order.
+// Image names & optional descriptions are frontend-only display metadata, never dossier keys or prompt prose.
+function loreParseValidHttpImageUrl(rawValue) {
+  const url = String(rawValue ?? '').trim().replace(/^["'“‘<]+|["'”’>]+$/g, '');
+  if (!/^https?:\/\/[^\s"'<>]+$/i.test(url)) return '';
+  try {
+    const parsed = new URL(url);
+    if (!parsed.hostname || parsed.username || parsed.password || /[\x00-\x1f\x7f]/.test(url)) return '';
+    return url;
+  } catch {
+    return '';
+  }
+}
+
 function extractImageItems(rawContent, labels = CREATURE_IMAGE_FIELDS) {
   const items = [], seen = new Set();
   const pattern = labels === CREATURE_IMAGE_FIELDS ? LORE_IMAGE_BLOCK_RE : loreImageBlockPattern(labels);
   const source = String(rawContent ?? '').replace(/<%[\s\S]*?%>/g, '');
-  const unquote = text => text.trim().replace(/^["'“‘]|["'”’]$/g, '').trim();
+  const unquote = text => String(text ?? '').trim().replace(/^["'“‘]|["'”’]$/g, '').trim();
+  const sanitizeDesc = text => {
+    const clean = unquote(text);
+    return !clean || /^(?:javascript|data|vbscript|file|blob|about)\s*:/i.test(clean) ? '' : clean;
+  };
+  const itemSplitRe = /\s*[，,、；]\s*(?=(?:[^，,、；|｜:：\r\n]{1,48}\s*[|｜:：]\s*)?["'“‘<]*https?:\/\/)|(?<=\S)\s+(?=["'“‘<]*https?:\/\/)/i;
   for (const block of source.matchAll(pattern)) {
-    for (const line of block[2].split(/\r\n?|\n/)) {
-      const normalized = line.trim().replace(/^-\s+/, '')
+    let pendingTitle = '', pendingDesc = '';
+    for (const rawLine of block[2].split(/\r\n?|\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      const isBullet = /^-\s+/.test(trimmed);
+      if (isBullet) { pendingTitle = ''; pendingDesc = ''; }
+      const bare = trimmed.replace(/^-\s+/, '').trim();
+      if (!/https?:\/\/|!\[|<img\b/i.test(bare)) {
+        const descLine = /^(?:简介|图注|说明|描述)\s*[:：]\s*(.+)$/u.exec(bare);
+        if (descLine) {
+          const d = sanitizeDesc(descLine[1]);
+          if (d) {
+            if (!isBullet && !pendingTitle && items.length && !items[items.length - 1].description) {
+              items[items.length - 1].description = d;
+            } else {
+              pendingDesc = d;
+            }
+          }
+          continue;
+        }
+        const titleLine = /^(?:标题|图名|名称)\s*[:：]\s*(.+)$/u.exec(bare);
+        if (titleLine) {
+          pendingTitle = unquote(titleLine[1]);
+          continue;
+        }
+      }
+      const normalized = bare
         .replace(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g, ' $1 ')
         .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>/gi,
           (_, q1, q2, q3) => ` ${q1 || q2 || q3 || ''} `)
         .replace(/([|｜:：])\s+(?=["'“‘<]*https?:\/\/)/gi, '$1');
-      for (const part of normalized.split(/[，,、；]|(?<=\S)\s+(?=["'“‘<]*https?:\/\/)/i)) {
-        // A pipe following a URL separates two old-style URLs, not a caption.
-        const named = /^(?!["'“‘<]*https?:\/\/)([^|｜:：]+?)\s*[|｜:：]\s*(.+)$/i.exec(part.trim());
-        const title = named ? unquote(named[1]) : '';
-        for (const value of (named ? named[2] : part).split(/[|｜]/)) {
-          const url = value.trim().replace(/^["'“‘<]+|["'”’>]+$/g, '');
-          if (!/^https?:\/\/[^\s"'<>]+$/i.test(url) || seen.has(url)) continue;
-          try { const parsed = new URL(url); if (!parsed.hostname || parsed.username || parsed.password || /[\x00-\x1f\x7f]/.test(url)) continue; } catch { continue; }
+      for (const part of normalized.split(itemSplitRe)) {
+        const chunk = part.trim();
+        if (!chunk) continue;
+        // A pipe following a URL separates either multiple legacy URLs or an optional trailing description.
+        const named = /^(?!["'“‘<]*https?:\/\/)([^|｜:：]+?)\s*[|｜:：]\s*(.+)$/i.exec(chunk);
+        const rawKey = named ? unquote(named[1]) : '';
+        const isGenericUrlKey = /^(?:链接|地址|图链|url)$/iu.test(rawKey);
+        const title = isGenericUrlKey ? pendingTitle : (rawKey || pendingTitle);
+        const rest = (named ? named[2] : chunk).trim();
+        const segs = rest.split(/[|｜]/);
+        const multiUrls = segs.length > 1 && /^["'“‘<\s]*https?:\/\//i.test(segs[1]);
+        if (multiUrls) {
+          for (const value of segs) {
+            const url = loreParseValidHttpImageUrl(value);
+            if (!url || seen.has(url)) continue;
+            seen.add(url);
+            items.push(pendingDesc ? { title, url, description: pendingDesc } : { title, url });
+            pendingTitle = '';
+            pendingDesc = '';
+          }
+        } else {
+          const url = loreParseValidHttpImageUrl(segs[0]);
+          if (!url || seen.has(url)) continue;
+          const desc = segs.length > 1 ? (sanitizeDesc(segs.slice(1).join(' | ')) || pendingDesc) : pendingDesc;
           seen.add(url);
-          items.push({ title, url });
+          items.push(desc ? { title, url, description: desc } : { title, url });
+          pendingTitle = '';
+          pendingDesc = '';
         }
       }
     }
@@ -29901,20 +29961,17 @@ function awOverlayCueIndex(opts) {
   return index;
 }
 
-const THEME_VAR_NAMES = [
-  '--theme-window-bg',
-  '--theme-card-bg',
-  '--theme-card-border',
-  '--theme-primary-bg',
-  '--theme-primary-text',
-  '--theme-surface-muted',
-  '--theme-text-primary',
-  '--theme-text-secondary',
-  '--theme-text-muted',
+const LIGHTBOX_SYNC_VARS = [
+  '--aw-font-scale',
   '--aw-chat-font'
 ];
 
+const LIGHTBOX_STYLE_VER = 'frameless-gallery-v2';
+
 const ZOOM_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10 2 14 2 14 6"></polyline><polyline points="6 14 2 14 2 10"></polyline><line x1="14" y1="2" x2="9.5" y2="6.5"></line><line x1="2" y1="14" x2="6.5" y2="9.5"></line></svg>';
+const GALLERY_PREV_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10.2 3.2 5.4 8 10.2 12.8"></polyline></svg>';
+const GALLERY_NEXT_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="5.8 3.2 10.6 8 5.8 12.8"></polyline></svg>';
+const LIGHTBOX_GRID_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1"></rect><rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1"></rect><rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1"></rect><rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1"></rect></svg>';
 
 function preferCodexOwnerDoc(doc) {
   try {
@@ -29930,86 +29987,278 @@ function preferCodexOwnerDoc(doc) {
 function ensureLightboxStyles(doc) {
   if (!doc || typeof doc.createElement !== 'function') return;
   const existing = doc.getElementById ? doc.getElementById('__aw_lightbox_css__') : null;
-  if (existing) return;
-  const st = doc.createElement('style');
+  if (existing && existing.getAttribute && existing.getAttribute('data-aw-lb-style-ver') === LIGHTBOX_STYLE_VER) return;
+  const st = existing || doc.createElement('style');
   st.id = '__aw_lightbox_css__';
+  st.setAttribute?.('data-aw-lb-style-ver', LIGHTBOX_STYLE_VER);
   st.textContent = `
     #__aw_lightbox__, #__aw_lightbox__ * {
       text-shadow: none;
+      box-sizing: border-box;
     }
     #__aw_lightbox__ {
       position: fixed; inset: 0; z-index: ${Z_LAYER.LIGHTBOX};
-      display: none; align-items: center; justify-content: center; flex-direction: column; gap: 10px;
-      padding: max(14px, env(safe-area-inset-top, 14px)) max(14px, env(safe-area-inset-right, 14px)) max(14px, env(safe-area-inset-bottom, 14px)) max(14px, env(safe-area-inset-left, 14px));
-      box-sizing: border-box;
-      background: rgba(8, 10, 18, 0.84);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
+      display: none; flex-direction: column; align-items: stretch; justify-content: space-between;
+      padding: max(12px, env(safe-area-inset-top, 12px)) max(18px, env(safe-area-inset-right, 18px)) max(14px, env(safe-area-inset-bottom, 14px)) max(18px, env(safe-area-inset-left, 18px));
+      color-scheme: dark;
+      color: #f5ede0;
+      background: radial-gradient(circle at 50% 42%, rgba(20, 17, 14, 0.80), rgba(7, 8, 13, 0.90));
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      font-family: var(--aw-chat-font, var(--mainFontFamily, "Noto Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif));
       pointer-events: auto;
+      overflow: hidden;
       overscroll-behavior: contain;
     }
-    #__aw_lightbox__ .aw-lb-card {
+    #__aw_lightbox__ .aw-lb-topbar {
+      flex: 0 0 auto;
+      display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+      min-height: 32px; z-index: 5;
+      pointer-events: none;
+    }
+    #__aw_lightbox__ .aw-lb-ctrl-btn {
+      pointer-events: auto;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer;
+      font: 600 calc(12px * var(--aw-font-scale, 1))/1 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+      border: 1px solid rgba(214, 180, 118, 0.44);
+      background: rgba(20, 16, 13, 0.62);
+      color: #f5ede0;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+    }
+    #__aw_lightbox__ .aw-lb-ctrl-btn:hover,
+    #__aw_lightbox__ .aw-lb-ctrl-btn:focus-visible {
+      border-color: rgba(235, 202, 140, 0.88);
+      background: rgba(32, 25, 19, 0.84);
+      outline: none;
+    }
+    #__aw_lightbox__ .aw-lb-scroll {
+      flex: 1 1 auto; width: 100%; min-height: 0;
+      overflow-y: auto; overflow-x: hidden;
+      display: flex; flex-direction: column;
+      padding: 8px 4px 12px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(196, 160, 98, 0.44) transparent;
+    }
+    #__aw_lightbox__ .aw-lb-single-wrap {
+      margin: auto;
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      max-width: 100%; min-width: 0;
+    }
+    #__aw_lightbox__ .aw-lb-hero {
       position: relative;
-      width: auto;
-      max-width: min(94vw, 920px);
-      max-height: min(90vh, 90dvh);
-      box-sizing: border-box;
-      display: flex; flex-direction: column; align-items: center; gap: 8px;
-      padding: 10px 12px; border-radius: 12px;
-      border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.48));
-      background: var(--theme-window-bg, var(--theme-card-bg, rgba(24, 22, 20, 0.96)));
-      color: var(--theme-text-primary, #f5efe4);
-      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.62);
+      display: flex; align-items: center; justify-content: center; gap: 16px;
+      max-width: 100%;
     }
     #__aw_lightbox__ .aw-lb-stage {
       display: flex; align-items: center; justify-content: center;
-      max-width: 100%; max-height: min(78vh, 78dvh);
-      min-width: 120px; min-height: 80px;
-      overflow: hidden;
+      max-width: 100%; min-width: 80px; min-height: 60px;
     }
     #__aw_lightbox__ .aw-lb-img {
-      max-width: min(90vw, 896px);
-      max-height: min(76vh, 76dvh);
+      max-width: min(88vw, 1080px);
+      max-height: min(73vh, 73dvh);
       width: auto; height: auto;
       object-fit: contain;
       border-radius: 8px;
       display: block;
       user-select: none;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 244, 224, 0.10);
+    }
+    #__aw_lightbox__ .aw-lb-img--silhouette {
+      filter: brightness(0) drop-shadow(0 2px 16px rgba(255, 244, 224, 0.24));
+      box-shadow: none;
+    }
+    #__aw_lightbox__ .aw-lb-nav {
+      flex: 0 0 auto;
+      width: 38px; height: 38px; padding: 0; border-radius: 999px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid rgba(214, 180, 118, 0.44);
+      background: rgba(20, 16, 13, 0.64);
+      color: #f6ebd6;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+    }
+    #__aw_lightbox__ .aw-lb-nav:hover,
+    #__aw_lightbox__ .aw-lb-nav:focus-visible {
+      border-color: rgba(235, 202, 140, 0.88);
+      background: rgba(34, 27, 20, 0.86);
+      outline: none;
+    }
+    #__aw_lightbox__ .aw-lb-grid {
+      margin: auto;
+      display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start;
+      gap: 22px 20px;
+      width: min(94vw, 1200px); max-width: 100%;
+    }
+    #__aw_lightbox__ .aw-lb-grid--2 {
+      width: min(92vw, 1100px);
+      gap: 24px;
+    }
+    #__aw_lightbox__ .aw-lb-grid--2 > .aw-lb-cell {
+      flex: 0 0 calc((100% - 24px) / 2);
+      max-width: calc((100% - 24px) / 2);
+    }
+    #__aw_lightbox__ .aw-lb-grid--2 .aw-lb-cell-media {
+      height: min(62vh, 500px);
+    }
+    #__aw_lightbox__ .aw-lb-grid--3 > .aw-lb-cell,
+    #__aw_lightbox__ .aw-lb-grid--multi > .aw-lb-cell {
+      flex: 0 0 calc((100% - 40px) / 3);
+      max-width: calc((100% - 40px) / 3);
+    }
+    #__aw_lightbox__ .aw-lb-grid--3 .aw-lb-cell-media {
+      height: min(54vh, 420px);
+    }
+    #__aw_lightbox__ .aw-lb-grid--multi .aw-lb-cell-media {
+      height: clamp(188px, 31vh, 276px);
+    }
+    #__aw_lightbox__ .aw-lb-cell {
+      margin: 0; min-width: 0;
+      display: flex; flex-direction: column; align-items: center; gap: 9px;
+    }
+    #__aw_lightbox__ .aw-lb-cell-media {
+      width: 100%;
+      display: flex; align-items: center; justify-content: center;
+      cursor: zoom-in; position: relative; outline: none;
+    }
+    #__aw_lightbox__ .aw-lb-cell-img {
+      max-width: 100%; max-height: 100%;
+      width: auto; height: auto;
+      object-fit: contain;
+      border-radius: 7px;
+      display: block;
+      user-select: none;
+      box-shadow: 0 16px 44px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 244, 224, 0.10);
+      transition: transform 0.2s cubic-bezier(.22, 1, .36, 1), box-shadow 0.2s ease;
+    }
+    #__aw_lightbox__ .aw-lb-cell--current .aw-lb-cell-img {
+      box-shadow: 0 16px 44px rgba(0, 0, 0, 0.58), 0 0 0 1.5px rgba(218, 180, 112, 0.62);
+    }
+    #__aw_lightbox__ .aw-lb-cell-media:hover .aw-lb-cell-img,
+    #__aw_lightbox__ .aw-lb-cell-media:focus-visible .aw-lb-cell-img {
+      transform: translateY(-2px) scale(1.015);
+      box-shadow: 0 22px 52px rgba(0, 0, 0, 0.68), 0 0 0 1.5px rgba(235, 202, 140, 0.82);
+    }
+    #__aw_lightbox__ .aw-lb-item-meta {
+      max-width: 100%; text-align: center;
+      display: flex; flex-direction: column; gap: 3px;
+      padding: 0 4px;
+    }
+    #__aw_lightbox__ .aw-lb-hero-meta {
+      max-width: min(86vw, 680px); text-align: center;
+      display: flex; flex-direction: column; gap: 4px;
+      padding: 0 8px;
+    }
+    #__aw_lightbox__ .aw-lb-item-title {
+      font: 600 calc(13px * var(--aw-font-scale, 1))/1.4 "Noto Serif SC", "Microsoft YaHei", serif;
+      color: #f7eedc; letter-spacing: 0.02em;
+      overflow-wrap: anywhere;
+    }
+    #__aw_lightbox__ .aw-lb-item-title--hero {
+      font-size: calc(14px * var(--aw-font-scale, 1));
+    }
+    #__aw_lightbox__ .aw-lb-item-desc {
+      font: 400 calc(11.5px * var(--aw-font-scale, 1))/1.52 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+      color: rgba(238, 228, 210, 0.82);
+      overflow-wrap: anywhere;
+    }
+    #__aw_lightbox__ .aw-lb-item-desc--hero {
+      font-size: calc(12.5px * var(--aw-font-scale, 1));
     }
     #__aw_lightbox__ .aw-lb-err {
-      padding: 20px 24px; border-radius: 8px; font-size: 12px; text-align: center;
-      color: var(--theme-text-muted, rgba(245, 239, 228, 0.72));
-      border: 1px dashed var(--theme-card-border, rgba(214, 178, 114, 0.35));
+      padding: 18px 20px; border-radius: 8px;
+      font-size: calc(12px * var(--aw-font-scale, 1)); text-align: center;
+      color: rgba(245, 239, 228, 0.76);
+      background: rgba(20, 16, 13, 0.56);
+      border: 1px dashed rgba(214, 178, 114, 0.38);
     }
-    #__aw_lightbox__ .aw-lb-cap {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
-      box-sizing: border-box;
-      font-size: 12px; font-weight: 700; padding: 2px 4px;
+    #__aw_lightbox__ .aw-lb-footer {
+      flex: 0 0 auto;
+      text-align: center;
+      padding: 4px 10px 0;
+      z-index: 4;
+      pointer-events: none;
     }
-    #__aw_lightbox__ .aw-lb-title {
-      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    #__aw_lightbox__ .aw-lb-meta-line {
+      display: inline-block;
+      max-width: min(94vw, 880px);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font: 500 calc(12px * var(--aw-font-scale, 1))/1.45 "Noto Serif SC", "Noto Sans SC", "Microsoft YaHei", serif;
+      color: rgba(244, 235, 220, 0.88);
+      letter-spacing: 0.03em;
     }
-    #__aw_lightbox__ .aw-lb-close {
-      flex-shrink: 0;
-      padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size:calc(11.5px * var(--aw-font-scale, 1)); font-weight: 600;
-      border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.48));
-      background: color-mix(in srgb, var(--theme-surface-muted, rgba(255,255,255,0.08)) 80%, transparent);
-      color: var(--theme-text-primary, #f5efe4);
+    #__aw_lightbox__ .aw-lb-sub {
+      color: rgba(226, 213, 191, 0.72);
+      font-weight: 400;
     }
-    #__aw_lightbox__ .aw-lb-close:hover {
-      filter: brightness(1.1);
+    #__aw_lightbox__ .aw-lb-idx {
+      color: rgba(222, 188, 128, 0.88);
+      font-variant-numeric: tabular-nums;
+      font-weight: 500;
     }
     @media (max-width: 640px) {
-      #__aw_lightbox__ { padding: 10px; }
-      #__aw_lightbox__ .aw-lb-card { max-width: 96vw; max-height: 92dvh; padding: 8px; }
-      #__aw_lightbox__ .aw-lb-img { max-width: calc(96vw - 16px); max-height: 74dvh; }
-      #__aw_lightbox__ .aw-lb-cap { font-size:calc(11.5px * var(--aw-font-scale, 1)); gap: 8px; }
+      #__aw_lightbox__ {
+        padding: max(10px, env(safe-area-inset-top, 10px)) 10px max(12px, env(safe-area-inset-bottom, 12px)) 10px;
+      }
+      #__aw_lightbox__ .aw-lb-scroll {
+        padding: 6px 0 8px;
+      }
+      #__aw_lightbox__ .aw-lb-grid,
+      #__aw_lightbox__ .aw-lb-grid--2,
+      #__aw_lightbox__ .aw-lb-grid--3,
+      #__aw_lightbox__ .aw-lb-grid--multi {
+        width: 100%;
+        gap: 14px 10px;
+      }
+      #__aw_lightbox__ .aw-lb-grid--2 > .aw-lb-cell,
+      #__aw_lightbox__ .aw-lb-grid--3 > .aw-lb-cell,
+      #__aw_lightbox__ .aw-lb-grid--multi > .aw-lb-cell {
+        flex: 0 0 calc((100% - 10px) / 2);
+        max-width: calc((100% - 10px) / 2);
+      }
+      #__aw_lightbox__ .aw-lb-grid--2 .aw-lb-cell-media,
+      #__aw_lightbox__ .aw-lb-grid--3 .aw-lb-cell-media,
+      #__aw_lightbox__ .aw-lb-grid--multi .aw-lb-cell-media {
+        height: clamp(146px, 24vh, 210px);
+      }
+      #__aw_lightbox__ .aw-lb-hero {
+        width: 100%; gap: 0;
+      }
+      #__aw_lightbox__ .aw-lb-img {
+        max-width: calc(100vw - 20px);
+        max-height: min(68vh, 68dvh);
+      }
+      #__aw_lightbox__ .aw-lb-nav {
+        position: absolute; top: 50%; transform: translateY(-50%);
+        width: 34px; height: 34px; z-index: 4;
+      }
+      #__aw_lightbox__ .aw-lb-nav--prev { left: 4px; }
+      #__aw_lightbox__ .aw-lb-nav--next { right: 4px; }
+      #__aw_lightbox__ .aw-lb-item-title { font-size: calc(12px * var(--aw-font-scale, 1)); }
+      #__aw_lightbox__ .aw-lb-item-desc { font-size: calc(11px * var(--aw-font-scale, 1)); }
+      #__aw_lightbox__ .aw-lb-meta-line {
+        font-size: calc(11.5px * var(--aw-font-scale, 1));
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
+    @media (max-width: 340px) {
+      #__aw_lightbox__ .aw-lb-grid--2 > .aw-lb-cell,
+      #__aw_lightbox__ .aw-lb-grid--3 > .aw-lb-cell,
+      #__aw_lightbox__ .aw-lb-grid--multi > .aw-lb-cell {
+        flex: 0 0 100%;
+        max-width: 100%;
+      }
     }
   `;
-  const styleHost = doc.head || doc.documentElement || doc.body;
-  if (styleHost && typeof styleHost.appendChild === 'function') {
-    styleHost.appendChild(st);
+  if (!existing) {
+    const styleHost = doc.head || doc.documentElement || doc.body;
+    if (styleHost && typeof styleHost.appendChild === 'function') {
+      styleHost.appendChild(st);
+    }
   }
 }
 
@@ -30021,9 +30270,10 @@ function syncLightboxThemeVars(doc, lb, sourceEl) {
   if (!doc || !lb || !lb.style || typeof lb.style.setProperty !== 'function') return;
   const donor = sourceEl
     || (doc.getElementById && (doc.getElementById('__aw_codex_modal__') || doc.getElementById('__aw_mini_codex__')))
+    || doc.documentElement
     || null;
   if (!donor || !donor.style || typeof donor.style.getPropertyValue !== 'function') return;
-  THEME_VAR_NAMES.forEach(name => {
+  LIGHTBOX_SYNC_VARS.forEach(name => {
     const val = donor.style.getPropertyValue(name);
     if (val) lb.style.setProperty(name, val);
   });
@@ -30041,6 +30291,8 @@ function closeAwImageLightbox(doc) {
   if (typeof lb.removeAttribute === 'function') {
     lb.removeAttribute('data-aw-creature-lightbox');
     lb.removeAttribute('data-aw-codex-lightbox');
+    lb.removeAttribute('data-aw-lightbox-silhouette');
+    lb.removeAttribute('data-aw-lb-mode');
   }
 }
 
@@ -30055,10 +30307,35 @@ function destroyAwImageLightboxes(doc) {
   }
 }
 
+function awOverlayNormalizeImages(rawImages, fallbackUrl) {
+  const list = Array.isArray(rawImages) && rawImages.length
+    ? rawImages
+    : (fallbackUrl ? [{ title: '', description: '', url: fallbackUrl }] : []);
+  const out = [];
+  for (const item of list) {
+    const entry = typeof item === 'string'
+      ? { title: '', description: '', url: cleanIllustrationUrl(item) }
+      : {
+        title: String(item?.title || '').trim(),
+        description: String(item?.description || '').trim(),
+        url: cleanIllustrationUrl(item?.url)
+      };
+    if (entry.url) out.push(entry);
+  }
+  return out;
+}
+
 function openAwImageLightbox(doc, src, title, subtitle, opts) {
   doc = preferCodexOwnerDoc(doc);
-  const cleanSrc = String(src || '').trim();
+  const cleanSrc = cleanIllustrationUrl(src) || String(src || '').trim();
   if (!doc || !cleanSrc) return null;
+  const o = opts || {};
+  const isSilhouette = Boolean(o.silhouette);
+  const items = isSilhouette
+    ? [{ url: cleanSrc, title: '', description: '' }]
+    : awOverlayNormalizeImages(o.images, cleanSrc);
+  if (!items.length) return null;
+
   ensureLightboxStyles(doc);
   const mountHost = resolveLightboxMountHost(doc);
   if (!mountHost) return null;
@@ -30086,34 +30363,191 @@ function openAwImageLightbox(doc, src, title, subtitle, opts) {
     lb._awCleanupKeydown = null;
   }
 
-  syncLightboxThemeVars(doc, lb, opts && opts.themeSourceEl);
+  syncLightboxThemeVars(doc, lb, o.themeSourceEl);
   lb.removeAttribute?.('data-aw-creature-lightbox');
   lb.setAttribute?.('data-aw-codex-lightbox', '1');
+  if (isSilhouette) lb.setAttribute?.('data-aw-lightbox-silhouette', '1');
+  else lb.removeAttribute?.('data-aw-lightbox-silhouette');
 
-  const safeAlt = title != null ? String(title) : '图鉴配图';
-  lb.innerHTML = `<div class="aw-lb-card" data-aw-lb-card="1">
-    <div class="aw-lb-stage">
-      <img class="aw-lb-img" src="${esc(cleanSrc)}" alt="${esc(safeAlt)}">
-      <div class="aw-lb-err" data-aw-lb-err="1" style="display:none">配图暂时无法加载，请检查图片地址或网络连接</div>
-    </div>
-    <div class="aw-lb-cap">
-      <span class="aw-lb-title">${esc(title || '')}${subtitle ? ` · <span style="opacity:0.75;font-weight:500">${esc(subtitle)}</span>` : ''}</span>
-      <button type="button" class="aw-lb-close" data-aw-lb-close="1">关闭 ×</button>
-    </div>
-  </div>`;
-  lb.style.display = 'flex';
+  const isMulti = !isSilhouette && items.length >= 2;
+  let activeIndex = Number.isInteger(o.initialIndex) && o.initialIndex >= 0 && o.initialIndex < items.length
+    ? o.initialIndex
+    : Math.max(0, items.findIndex(it => it.url === cleanSrc));
+  let mode = isMulti && o.initialMode !== 'detail' ? 'grid' : (isMulti ? 'detail' : 'single');
 
+  const safeAlt = title != null && String(title).trim() ? String(title).trim() : '图鉴配图';
   const close = () => {
     closeAwImageLightbox(doc);
-    if (opts && typeof opts.onClose === 'function') opts.onClose();
+    if (typeof o.onClose === 'function') o.onClose();
   };
 
+  const renderView = () => {
+    lb.setAttribute?.('data-aw-lb-mode', isSilhouette ? 'silhouette' : mode);
+    const backBtnHtml = (isMulti && mode === 'detail')
+      ? `<button type="button" class="aw-lb-ctrl-btn" data-aw-lb-back="1" aria-label="返回全部配图网格">${LIGHTBOX_GRID_SVG}<span>全部配图 (${items.length})</span></button>`
+      : '';
+    const topBarHtml = `<div class="aw-lb-topbar">
+      ${backBtnHtml}
+      <button type="button" class="aw-lb-ctrl-btn aw-lb-close" data-aw-lb-close="1" aria-label="关闭大图">关闭 ×</button>
+    </div>`;
+
+    let stageBodyHtml = '';
+    if (mode === 'grid' && isMulti) {
+      const gridMod = items.length === 2 ? 'aw-lb-grid--2' : (items.length === 3 ? 'aw-lb-grid--3' : 'aw-lb-grid--multi');
+      const cellsHtml = items.map((item, idx) => {
+        const hasMeta = Boolean(item.title || item.description);
+        const metaHtml = hasMeta
+          ? `<figcaption class="aw-lb-item-meta" data-aw-lb-item-meta="${idx}">${item.title ? `<div class="aw-lb-item-title">${esc(item.title)}</div>` : ''}${item.description ? `<div class="aw-lb-item-desc">${esc(item.description)}</div>` : ''}</figcaption>`
+          : '';
+        const pickLabel = item.title ? `放大细看：${item.title}` : `放大细看第 ${idx + 1} 张配图`;
+        return `<figure class="aw-lb-cell${idx === activeIndex ? ' aw-lb-cell--current' : ''}" data-aw-lb-cell="${idx}">
+          <div class="aw-lb-cell-media" data-aw-lb-pick="${idx}" role="button" tabindex="0" aria-label="${esc(pickLabel)}">
+            <img class="aw-lb-cell-img" src="${esc(item.url)}" alt="${esc(item.title || safeAlt)}" loading="eager">
+            <div class="aw-lb-err" data-aw-lb-err="${idx}" style="display:none">配图暂时无法加载</div>
+          </div>
+          ${metaHtml}
+        </figure>`;
+      }).join('');
+      stageBodyHtml = `<div class="aw-lb-grid ${gridMod}" data-aw-lb-grid="1">${cellsHtml}</div>`;
+    } else {
+      const cur = items[activeIndex] || items[0];
+      const hasMeta = !isSilhouette && Boolean(cur.title || cur.description);
+      const metaHtml = hasMeta
+        ? `<div class="aw-lb-hero-meta" data-aw-lb-hero-meta="1">${cur.title ? `<div class="aw-lb-item-title aw-lb-item-title--hero">${esc(cur.title)}</div>` : ''}${cur.description ? `<div class="aw-lb-item-desc aw-lb-item-desc--hero">${esc(cur.description)}</div>` : ''}</div>`
+        : '';
+      const prevBtnHtml = isMulti
+        ? `<button type="button" class="aw-lb-nav aw-lb-nav--prev" data-aw-lb-prev="1" aria-label="上一张配图">${GALLERY_PREV_SVG}</button>`
+        : '';
+      const nextBtnHtml = isMulti
+        ? `<button type="button" class="aw-lb-nav aw-lb-nav--next" data-aw-lb-next="1" aria-label="下一张配图">${GALLERY_NEXT_SVG}</button>`
+        : '';
+      const imgCls = `aw-lb-img${isSilhouette ? ' aw-lb-img--silhouette' : ''}`;
+      const imgAlt = isSilhouette ? '' : (cur.title || safeAlt);
+      const silAttrs = isSilhouette ? ' aria-hidden="true"' : '';
+      const errMsg = isSilhouette ? '未收录剪影暂时无法加载' : '配图暂时无法加载，请检查图片地址或网络连接';
+      stageBodyHtml = `<div class="aw-lb-single-wrap" data-aw-lb-single="1">
+        <div class="aw-lb-hero">
+          ${prevBtnHtml}
+          <div class="aw-lb-stage">
+            <img class="${imgCls}" src="${esc(cur.url)}" alt="${esc(imgAlt)}"${silAttrs}>
+            <div class="aw-lb-err" data-aw-lb-err="single" style="display:none">${errMsg}</div>
+          </div>
+          ${nextBtnHtml}
+        </div>
+        ${metaHtml}
+      </div>`;
+    }
+
+    const idxTail = !isSilhouette && isMulti
+      ? (mode === 'detail'
+        ? ` · <span class="aw-lb-idx" data-aw-lb-counter="1">${activeIndex + 1} / ${items.length}</span>`
+        : ` · <span class="aw-lb-idx" data-aw-lb-counter="1">共 ${items.length} 幅 · 点击单图放大</span>`)
+      : '';
+    const hasFooter = Boolean((title && String(title).trim()) || (subtitle && String(subtitle).trim()) || idxTail);
+    const footerHtml = hasFooter
+      ? `<div class="aw-lb-footer"><span class="aw-lb-meta-line"><span class="aw-lb-title">${esc(title || '')}</span>${subtitle ? ` · <span class="aw-lb-sub">${esc(subtitle)}</span>` : ''}${idxTail}</span></div>`
+      : '';
+
+    lb.innerHTML = `${topBarHtml}<div class="aw-lb-scroll" data-aw-lb-scroll="1">${stageBodyHtml}</div>${footerHtml}`;
+
+    const q = sel => (typeof lb.querySelector === 'function' ? lb.querySelector(sel) : null);
+    const qa = sel => (typeof lb.querySelectorAll === 'function' ? Array.from(lb.querySelectorAll(sel)) : []);
+
+    const closeBtn = q('[data-aw-lb-close="1"]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        close();
+      };
+    }
+    const backBtn = q('[data-aw-lb-back="1"]');
+    if (backBtn) {
+      backBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        mode = 'grid';
+        renderView();
+      };
+    }
+    const prevBtn = q('[data-aw-lb-prev="1"]');
+    if (prevBtn) {
+      prevBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        activeIndex = (activeIndex - 1 + items.length) % items.length;
+        renderView();
+      };
+    }
+    const nextBtn = q('[data-aw-lb-next="1"]');
+    if (nextBtn) {
+      nextBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        activeIndex = (activeIndex + 1) % items.length;
+        renderView();
+      };
+    }
+
+    const singleImg = q('.aw-lb-img');
+    const singleErr = q('[data-aw-lb-err="single"]');
+    if (singleImg) {
+      singleImg.onerror = () => {
+        if (singleImg.style) singleImg.style.display = 'none';
+        if (isSilhouette) {
+          if (typeof singleImg.removeAttribute === 'function') singleImg.removeAttribute('src');
+          else singleImg.src = '';
+        }
+        if (singleErr && singleErr.style) singleErr.style.display = 'block';
+      };
+    }
+
+    qa('[data-aw-lb-pick]').forEach(pickEl => {
+      const idx = Number(pickEl.getAttribute?.('data-aw-lb-pick'));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= items.length) return;
+      const cellImg = pickEl.querySelector?.('.aw-lb-cell-img');
+      const cellErr = pickEl.querySelector?.(`[data-aw-lb-err="${idx}"]`);
+      if (cellImg) {
+        cellImg.onerror = () => {
+          if (cellImg.style) cellImg.style.display = 'none';
+          if (cellErr && cellErr.style) cellErr.style.display = 'block';
+        };
+      }
+      const enterDetail = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        activeIndex = idx;
+        mode = 'detail';
+        renderView();
+      };
+      pickEl.onclick = enterDetail;
+      pickEl.onkeydown = ev => {
+        if (ev && (ev.key === 'Enter' || ev.key === ' ')) {
+          if (ev.preventDefault) ev.preventDefault();
+          enterDetail(ev);
+        }
+      };
+    });
+  };
+
+  renderView();
+  lb.style.display = 'flex';
+
   const onKeyDown = ev => {
-    if (!ev || ev.key !== 'Escape') return;
-    if (lb.style.display === 'none') return;
-    if (ev.preventDefault) ev.preventDefault();
-    if (ev.stopPropagation) ev.stopPropagation();
-    close();
+    if (!ev || lb.style.display === 'none') return;
+    if (ev.key === 'Escape') {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (mode === 'detail' && isMulti) {
+        mode = 'grid';
+        renderView();
+      } else {
+        close();
+      }
+      return;
+    }
+    if (isMulti && mode === 'detail' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      const delta = ev.key === 'ArrowLeft' ? -1 : 1;
+      activeIndex = (activeIndex + delta + items.length) % items.length;
+      renderView();
+    }
   };
   const win = doc.defaultView || null;
   if (typeof doc.addEventListener === 'function') {
@@ -30134,33 +30568,20 @@ function openAwImageLightbox(doc, src, title, subtitle, opts) {
   lb.onclick = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
     const tgt = ev && ev.target;
-    if (!tgt || tgt === lb || (tgt.getAttribute && tgt.getAttribute('data-aw-lb-close'))) {
+    if (!tgt) { close(); return; }
+    if (tgt.getAttribute && tgt.getAttribute('data-aw-lb-close')) { close(); return; }
+    const hitProtected = typeof tgt.closest === 'function'
+      ? Boolean(tgt.closest('.aw-lb-img, .aw-lb-cell-media, .aw-lb-item-meta, .aw-lb-hero-meta, .aw-lb-err, .aw-lb-ctrl-btn, .aw-lb-nav'))
+      : false;
+    if (hitProtected) return;
+    if (mode === 'detail' && isMulti) {
+      mode = 'grid';
+      renderView();
+    } else {
       close();
     }
   };
 
-  const img = lb.querySelector ? lb.querySelector('.aw-lb-img') : null;
-  const errBox = lb.querySelector ? lb.querySelector('[data-aw-lb-err]') : null;
-  if (img) {
-    img.onerror = () => {
-      img.style.display = 'none';
-      if (errBox) errBox.style.display = 'block';
-    };
-  }
-
-  const btn = lb.querySelector ? lb.querySelector('[data-aw-lb-close]') : null;
-  if (btn) {
-    btn.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      close();
-    };
-  }
-  const card = lb.querySelector ? lb.querySelector('[data-aw-lb-card]') : null;
-  if (card) {
-    card.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-    };
-  }
   return lb;
 }
 
@@ -30180,22 +30601,21 @@ function extractIllustrationHostLabel(rawUrl) {
   }
 }
 
-// The image box owns its selection. No gallery payload is serialized into the DOM.
-function awOverlayGalleryHtml(images) {
-  if (!images?.length) return '';
-  const caption = images[0].title || '';
-  if (images.length === 1 && !caption) return '';
-  const buttons = images.length > 1 ? images.map((item, index) => {
-    const label = item.title || `${index + 1} / ${images.length}`;
-    return `<button type="button" class="aw-img-choice" data-aw-img-index="${index}" aria-pressed="${index === 0}">${esc(label)}</button>`;
-  }).join('') : '';
-  return `<div class="aw-img-gallery" data-aw-img-gallery="1">${buttons ? `<div class="aw-img-choices" role="group" aria-label="选择配图">${buttons}</div>` : ''}
-    <div class="aw-img-caption" data-aw-img-caption="1" aria-live="polite">${esc(caption)}</div></div>`;
+// Optional image title & short description below the frame. Zero placeholder when bare URLs have neither.
+function awOverlayCaptionHtml(images) {
+  if (!images?.length || !images.some(it => it.title || it.description)) return '';
+  const first = images[0];
+  const hiddenAttr = !(first.title || first.description) ? ' style="display:none"' : '';
+  return `<div class="aw-img-meta" data-aw-img-meta="1"${hiddenAttr}>
+    <div class="aw-img-caption" data-aw-img-caption="1" aria-live="polite">${esc(first.title || '')}</div>
+    <div class="aw-img-desc" data-aw-img-desc="1">${esc(first.description || '')}</div>
+  </div>`;
 }
 
 function renderCodexIllustrationHtml(spec) {
   const s = spec || {};
-  const url = cleanIllustrationUrl(s.images?.[0]?.url || s.imageUrl);
+  const validImages = awOverlayNormalizeImages(s.images, s.imageUrl);
+  const url = validImages[0]?.url || cleanIllustrationUrl(s.imageUrl);
   if (!url) return '';
 
   const concealed = Boolean(s.concealed);
@@ -30212,6 +30632,7 @@ function renderCodexIllustrationHtml(spec) {
     return `<div class="aw-codex-img-box aw-codex-img-box--silhouette" data-aw-img-box="silhouette" role="button" tabindex="0" aria-label="临时翻看原图" title="点击临时翻看，切走自动盖回"${boxAttrs}>
       <div class="aw-codex-img-wrap${wrapExtraCls} aw-codex-img-wrap--silhouette aw-codex-img-wrap--peekable" data-aw-silhouette-peek="1"${wrapAttrs}>
         <img class="aw-codex-img${imgExtraCls} aw-codex-img--silhouette" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"${imgAttrs}>
+        <button type="button" class="aw-codex-zoom-btn aw-codex-zoom-btn--silhouette" data-aw-silhouette-zoom-btn="1" aria-label="放大查看剪影">${ZOOM_ICON_SVG}</button>
         <div class="aw-codex-img-err aw-codex-img-err--silhouette" data-aw-img-err="1" data-aw-img-err-msg="未收录剪影加载失败（宿主网络或图床受限）" style="display:none">
           <span class="aw-codex-img-err-msg">未收录剪影加载失败（宿主网络或图床受限）</span>
           <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试</button>
@@ -30220,28 +30641,35 @@ function renderCodexIllustrationHtml(spec) {
     </div>`;
   }
 
+  const isMulti = validImages.length >= 2;
   const altText = (!concealed || s.nameRevealed) ? String(s.title || '') : String(s.maskedTitle || '未知图鉴原图');
   const titleAttr = (!concealed || s.nameRevealed) ? ' title="点击放大查看高清原图"' : '';
   const zoomAttr = `${s.legacyZoomAttr ? ` ${s.legacyZoomAttr}="1"` : ''} data-aw-img-zoom="1"`;
   const peekedCls = isPeekedImage ? ' aw-codex-img--peek-revealed' : '';
   const hostLabel = (!concealed || s.nameRevealed || isPeekedImage) ? extractIllustrationHostLabel(url) : '';
   const hostNoteHtml = hostLabel ? `<span class="aw-codex-img-err-host">图床：${esc(hostLabel)}</span>` : '';
-
+  const multiPagerHtml = isMulti
+    ? `<button type="button" class="aw-img-nav aw-img-nav--prev" data-aw-img-nav="prev" aria-label="上一张配图">${GALLERY_PREV_SVG}</button>
+      <button type="button" class="aw-img-nav aw-img-nav--next" data-aw-img-nav="next" aria-label="下一张配图">${GALLERY_NEXT_SVG}</button>
+      <span class="aw-img-counter" data-aw-img-counter="1" aria-live="polite">1 / ${validImages.length}</span>`
+    : '';
   const peekStatusBar = isPeekedImage
     ? `<button type="button" class="aw-peek-rehide-note aw-codex-peek-rehide-note" data-aw-silhouette-peek-status="1" data-aw-silhouette-rehide="1" title="点击恢复黑影">临时偷看 · 点击盖回</button>`
     : '';
+  const activeIdxAttr = isMulti ? ' data-aw-img-active-idx="0"' : '';
 
-  return `<div class="aw-codex-img-box${isPeekedImage ? ' aw-codex-img-box--peeked' : ''}" data-aw-img-box="${isPeekedImage ? 'peeked' : 'revealed'}"${boxAttrs}>
-    <div class="aw-codex-img-wrap${wrapExtraCls}"${zoomAttr}${titleAttr}${wrapAttrs}>
+  return `<div class="aw-codex-img-box${isPeekedImage ? ' aw-codex-img-box--peeked' : ''}" data-aw-img-box="${isPeekedImage ? 'peeked' : 'revealed'}"${activeIdxAttr}${boxAttrs}>
+    <div class="aw-codex-img-wrap${wrapExtraCls}${isMulti ? ' aw-codex-img-wrap--multi' : ''}"${zoomAttr}${titleAttr}${wrapAttrs}>
       <img class="aw-codex-img${imgExtraCls}${peekedCls}" src="${esc(url)}" alt="${esc(altText)}" loading="lazy"${imgAttrs}>
       <button type="button" class="aw-codex-zoom-btn" data-aw-img-zoom-btn="1" aria-label="放大查看原图">${ZOOM_ICON_SVG}</button>
+      ${multiPagerHtml}
       <div class="aw-codex-img-err" data-aw-img-err="1" data-aw-img-err-msg="配图加载失败（宿主网络或图床受限）" style="display:none">
         <span class="aw-codex-img-err-msg">配图加载失败（宿主网络或图床受限）</span>
         ${hostNoteHtml}
         <button type="button" class="aw-codex-img-retry-btn" data-aw-img-retry="1">重试加载</button>
       </div>
     </div>
-    ${awOverlayGalleryHtml(s.images)}
+    ${awOverlayCaptionHtml(validImages)}
     ${peekStatusBar}
   </div>`;
 }
@@ -30250,7 +30678,8 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   if (!containerEl || typeof containerEl.querySelector !== 'function') return;
   const s = spec || {};
   const doc = preferCodexOwnerDoc(s.doc || containerEl.ownerDocument);
-  let url = cleanIllustrationUrl(s.images?.[0]?.url || s.imageUrl);
+  const validImages = awOverlayNormalizeImages(s.images, s.imageUrl);
+  let url = validImages[0]?.url || cleanIllustrationUrl(s.imageUrl);
   if (!url || !doc) return;
 
   const box = s.boxSelector
@@ -30268,6 +30697,7 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   const retryBtn = (errPanel && typeof errPanel.querySelector === 'function' && errPanel.querySelector('[data-aw-img-retry="1"]'))
     || findEl('[data-aw-img-retry="1"]');
   const zoomBtn = findEl('[data-aw-img-zoom-btn="1"]');
+  const silZoomBtn = findEl('[data-aw-silhouette-zoom-btn="1"]');
   const isSilBox = Boolean(box && box.getAttribute && box.getAttribute('data-aw-img-box') === 'silhouette');
 
   const markErrorState = hasErr => {
@@ -30281,6 +30711,7 @@ function bindCodexIllustrationEvents(containerEl, spec) {
     }
     if (img && img.style) img.style.display = hasErr ? 'none' : '';
     if (zoomBtn && zoomBtn.style) zoomBtn.style.display = hasErr ? 'none' : '';
+    if (silZoomBtn && silZoomBtn.style) silZoomBtn.style.display = hasErr ? 'none' : '';
     if (errPanel && errPanel.style) errPanel.style.display = hasErr ? 'flex' : 'none';
   };
 
@@ -30312,11 +30743,27 @@ function bindCodexIllustrationEvents(containerEl, spec) {
     };
   }
 
+  if (isSilBox && silZoomBtn) {
+    silZoomBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (wrap && wrap.getAttribute && wrap.getAttribute('data-aw-img-error') === '1') return;
+      const silTitle = String(s.maskedTitle || '??? · 未知图鉴').replace(/\s*·\s*临时偷看原图$/, '');
+      const lb = openAwImageLightbox(doc, url, silTitle, s.subtitle || '', {
+        silhouette: true,
+        themeSourceEl: s.themeSourceEl || null,
+        onClose: s.onCloseLightbox
+      });
+      if (lb && typeof s.onOpenLightbox === 'function') {
+        s.onOpenLightbox(lb);
+      }
+    };
+  }
+
   const peekBtn = findEl('[data-aw-silhouette-peek-btn="1"]');
   const handlePeekFlip = ev => {
     const tgt = ev && ev.target;
-    if (tgt && ((tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1')
-      || (typeof tgt.closest === 'function' && tgt.closest('[data-aw-img-retry="1"]')))) return;
+    if (tgt && ((tgt.getAttribute && (tgt.getAttribute('data-aw-img-retry') === '1' || tgt.getAttribute('data-aw-silhouette-zoom-btn') === '1'))
+      || (typeof tgt.closest === 'function' && tgt.closest('[data-aw-img-retry="1"], [data-aw-silhouette-zoom-btn="1"]')))) return;
     if (ev && ev.stopPropagation) ev.stopPropagation();
     if (typeof s.onToggleImagePeek === 'function') {
       s.onToggleImagePeek(true);
@@ -30344,39 +30791,64 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   }
 
   if (isSilBox) return;
-  const images = Array.isArray(s.images) ? s.images : [];
-  const buttons = Array.from(box?.querySelectorAll?.('[data-aw-img-index]') || []);
   // The 850ms refresh may rebind handlers without replacing the current figure.
-  const current = images[buttons.findIndex(button => button.getAttribute('aria-pressed') === 'true')] || images[0];
-  if (current) url = cleanIllustrationUrl(current.url);
-  let imageTitle = current?.title || '';
-  const caption = findEl('[data-aw-img-caption]');
+  const rawSavedIdx = Number(box?.getAttribute?.('data-aw-img-active-idx'));
+  let activeIdx = Number.isInteger(rawSavedIdx) && rawSavedIdx >= 0 && rawSavedIdx < validImages.length
+    ? rawSavedIdx
+    : 0;
+  if (validImages[activeIdx]) url = validImages[activeIdx].url;
+  const prevBtn = findEl('[data-aw-img-nav="prev"]');
+  const nextBtn = findEl('[data-aw-img-nav="next"]');
+  const counterEl = findEl('[data-aw-img-counter="1"]');
+  const metaEl = findEl('[data-aw-img-meta="1"]');
+  const captionEl = findEl('[data-aw-img-caption]');
+  const descEl = findEl('[data-aw-img-desc]');
   const host = findEl('.aw-codex-img-err-host');
-  buttons.forEach((button, index) => {
-    button.onclick = ev => {
+
+  const selectImageAt = nextRawIdx => {
+    if (validImages.length < 2 || !img) return;
+    const len = validImages.length;
+    const idx = ((nextRawIdx % len) + len) % len;
+    const target = validImages[idx];
+    if (!target || !target.url) return;
+    activeIdx = idx;
+    url = target.url;
+    box?.setAttribute?.('data-aw-img-active-idx', String(idx));
+    if (counterEl) counterEl.textContent = `${idx + 1} / ${len}`;
+    if (captionEl) captionEl.textContent = target.title || '';
+    if (descEl) descEl.textContent = target.description || '';
+    if (metaEl && metaEl.style) metaEl.style.display = (target.title || target.description) ? '' : 'none';
+    if (host) host.textContent = `图床：${extractIllustrationHostLabel(url)}`;
+    markErrorState(false);
+    img.setAttribute?.('src', url);
+    img.src = url;
+  };
+  if (prevBtn) {
+    prevBtn.onclick = ev => {
       ev?.stopPropagation?.();
-      const next = cleanIllustrationUrl(images[index]?.url);
-      if (!img || !next || next === url) return;
-      url = next;
-      imageTitle = images[index].title || '';
-      buttons.forEach(other => other.setAttribute('aria-pressed', String(other === button)));
-      if (caption) caption.textContent = imageTitle;
-      if (host) host.textContent = `图床：${extractIllustrationHostLabel(url)}`;
-      markErrorState(false);
-      img.setAttribute('src', url);
+      selectImageAt(activeIdx - 1);
     };
-  });
+  }
+  if (nextBtn) {
+    nextBtn.onclick = ev => {
+      ev?.stopPropagation?.();
+      selectImageAt(activeIdx + 1);
+    };
+  }
 
   const zoomWrap = findEl('[data-aw-img-zoom="1"]');
   const handleOpenLightbox = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
     const tgt = ev && ev.target;
-    if (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-img-retry') === '1') return;
+    if (tgt && ((tgt.getAttribute && (tgt.getAttribute('data-aw-img-retry') === '1' || tgt.getAttribute('data-aw-img-nav')))
+      || (typeof tgt.closest === 'function' && tgt.closest('[data-aw-img-retry="1"], [data-aw-img-nav]')))) return;
     if (wrap && wrap.getAttribute && wrap.getAttribute('data-aw-img-error') === '1') return;
     const displayTitle = (!s.concealed || s.nameRevealed)
       ? String(s.title || '')
-      : String(s.maskedTitle || '未知图鉴原图');
-    const lb = openAwImageLightbox(doc, url, displayTitle, imageTitle || s.subtitle || '', {
+      : String(s.maskedTitle || '??? · 未知图鉴').replace(/\s*·\s*临时偷看原图$/, '');
+    const lb = openAwImageLightbox(doc, url, displayTitle, s.subtitle || '', {
+      images: validImages,
+      initialIndex: activeIdx,
       themeSourceEl: s.themeSourceEl || null,
       onClose: s.onCloseLightbox
     });
@@ -32929,16 +33401,56 @@ function getAwCodexCss() {
         gap: 0;
       }
       .aw-codex-img-box > .aw-codex-img-wrap { margin-top: 0; }
-      .aw-img-gallery { min-width: 0; text-align: center; }
-      .aw-img-choices { display: flex; gap: 5px; overflow-x: auto; padding: 5px 2px 1px; justify-content: safe center; }
-      .aw-img-choice {
-        flex: none; max-width: 90%; padding: 3px 10px; border-radius: 999px; background: transparent;
-        border: 1px solid var(--aw-book-brass); color: inherit; font-size: calc(11px * var(--aw-font-scale, 1));
-        white-space: nowrap; text-overflow: ellipsis; overflow: hidden; cursor: pointer;
+      .aw-img-nav {
+        position: absolute; top: 50%; transform: translateY(-50%); z-index: 3;
+        width: 28px; height: 28px; padding: 0; border-radius: 8px;
+        display: inline-flex; align-items: center; justify-content: center;
+        border: 1px solid rgba(218, 184, 122, 0.50);
+        background: rgba(22, 17, 12, 0.60);
+        color: #f7eedc; cursor: pointer;
+        backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+        opacity: 0.86;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+        transition: opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
       }
-      .aw-img-choice[aria-pressed="true"] { background: color-mix(in srgb, var(--aw-book-brass) 22%, transparent); font-weight: 700; }
-      .aw-img-caption { margin-top: 4px; overflow-wrap: anywhere; font-size: calc(11px * var(--aw-font-scale, 1)); }
+      .aw-img-nav--prev { left: 7px; }
+      .aw-img-nav--next { right: 7px; }
+      .aw-codex-img-wrap:hover .aw-img-nav,
+      .aw-img-nav:hover,
+      .aw-img-nav:focus-visible {
+        opacity: 1;
+        background: rgba(22, 17, 12, 0.84);
+        border-color: rgba(235, 202, 140, 0.90);
+        outline: none;
+      }
+      .aw-img-nav:active { transform: translateY(-50%) scale(0.95); }
+      .aw-img-counter {
+        position: absolute; right: 7px; bottom: 7px; z-index: 3;
+        padding: 2px 8px; border-radius: 6px; pointer-events: none;
+        border: 1px solid rgba(218, 184, 122, 0.44);
+        background: rgba(22, 17, 12, 0.66);
+        color: #f6ebd6;
+        backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+        font: 600 calc(10.5px * var(--aw-font-scale, 1))/1.25 "Noto Serif SC", "Noto Sans SC", serif;
+        font-variant-numeric: tabular-nums; letter-spacing: 0.04em;
+      }
+      .aw-codex-img-wrap--multi .aw-codex-img-err { padding: 14px 42px; }
+      .aw-img-meta {
+        margin-top: 6px; padding: 0 4px; min-width: 0; text-align: center;
+        display: flex; flex-direction: column; gap: 2px;
+      }
+      .aw-img-caption {
+        overflow-wrap: anywhere;
+        font: 600 calc(11.5px * var(--aw-font-scale, 1))/1.42 "Noto Serif SC", "Microsoft YaHei", serif;
+        color: var(--aw-book-ink, #2b2117);
+      }
       .aw-img-caption:empty { display: none; }
+      .aw-img-desc {
+        overflow-wrap: anywhere;
+        font: 400 calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        color: var(--aw-book-muted, #6f5d47);
+      }
+      .aw-img-desc:empty { display: none; }
       .aw-codex-img-wrap {
         margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
@@ -39704,7 +40216,10 @@ function bindCodexDetailActions(containerEl, spec) {
     boxes.forEach(box => {
       const img = (box.querySelector ? box.querySelector('.aw-codex-img') : null)
         || (containerEl.querySelector ? containerEl.querySelector('.aw-codex-img') : null);
-      const imageUrl = img && img.getAttribute ? img.getAttribute('src') : '';
+      const imageUrl = (img && img.getAttribute ? img.getAttribute('src') : '')
+        || s.entry?.imageUrl
+        || s.entry?.images?.[0]?.url
+        || '';
       if (!imageUrl) return;
       const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
       const artSpec = typeof s.illustrationSpec === 'function' ? s.illustrationSpec(box, imageUrl, isSil) : s.illustrationSpec;
@@ -45917,9 +46432,10 @@ function createCreatureCodexPage(ctx) {
       || view.browseAll
       || peekView.image
     );
+    const isSilLb = Boolean(image.element && image.element.getAttribute && image.element.getAttribute('data-aw-lightbox-silhouette') === '1');
     const canKeep = !close
       && (state?.chatRevision || 0) === image.chatRevision
-      && Boolean(isUnlockedMonster || canKeepUnlockedPlant);
+      && Boolean(isSilLb || isUnlockedMonster || canKeepUnlockedPlant);
     if (!canKeep) {
       const lightboxDoc = image.element?.ownerDocument || UI?.codexModal?.ownerDocument || UI?.hostDoc || UI?.doc;
       if (lightboxDoc) {
@@ -46702,14 +47218,15 @@ function createCreatureCodexPage(ctx) {
       },
       illustrationSpec: {
         title: selected.name,
-        maskedTitle: `未知${selected.category || ''}生灵 · 临时偷看原图`,
+        maskedTitle: `??? · 未知${selected.category || ''}生灵`,
         subtitle: selected.category,
         containMode: true,
         legacyZoomAttr: 'data-aw-creature-image-zoom',
         wrapAttrs: 'data-aw-creature-image="1"',
         onOpenLightbox: element => {
+          const isSilLb = Boolean(element && element.getAttribute && element.getAttribute('data-aw-lightbox-silhouette') === '1');
           const curPeek = resolveEntryPeekView(pageState, selected.codexId, false, view.browseAll);
-          if (!element || (concealedImg && !(curPeek.target && pageState?.peek?.image))) return;
+          if (!element || (!isSilLb && concealedImg && !(curPeek.target && pageState?.peek?.image))) return;
           view.lightbox = { id: selected.codexId, chatRevision, element };
           revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
         },

@@ -149,29 +149,89 @@ function collectFields(content, labels) {
   return parts.join(' ');
 }
 
-// Image names are display metadata, never dossier keys. Preserve first occurrence order.
+// Image names & optional descriptions are frontend-only display metadata, never dossier keys or prompt prose.
+function loreParseValidHttpImageUrl(rawValue) {
+  const url = String(rawValue ?? '').trim().replace(/^["'“‘<]+|["'”’>]+$/g, '');
+  if (!/^https?:\/\/[^\s"'<>]+$/i.test(url)) return '';
+  try {
+    const parsed = new URL(url);
+    if (!parsed.hostname || parsed.username || parsed.password || /[\x00-\x1f\x7f]/.test(url)) return '';
+    return url;
+  } catch {
+    return '';
+  }
+}
+
 function extractImageItems(rawContent, labels = CREATURE_IMAGE_FIELDS) {
   const items = [], seen = new Set();
   const pattern = labels === CREATURE_IMAGE_FIELDS ? LORE_IMAGE_BLOCK_RE : loreImageBlockPattern(labels);
   const source = String(rawContent ?? '').replace(/<%[\s\S]*?%>/g, '');
-  const unquote = text => text.trim().replace(/^["'“‘]|["'”’]$/g, '').trim();
+  const unquote = text => String(text ?? '').trim().replace(/^["'“‘]|["'”’]$/g, '').trim();
+  const sanitizeDesc = text => {
+    const clean = unquote(text);
+    return !clean || /^(?:javascript|data|vbscript|file|blob|about)\s*:/i.test(clean) ? '' : clean;
+  };
+  const itemSplitRe = /\s*[，,、；]\s*(?=(?:[^，,、；|｜:：\r\n]{1,48}\s*[|｜:：]\s*)?["'“‘<]*https?:\/\/)|(?<=\S)\s+(?=["'“‘<]*https?:\/\/)/i;
   for (const block of source.matchAll(pattern)) {
-    for (const line of block[2].split(/\r\n?|\n/)) {
-      const normalized = line.trim().replace(/^-\s+/, '')
+    let pendingTitle = '', pendingDesc = '';
+    for (const rawLine of block[2].split(/\r\n?|\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      const isBullet = /^-\s+/.test(trimmed);
+      if (isBullet) { pendingTitle = ''; pendingDesc = ''; }
+      const bare = trimmed.replace(/^-\s+/, '').trim();
+      if (!/https?:\/\/|!\[|<img\b/i.test(bare)) {
+        const descLine = /^(?:简介|图注|说明|描述)\s*[:：]\s*(.+)$/u.exec(bare);
+        if (descLine) {
+          const d = sanitizeDesc(descLine[1]);
+          if (d) {
+            if (!isBullet && !pendingTitle && items.length && !items[items.length - 1].description) {
+              items[items.length - 1].description = d;
+            } else {
+              pendingDesc = d;
+            }
+          }
+          continue;
+        }
+        const titleLine = /^(?:标题|图名|名称)\s*[:：]\s*(.+)$/u.exec(bare);
+        if (titleLine) {
+          pendingTitle = unquote(titleLine[1]);
+          continue;
+        }
+      }
+      const normalized = bare
         .replace(/!\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g, ' $1 ')
         .replace(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))[^>]*>/gi,
           (_, q1, q2, q3) => ` ${q1 || q2 || q3 || ''} `)
         .replace(/([|｜:：])\s+(?=["'“‘<]*https?:\/\/)/gi, '$1');
-      for (const part of normalized.split(/[，,、；]|(?<=\S)\s+(?=["'“‘<]*https?:\/\/)/i)) {
-        // A pipe following a URL separates two old-style URLs, not a caption.
-        const named = /^(?!["'“‘<]*https?:\/\/)([^|｜:：]+?)\s*[|｜:：]\s*(.+)$/i.exec(part.trim());
-        const title = named ? unquote(named[1]) : '';
-        for (const value of (named ? named[2] : part).split(/[|｜]/)) {
-          const url = value.trim().replace(/^["'“‘<]+|["'”’>]+$/g, '');
-          if (!/^https?:\/\/[^\s"'<>]+$/i.test(url) || seen.has(url)) continue;
-          try { const parsed = new URL(url); if (!parsed.hostname || parsed.username || parsed.password || /[\x00-\x1f\x7f]/.test(url)) continue; } catch { continue; }
+      for (const part of normalized.split(itemSplitRe)) {
+        const chunk = part.trim();
+        if (!chunk) continue;
+        // A pipe following a URL separates either multiple legacy URLs or an optional trailing description.
+        const named = /^(?!["'“‘<]*https?:\/\/)([^|｜:：]+?)\s*[|｜:：]\s*(.+)$/i.exec(chunk);
+        const rawKey = named ? unquote(named[1]) : '';
+        const isGenericUrlKey = /^(?:链接|地址|图链|url)$/iu.test(rawKey);
+        const title = isGenericUrlKey ? pendingTitle : (rawKey || pendingTitle);
+        const rest = (named ? named[2] : chunk).trim();
+        const segs = rest.split(/[|｜]/);
+        const multiUrls = segs.length > 1 && /^["'“‘<\s]*https?:\/\//i.test(segs[1]);
+        if (multiUrls) {
+          for (const value of segs) {
+            const url = loreParseValidHttpImageUrl(value);
+            if (!url || seen.has(url)) continue;
+            seen.add(url);
+            items.push(pendingDesc ? { title, url, description: pendingDesc } : { title, url });
+            pendingTitle = '';
+            pendingDesc = '';
+          }
+        } else {
+          const url = loreParseValidHttpImageUrl(segs[0]);
+          if (!url || seen.has(url)) continue;
+          const desc = segs.length > 1 ? (sanitizeDesc(segs.slice(1).join(' | ')) || pendingDesc) : pendingDesc;
           seen.add(url);
-          items.push({ title, url });
+          items.push(desc ? { title, url, description: desc } : { title, url });
+          pendingTitle = '';
+          pendingDesc = '';
         }
       }
     }

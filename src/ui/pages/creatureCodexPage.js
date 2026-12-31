@@ -286,9 +286,10 @@ function createCreatureCodexPage(ctx) {
       || view.browseAll
       || peekView.image
     );
+    const isSilLb = Boolean(image.element && image.element.getAttribute && image.element.getAttribute('data-aw-lightbox-silhouette') === '1');
     const canKeep = !close
       && (state?.chatRevision || 0) === image.chatRevision
-      && Boolean(isUnlockedMonster || canKeepUnlockedPlant);
+      && Boolean(isSilLb || isUnlockedMonster || canKeepUnlockedPlant);
     if (!canKeep) {
       const lightboxDoc = image.element?.ownerDocument || UI?.codexModal?.ownerDocument || UI?.hostDoc || UI?.doc;
       if (lightboxDoc) {
@@ -1071,14 +1072,15 @@ function createCreatureCodexPage(ctx) {
       },
       illustrationSpec: {
         title: selected.name,
-        maskedTitle: `未知${selected.category || ''}生灵 · 临时偷看原图`,
+        maskedTitle: `??? · 未知${selected.category || ''}生灵`,
         subtitle: selected.category,
         containMode: true,
         legacyZoomAttr: 'data-aw-creature-image-zoom',
         wrapAttrs: 'data-aw-creature-image="1"',
         onOpenLightbox: element => {
+          const isSilLb = Boolean(element && element.getAttribute && element.getAttribute('data-aw-lightbox-silhouette') === '1');
           const curPeek = resolveEntryPeekView(pageState, selected.codexId, false, view.browseAll);
-          if (!element || (concealedImg && !(curPeek.target && pageState?.peek?.image))) return;
+          if (!element || (!isSilLb && concealedImg && !(curPeek.target && pageState?.peek?.image))) return;
           view.lightbox = { id: selected.codexId, chatRevision, element };
           revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
         },
