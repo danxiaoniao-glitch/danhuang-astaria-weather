@@ -47,6 +47,7 @@ test('all catalog modules load and expose central static values', () => {
     'isBridgeEntry',
     'isStandaloneBridgeBookName',
     'isStructuredWorldbookTitle',
+    'parseWorldExpansionTitle',
     'readWorldbookPackFirstLineHeader',
     'readWorldbookRowTitle',
     'worldbookDlcTitle',

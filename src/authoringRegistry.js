@@ -2,8 +2,8 @@ const { readAstariaRuleBlock, mergeAstariaRules, normalizeWeatherRule } = requir
 const { compileXsmNaturalYaml, mergeThreeLayerRules, serializeXsmNaturalYaml, xsmYamlLeafRecords, xsmYamlComparable, xsmYamlEditNatural,
   xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet, stripXsmRuleSectionsForProse, splitEntrySections } = require('./xsmYamlCompiler');
 const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule, readSignalValue } = require('./domainSignals');
-const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, expandWorldbookPackRows, classifyWorldbookEntry, readLoreDossier, parseMonths } = require('./loreScanner');
-const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
+const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource, expandWorldbookPackRows, classifyWorldbookEntry, w3ReadDossier, readLoreDossier, parseMonths } = require('./loreScanner');
+const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { entryCatalogDiagnostics } = require('./entryDiagnostics');
@@ -68,11 +68,20 @@ function authoringTitleName(title, entryPrefix) {
   }
   return suffix.match(/\[([^\]]+)\]$/)?.[1];
 }
+function authoringValidPrefix(prefix) {
+  const expansion = parseWorldExpansionTitle(prefix);
+  return /^\[DLC\](?:\[[^\[\]\r\n]+\])+$/u.test(prefix) || Boolean(expansion && !expansion.domain && !expansion.isPack && expansion.prefix === prefix);
+}
+function authoringPrefixMatches(title,prefix) {
+  const expansion = parseWorldExpansionTitle(title);
+  if (!expansion) return title.startsWith(prefix);
+  return !expansion.domain && !expansion.isPack && (prefix === `[DLC][${expansion.label}]` || parseWorldExpansionTitle(prefix)?.label === expansion.label);
+}
 function readDomainManifests(rows) {
   const defs=new Map();
   for(const row of rows){if(!authoringIsManifestTitle(readWorldbookRowTitle(row))||Number(row.uid)!==0) continue;
     const m=readAstariaRuleBlock(row.content,'domain-manifest');
-    if(!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)||!m.label||typeof m.entryPrefix!=='string'||!/^\[DLC\](?:\[[^\[\]\r\n]+\])+$/u.test(m.entryPrefix)||!Array.isArray(m.fields))continue;
+    if(!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)||!m.label||typeof m.entryPrefix!=='string'||!authoringValidPrefix(m.entryPrefix)||!Array.isArray(m.fields))continue;
     if(m.fields.some(f=>!f||typeof f.key!=='string'||!['text','textarea','select','number'].includes(f.type)))continue;
     defs.set(m.id,authoringManifestSpec({...m,book:row._world||row.world||''}));
   }
@@ -82,8 +91,10 @@ function createManifestDomain(manifest) {
   const m=authoringManifestSpec(manifest);
   const parseEntries=rows=>rows.flatMap(r=>{
     const title=worldbookDlcTitle(readWorldbookRowTitle(r));
-    if((r._world||r.world||'')!==(m.book||'')||!title.startsWith(m.entryPrefix))return [];
-    const body=stripWorkshopMeta(r.content); const name=authoringTitleName(title,m.entryPrefix);
+    if((r._world||r.world||'')!==(m.book||'')||!authoringPrefixMatches(title,m.entryPrefix))return [];
+    const body=stripWorkshopMeta(r.content); const expansion=parseWorldExpansionTitle(title);
+    const dossier=expansion && w3ReadDossier(r);
+    const name=expansion ? dossier.parent || dossier.fields['真名'] || dossier.fields['名称'] || expansion.name : authoringTitleName(title,m.entryPrefix);
     if(!name)return [];
     const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(body,[f.key])]));
     const rules=normalizeCustomRule(authoringReadCustomRule(r.content));
@@ -215,7 +226,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     const rawContent = String(raw?.content || '');
     if (/^\s*<%[_=-]?/.test(rawContent) && !/^\s*<%#\s*astaria-/.test(rawContent) && /^\s*(?:<event>|$)/.test(rawContent.replace(/<%[\s\S]*?%>/g, ''))) return false;
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
-    if (!Object.hasOwn(specs, id)) return Boolean(entryPrefix && title.startsWith(entryPrefix));
+    if (!Object.hasOwn(specs, id)) return Boolean(entryPrefix && authoringPrefixMatches(title,entryPrefix));
     // A tagged instruction can contain a complete example dossier; its body cannot opt it into an import.
     const untagged = !title.startsWith('[') || (/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw));
     const classification = classifyWorldbookEntry(raw, { allowDossierFallback: untagged });

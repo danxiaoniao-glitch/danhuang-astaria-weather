@@ -1,6 +1,6 @@
 const { esc } = require('../host/domUtils');
 const { GEO_BIOME_OPTIONS } = require('../../catalog/geoCatalog');
-const { worldbookDlcTitle, readWorldbookRowTitle, isStructuredWorldbookTitle } = require('../../catalog/worldbookTitleCatalog');
+const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, isStructuredWorldbookTitle } = require('../../catalog/worldbookTitleCatalog');
 const { xsmRuleDtoMerge, xsmRuleDtoGet, xsmRuleDtoSet, xsmRuleDtoEqual } = require('./xsmRuleDtoUnit');
 
 function resolveStudioEffectiveGeo(opts) {
@@ -307,6 +307,8 @@ function studioSplitWorkshopTitle(rawTitle, acceptedPrefixes = []) {
 }
 
 function studioExtractEntryBusinessName(rawTitle, entryPrefix = '') {
+  const expansion = parseWorldExpansionTitle(rawTitle);
+  if (expansion) return expansion.name;
   const { coreWithoutVersion } = studioSplitWorkshopTitle(rawTitle, entryPrefix ? [entryPrefix] : []);
   if (!coreWithoutVersion) return '';
   const cleanPrefix = String(entryPrefix || '').trim();
@@ -407,6 +409,12 @@ function studioBuildEntryTitle({
   const baselineName = String(hydratedName || extractedSourceName || '').trim();
   const hasHydratedBaseline = Boolean(String(hydratedName || '').trim());
 
+  const expansion = parseWorldExpansionTitle(rawSourceTitle);
+  if (expansion) {
+    if (!cleanName || cleanName === baselineName || !expansion.name) return rawSourceTitle;
+    const at = rawSourceTitle.indexOf(expansion.prefix) + expansion.prefix.length;
+    return rawSourceTitle.slice(0, at) + rawSourceTitle.slice(at).replace(expansion.name, () => targetName);
+  }
   const categoryChanged = Boolean(strictCategory && coreTitle.startsWith('[DLC]') && !matchedPrefix);
   const nameChanged = hasHydratedBaseline
     ? cleanName !== baselineName

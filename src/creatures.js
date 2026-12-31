@@ -3,7 +3,7 @@ const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity,
   expandWorldbookPackRows, loreScannerAliases, loreCreatureMacroCategory, loreCreatureTitle } = require('./loreScanner');
-const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
+const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { CREATURE_IDENTITY_FIELDS, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, CREATURE_FRAGMENT_FIELDS, CREATURE_FRAGMENT_GROUPS, DOSSIER_FIELDS, LEVELS, HABITAT_LANDMARKS, SIZE_ORDER, SIZE_LABELS, CREATURE_RARITIES, RARITY_BASE, GRADE_BASE, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, resolveEcologyRarityWeight, SEASON_NAMES, PERIOD_LABELS, SITE_LANDMARKS, CLEAR_TWILIGHT_SPECIES, GENERIC_LOOKUP_HINTS, ECOLOGY_TERRAIN_PATTERNS, WEATHER_AFFINITY_PATTERNS, PERIOD_AFFINITY_PATTERNS, TERRAIN_ALIASES, MACRO_MICRO_TAGS, CREATURE_PHYSIOLOGICAL_BODIES } = require('./catalog/creatureEcologyCatalog');
 const { normalizeEnvironmentView } = require('./envKernel');
@@ -446,9 +446,10 @@ function parseCreatureEntries(entries) {
   for (const raw of list) {
     if (!raw) continue;
     const normalizedTitle = worldbookDlcTitle(readWorldbookRowTitle(raw));
-    const title = loreCreatureTitle(normalizedTitle);
+    const expansion = parseWorldExpansionTitle(normalizedTitle);
+    const title = !expansion && loreCreatureTitle(normalizedTitle);
     const event = EVENT_TITLE.exec(normalizedTitle);
-    const hasManagedKey = !event && !title ? (worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedTitle)) : false;
+    const hasManagedKey = !event && !title ? (expansion?.kind === '魔物' || worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedTitle)) : false;
     if (!event && !title && !hasManagedKey) continue;
     const classificationInfo = classifyWorldbookEntry(raw);
     const managedMonster = !event && !title && hasManagedKey && classificationInfo?.domain === 'creature' && classificationInfo.subkind === 'monster';
@@ -462,11 +463,12 @@ function parseCreatureEntries(entries) {
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
     const fields = {...(w3Entity?.fields || {}), ...(parsed?.fields || {})};
+    if (expansion?.label === '伴生' && !['刷新模式','调度模式','生态定位','入池策略'].some(k => fields[k])) fields['刷新模式'] = '伴生';
     const imageUrls = extractImageUrls(hasNatural?body:raw.content, CREATURE_IMAGE_FIELDS);
     const imageUrl = imageUrls[0] || '';
     const bareName = value => String(value || '').trim().replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
     const taggedName = /^\[DLC\]\[魔物\]\[([^\]]+)\]/.exec(normalizedTitle)?.[1] || bareName(normalizedTitle);
-    const name = event ? `${event[1]}·${event[3]}` : parsed?.name || fields['真名'] || fields['名称'] || w3Entity?.name || taggedName;
+    const name = event ? `${event[1]}·${event[3]}` : (expansion && classificationInfo?.name) || parsed?.name || fields['真名'] || fields['名称'] || w3Entity?.name || taggedName;
     if (!name) continue;
     const sourceGroup = event ? event[2] || '事件' : title?.[2] || title?.[1] || w3Entity?.subkind || '';
     const previous = creatures.get(name);

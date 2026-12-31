@@ -8,6 +8,9 @@
 · 核查范围声明：本规范 100% 对齐当前仓库真实运行后端源码（lorePack / loreScanner / xsmYamlCompiler / dossierParser / authoringRegistry / regions / geoCatalog / effectiveGeo / poolAdmission / poolKernel / envKernel / engine / weatherRuleEngine / creatures / creaturePool / creatureJournal / creatureEcologyCatalog / phenology / phenologyRuleEngine / impactLinker / impactBridge / floraMaterialPool / bookCatalog / bookPool / injectionRegistry / virtualGreenLight）。
 · 严肃写卡原则：只收录后端真实解析、确实在世界书里生效（或明确标注仅作图鉴展示）的字段与语法；所有枚举值均为源码完整穷举；解析器的兼容宽容度不等于推荐写法，正式写卡一律以本规范推荐主词为准。
 
+【世界拓展标题】
+[世界拓展-域][名称] 与 [世界扩展-域]名称(作者) 可置于工坊包名之后；分隔支持 - : ： － —。域：天气/气象/天象/灾厄、现象/物候、魔物/生物/生灵/伴生、植物、材料/神秘学、书籍；伴生标记默认刷新模式为伴生。名称优先取正文父标题、真名或名称。自定义域需同名定义前缀；[世界拓展-总集]、[世界拓展-植物总集] 等用 === [世界拓展-植物][名称] === 分隔。
+
 【字段生效状态标注图例】
 · [硬门控]：源码实读；不满足条件时当轮入池概率直接归 0。
 · [软加权]：源码实读；参与候选权重乘算或生态拟合曲线，不直接把概率清零。

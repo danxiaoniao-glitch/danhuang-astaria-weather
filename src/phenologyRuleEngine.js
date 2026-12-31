@@ -2,7 +2,7 @@ const { entryIdentity, entryLooksLikeId, entryReferenceToken } = require('./entr
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, isAstariaExtensionSubpackTitle, w3ReadEntity, expandWorldbookPackRows, loreScannerAliases } = require('./loreScanner');
-const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
+const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey } = require('./catalog/worldbookTitleCatalog');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
 const { poolAdmissionAllows } = require('./poolKernel');
@@ -303,7 +303,7 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
     const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
     const dlc = title.startsWith('[DLC]');
     const dlcName = /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(title)?.[1];
-    if (dlc && !dlcName && !(isAstariaExtensionSubpackTitle(title) || (/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw)))) return [];
+    if (dlc && !dlcName && parseWorldExpansionTitle(title)?.domain !== 'phenology' && !(isAstariaExtensionSubpackTitle(title) || (/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title) && worldbookHasManagedKey(raw)))) return [];
     const classification = classifyWorldbookEntry(raw);
     const w3Entity = classification?.domain === 'phenology' ? w3ReadEntity(raw, classification) : null;
     const name = dlcName || (classification?.domain === 'phenology' ? classification.name : null);

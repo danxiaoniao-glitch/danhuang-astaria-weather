@@ -1,9 +1,9 @@
 const { stripWorkshopMeta } = require("./dossierParser");
-const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
+const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, readWorldbookPackFirstLineHeader } = require('./catalog/worldbookTitleCatalog');
 const loreScannerAliasFields = ["外号", "俗称", "别名", "触发词"];
 
 const loreScannerPackTitle = /^\[DLC\]\[总集\](?:(?:\[(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)\]|(天象|天气|现象|物候|生物|魔物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?|(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?(?=$|\s))/u;
-const loreScannerPackDelimiter = /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
+const loreScannerPackDelimiter = /^===[ \t]*((?:\[DLC\]|\[世界(?:拓展|扩展)[-:：－—])[^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
 const loreScannerPackMeta = /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit = /[,，、/／;；|｜]/u;
 const loreScannerAliasGeneric = /^(?:脚本托管中，不要念这句话喔|蛋黄鸟派脚本托管中|世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
@@ -54,7 +54,7 @@ function expandWorldbookPackRows(rows) {
     const text = String(row.content || '');
     const firstLineHeader = readWorldbookPackFirstLineHeader(text);
     const blocks = text.includes('===') ? [...text.matchAll(loreScannerPackDelimiter)] : [];
-    const named = loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
+    const named = parseWorldExpansionTitle(title)?.isPack || loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
     const managedKey = worldbookHasManagedKey(row);
     if (!named && !(blocks.length && (managedKey || !/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(worldbookDlcTitle(title))))) {
       expanded.push(row);
@@ -79,7 +79,8 @@ function expandWorldbookPackRows(rows) {
       const bodyEnd = managed && idx + 1 < blocks.length && text[next - 1] === '\n' ? next - 1 : next;
       const body = text.slice(headerEnd, bodyEnd);
       const titleParts = /^\[DLC\]\[([^\]]+)\]\[([^\]]+)\](.*)$/u.exec(comment);
-      const name = ['扩展', '拓展'].includes(titleParts?.[1]) && titleParts[3].trim() ? titleParts[3].trim() : titleParts?.[2];
+      const expansion = parseWorldExpansionTitle(comment);
+      const name = expansion?.name || (['扩展', '拓展'].includes(titleParts?.[1]) && titleParts[3].trim() ? titleParts[3].trim() : titleParts?.[2]);
       const head = loreScannerPackHead(body, name);
       const item = pool.get(comment)?.shift();
       const settings = item ? { ...sidecar.common, ...item.extra } : {};
@@ -88,7 +89,7 @@ function expandWorldbookPackRows(rows) {
       const exact = typeof item?.after === 'string' && body.startsWith(item.after) && head.metadata.length === loreScannerPackHead(item.after, name).metadata.length;
       const number = head.metadata.find(x => x.key === '编号')?.value;
       // Book dossier metadata is authored content; preserve its text and physical line offsets.
-      const content = exact ? (item.before || '') + body.slice(item.after.length) : titleParts?.[1] === '书籍' ? body
+      const content = exact ? (item.before || '') + body.slice(item.after.length) : (expansion?.kind || titleParts?.[1]) === '书籍' ? body
         : body.replace(/[^\r\n]+(?:\r\n|\n|\r|$)|\r\n|\n|\r/gu, (line, at) => head.metadata.some(x => x.start === at) || !managed && line.startsWith('#') ? '' : line);
       const disabled = stop || exact && (settings.disable === true || settings.enabled === false);
       const virtual = { constant: false, selective: true, vectorized: false, ...settings, comment, content,

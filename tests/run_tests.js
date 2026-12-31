@@ -5221,10 +5221,10 @@ test('Creature prompt defaults to a name-free silhouette and reveals only on app
 
 test('Creature admission requires a supported title even when unmarked lore has creature fields', () => {
   const content = '砂糖猫:\n  生物分类: 普通生态\n  核心定义: 一只会在屋檐下打盹的普通动物。\n  生命层级: 第一层级\n  稀有度: 少见\n  栖息地: 奥古斯提姆红丘省\n  外形: 柔软短毛与圆耳。\n  体型: 小型。';
-  for (const name of ['[生物] 砂糖猫', '[DLC][生物] 砂糖猫', '[生态][日常生态] 砂糖猫', '砂糖猫', '标题提及[魔物]']) {
+  for (const name of ['[生物] 砂糖猫', '[DLC][生态] 砂糖猫', '[生态][日常生态] 砂糖猫', '砂糖猫', '标题提及[魔物]']) {
     assert.deepEqual(parseCreatureEntries([{ name, enabled: true, content }]), [], name);
   }
-  for (const prefix of ['[魔物]', '[魔物][异种]', '[DLC][魔物][异种]', '[WS][DLC][扩展][异种拓展VIII]']) {
+  for (const prefix of ['[魔物]', '[DLC][生物]', '[DLC][生灵]', '[魔物][异种]', '[DLC][魔物][异种]', '[WS][DLC][扩展][异种拓展VIII]']) {
     const [entry] = parseCreatureEntries([{ comment: `${prefix} 砂糖猫`, enabled: true, content }]);
     assert.equal(entry.name, '砂糖猫');
     assert.equal(entry.classification, '普通生态');

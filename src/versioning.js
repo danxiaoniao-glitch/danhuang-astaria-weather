@@ -4,7 +4,7 @@
 
 const { expandWorldbookPackRows } = require('./lorePack');
 const {
-  worldbookDlcTitle,
+  parseWorldExpansionTitle, worldbookDlcTitle,
   readWorldbookRowTitle,
   worldbookHasManagedKey,
   isBridgeEntry,
@@ -117,6 +117,8 @@ function extractEntryVersion(rawEntry) {
 
 function isOverviewTitle(title, rawEntry) {
   const s = worldbookDlcTitle(title);
+  const expansion = parseWorldExpansionTitle(title);
+  if (expansion?.domain === 'weather' && /^(?:世界天象总览|世界总览)$/.test(expansion.name)) return true;
   if (/^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
     || /^\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
     || /^\[DLC\]\[世界\]\[世界总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)) return true;
@@ -171,7 +173,8 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       continue;
     }
 
-    const dlc = versionWorldbookDlcTitle.exec(worldbookDlcTitle(title));
+    const expansion = parseWorldExpansionTitle(title);
+    const dlc = versionWorldbookDlcTitle.exec(worldbookDlcTitle(title)) || (expansion?.domain && [title, expansion.name]);
     if (!dlc && !worldbookHasManagedKey(raw)) continue;
     if (!disabled && ver) enabledVersions.set(ver.raw, ver);
     const innerName = (dlc ? dlc[1] : title.replace(/^(?:\[[^\]]+\]\s*)+/u, '')).trim().replace(/\s+v?\d+\.\d+\.\d+$/i, '');

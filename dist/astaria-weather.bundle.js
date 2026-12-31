@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.5-player-c468ba98';
+  const ASTARIA_BUILD_TOKEN = '2.2.5-player-cc0b3f04';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -1226,15 +1226,33 @@ return `[DLC][${kind=== '天象'? '天气':'魔物'}]${tail}`;
 }
 return stripped;
 }
+const WORLDBOOK_EXPANSION_KINDS= Object.freeze({
+天象:'天气',天气:'天气',气象:'气象',灾厄:'灾厄',现象:'现象',物候:'物候',
+魔物:'魔物',生物:'魔物',生灵:'魔物',伴生:'魔物',植物:'植物',材料:'材料',神秘学:'神秘学',书籍:'书籍'
+});
+function parseWorldExpansionTitle(title){
+const text= String(title|| '').trim();
+const dlc= worldbookDlcTitle(text);
+if (/^\[DLC\]\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义|总集)\]/u.test(dlc)) return null;
+const match= /^\[DLC\]\[(生物|生灵|伴生)\]/u.exec(dlc)|| /\[世界(?:拓展|扩展)[-:：－—]([^\[\]\r\n]+)\]/u.exec(text);
+if (!match) return null;
+const label= match[1].trim();
+const tail= match.input.slice(match.index + match[0].length).trim().replace(/^(?:\[[<>!][^\]]*\]\s*)+/u,'');
+const name=(/^\[([^\[\]]+)\]/u.exec(tail)?.[1]|| tail.replace(/\[[<>!][^\]]+\]|\s*[（(][^（）()]*[)）](?=\s*(?:v?\d+(?:\.\d+)+)?$)/giu,'').replace(/\s*v?\d+(?:\.\d+)+$/iu,'')).trim();
+const kind= Object.hasOwn(WORLDBOOK_EXPANSION_KINDS,label)? WORLDBOOK_EXPANSION_KINDS[label]:'';
+const domain= !kind? null:/天气|气象|灾厄/.test(kind)? 'weather':/现象|物候/.test(kind)? 'phenology'
+:/魔物|植物/.test(kind)? 'creature':kind=== '书籍'? 'book':'material';
+return{label,kind,domain,name,isPack:label.endsWith('总集'),prefix:match[0]};
+}
 function readWorldbookRowTitle(row){
 const comment= String(row?.comment?? '').trim();
 const name= String(row?.name?? '').trim();
-if (!comment|| !name|| worldbookDlcTitle(comment).startsWith('[DLC]')) return comment|| name;
-return worldbookDlcTitle(name).startsWith('[DLC]')? name:comment;
+if (!comment|| !name|| parseWorldExpansionTitle(comment)|| worldbookDlcTitle(comment).startsWith('[DLC]')) return comment|| name;
+return parseWorldExpansionTitle(name)|| worldbookDlcTitle(name).startsWith('[DLC]')? name:comment;
 }
 function isStructuredWorldbookTitle(title){
 const text= String(title|| '').trim();
-return worldbookDlcTitle(text).startsWith('[DLC]')
+return Boolean(parseWorldExpansionTitle(text))|| worldbookDlcTitle(text).startsWith('[DLC]')
 || /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[(?:现象|物候|魔物)\]/u.test(text);
 }
 function isBridgeEntry(rawEntry){
@@ -1243,7 +1261,7 @@ const wb= String(rawEntry._world|| rawEntry.world|| '').trim();
 if (isStandaloneBridgeBookName(wb)) return true;
 if (extractBridgeSlotVarKey(rawEntry)) return true;
 const nm= readWorldbookRowTitle(rawEntry);
-if (BRIDGE_SLOT_INNER_TITLES.has(nm)) return true;
+if (BRIDGE_SLOT_INNER_TITLES.has(nm)|| BRIDGE_SLOT_INNER_TITLES.has(parseWorldExpansionTitle(nm)?.name)) return true;
 const dlc= worldbookDlcTitle(nm);
 const inner= /^\[DLC\]\[[^\]]+\]\[([^\]]+)\]/u.exec(dlc)?.[1]?.trim();
 return Boolean(inner&& BRIDGE_SLOT_INNER_TITLES.has(inner));
@@ -5945,7 +5963,7 @@ return floor== null|| msgId== null|| Number(floor) <= msgId;
 // ---- lorePack.js ----
 const loreScannerAliasFields= ["外号","俗称","别名","触发词"];
 const loreScannerPackTitle= /^\[DLC\]\[总集\](?:(?:\[(天象|天气|现象|物候|生物|魔物|植物|材料|书籍)\]|(天象|天气|现象|物候|生物|魔物|植物|材料|书籍))(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?|(?:[·•\-_\s]*第[一二三四五六七八九十\d]+卷)?(?=$|\s))/u;
-const loreScannerPackDelimiter= /^===[ \t]*(\[DLC\][^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
+const loreScannerPackDelimiter= /^===[ \t]*((?:\[DLC\]|\[世界(?:拓展|扩展)[-:：－—])[^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
 const loreScannerPackMeta= /^[ \t]*(编号|外号|俗称|别名|触发词|状态)[ \t]*[:：][ \t]*(.*)$/u;
 const loreScannerAliasSplit= /[,，、/／;；|｜]/u;
 const loreScannerAliasGeneric= /^(?:脚本托管中，不要念这句话喔|蛋黄鸟派脚本托管中|世界脚本托管中|__ASTARIA_PACK_NEVER_MATCH__|无|暂无|无外号|none|null|天气|气象|天象|灾厄|现象|物候|魔物|生物|植物|材料|魔兽|图鉴|世界书|标签)$/iu;
@@ -5992,7 +6010,7 @@ const title= readWorldbookRowTitle(row);
 const text= String(row.content|| '');
 const firstLineHeader= readWorldbookPackFirstLineHeader(text);
 const blocks= text.includes('===')? [...text.matchAll(loreScannerPackDelimiter)]:[];
-const named= loreScannerPackTitle.test(worldbookDlcTitle(title))|| Boolean(firstLineHeader&& blocks.length);
+const named= parseWorldExpansionTitle(title)?.isPack|| loreScannerPackTitle.test(worldbookDlcTitle(title))|| Boolean(firstLineHeader&& blocks.length);
 const managedKey= worldbookHasManagedKey(row);
 if (!named&& !(blocks.length&&(managedKey|| !/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(worldbookDlcTitle(title))))){
 expanded.push(row);
@@ -6016,7 +6034,8 @@ const headerEnd= delimiterEnd +(/^(?:\r\n|\n|\r)/u.exec(text.slice(delimiterEnd)
 const bodyEnd= managed&& idx + 1 < blocks.length&& text[next - 1]=== '\n'? next - 1:next;
 const body= text.slice(headerEnd,bodyEnd);
 const titleParts= /^\[DLC\]\[([^\]]+)\]\[([^\]]+)\](.*)$/u.exec(comment);
-const name= ['扩展','拓展'].includes(titleParts?.[1])&& titleParts[3].trim()? titleParts[3].trim():titleParts?.[2];
+const expansion= parseWorldExpansionTitle(comment);
+const name= expansion?.name||(['扩展','拓展'].includes(titleParts?.[1])&& titleParts[3].trim()? titleParts[3].trim():titleParts?.[2]);
 const head= loreScannerPackHead(body,name);
 const item= pool.get(comment)?.shift();
 const settings= item?{...sidecar.common,...item.extra}:{};
@@ -6024,7 +6043,7 @@ const aliases= loreScannerAliases({keysecondary:head.metadata.filter(x=> loreSca
 const stop= head.metadata.some(x=> x.key=== '状态'&& /^(?:停用|禁用|关闭|false|disabled)$/iu.test(x.value));
 const exact= typeof item?.after=== 'string'&& body.startsWith(item.after)&& head.metadata.length=== loreScannerPackHead(item.after,name).metadata.length;
 const number= head.metadata.find(x=> x.key=== '编号')?.value;
-const content= exact?(item.before|| '') + body.slice(item.after.length):titleParts?.[1]=== '书籍'? body
+const content= exact?(item.before|| '') + body.slice(item.after.length):(expansion?.kind|| titleParts?.[1])=== '书籍'? body
 :body.replace(/[^\r\n]+(?:\r\n|\n|\r|$)|\r\n|\n|\r/gu,(line,at)=> head.metadata.some(x=> x.start=== at)|| !managed&& line.startsWith('#')? '':line);
 const disabled= stop|| exact&&(settings.disable=== true|| settings.enabled=== false);
 const virtual={constant:false,selective:true,vectorized:false,...settings,comment,content,
@@ -6276,6 +6295,8 @@ return null;
 }
 function isOverviewTitle(title,rawEntry){
 const s= worldbookDlcTitle(title);
+const expansion= parseWorldExpansionTitle(title);
+if (expansion?.domain=== 'weather'&& /^(?:世界天象总览|世界总览)$/.test(expansion.name)) return true;
 if (/^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
 || /^\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
 || /^\[DLC\]\[世界\]\[世界总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)) return true;
@@ -6321,7 +6342,8 @@ overviewEntries.push({raw,disabled,ver,title});
 if (!disabled&& ver) enabledVersions.set(ver.raw,ver);
 continue;
 }
-const dlc= versionWorldbookDlcTitle.exec(worldbookDlcTitle(title));
+const expansion= parseWorldExpansionTitle(title);
+const dlc= versionWorldbookDlcTitle.exec(worldbookDlcTitle(title))||(expansion?.domain&& [title,expansion.name]);
 if (!dlc&& !worldbookHasManagedKey(raw)) continue;
 if (!disabled&& ver) enabledVersions.set(ver.raw,ver);
 const innerName=(dlc? dlc[1]:title.replace(/^(?:\[[^\]]+\]\s*)+/u,'')).trim().replace(/\s+v?\d+\.\d+\.\d+$/i,'');
@@ -8382,7 +8404,7 @@ const lines=body.split(/\r\n|\n|\r/u),rows=lines.flatMap((text,i)=>{
 const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
 });
 const title= worldbookDlcTitle(readWorldbookRowTitle(raw));
-const isBook= title.startsWith('[DLC][书籍]')||((!title.startsWith('[DLC]')||(loreWorkshopWrapperRe.test(title)&& worldbookHasManagedKey(raw)))&& rows.some(r=> r.indent <= 2&& r.key=== '书籍分类'));
+const isBook= parseWorldExpansionTitle(title)?.kind=== '书籍'|| title.startsWith('[DLC][书籍]')||((!title.startsWith('[DLC]')||(loreWorkshopWrapperRe.test(title)&& worldbookHasManagedKey(raw)))&& rows.some(r=> r.indent <= 2&& r.key=== '书籍分类'));
 let headerEnd= 0;
 while (rows[headerEnd]?.indent=== 0&&(isBook? loreW3BookHeaderKeys.has(rows[headerEnd].key)
 :['编号','状态',...loreScannerAliasFields].includes(rows[headerEnd].key))) headerEnd++;
@@ -8474,6 +8496,15 @@ if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(con
 const originalTitle=readWorldbookRowTitle(raw);
 const title=worldbookDlcTitle(originalTitle);
 const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
+const expansion= !explicit&& parseWorldExpansionTitle(originalTitle);
+if (expansion){
+if (!expansion.kind|| loreW3Management(expansion.name)) return null;
+const dossier= w3ReadDossier(raw);
+const name=(dossier.parent|| dossier.fields['真名']|| dossier.fields['名称']|| expansion.name).trim();
+const [domain,subkind]= loreW3Domains[expansion.kind];
+const role= expansion.kind=== '神秘学'? 'occultMeta':domain=== 'phenology'&&(raw.constant|| raw.strategy?.type=== 'constant'|| /总览|参数说明/.test(name))? 'meta':'entry';
+return name&& !loreW3Management(name)?{domain,subkind,role,name,sourceKey:loreW3SourceKey(raw)}:null;
+}
 const legacyPhenomenon=!explicit? /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title):null;
 const legacyCreature=!explicit&&!legacyPhenomenon? loreCreatureTitle(title):null;
 const managedKey=!explicit? worldbookHasManagedKey(raw):false;
@@ -8905,7 +8936,7 @@ const title= readWorldbookRowTitle(raw);
 const disabled= raw.disable=== true|| raw.enabled=== false;
 const normalizedDlcTitle= worldbookDlcTitle(title);
 const m= /^\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(normalizedDlcTitle);
-const fallbackWeather= !m&&(worldbookHasManagedKey(raw)|| isAstariaExtensionSubpackTitle(normalizedDlcTitle))? classifyWorldbookEntry(raw):null;
+const fallbackWeather= !m&&(parseWorldExpansionTitle(title)|| worldbookHasManagedKey(raw)|| isAstariaExtensionSubpackTitle(normalizedDlcTitle))? classifyWorldbookEntry(raw):null;
 if (!m&& fallbackWeather?.domain !== 'weather') continue;
 const categoryTag= m? m[1]:(fallbackWeather.subkind=== 'disaster'? '灾厄':'天气');
 const name=(m? m[2]:fallbackWeather.name).trim();
@@ -9082,7 +9113,7 @@ disaster:enabled.filter(x=> x.tier=== 'disaster')
 }
 };
 Object.defineProperty(result,'environmentText',{value:opts?.environmentText?? readWorldbookEnvironmentText(list)});
-Object.defineProperty(result,'sourceList',{value:list.filter(raw=> raw&& !isBridgeEntry(raw)&& /^\[DLC\]\[(天气|灾厄|气象)\]/.test(worldbookDlcTitle(readWorldbookRowTitle(raw)))),enumerable:false});
+Object.defineProperty(result,'sourceList',{value:list.filter(raw=> raw&& !isBridgeEntry(raw)&&(/^\[DLC\]\[(天气|灾厄|气象)\]/.test(worldbookDlcTitle(readWorldbookRowTitle(raw)))|| parseWorldExpansionTitle(readWorldbookRowTitle(raw))?.domain=== 'weather')),enumerable:false});
 Object.defineProperty(result,'scanWarnings',{value:scanWarnings,enumerable:false});
 return result;
 }
@@ -9980,9 +10011,10 @@ const creatures= new Map();
 for (const raw of list){
 if (!raw) continue;
 const normalizedTitle= worldbookDlcTitle(readWorldbookRowTitle(raw));
-const title= loreCreatureTitle(normalizedTitle);
+const expansion= parseWorldExpansionTitle(normalizedTitle);
+const title= !expansion&& loreCreatureTitle(normalizedTitle);
 const event= EVENT_TITLE.exec(normalizedTitle);
-const hasManagedKey= !event&& !title?(worldbookHasManagedKey(raw)|| isAstariaExtensionSubpackTitle(normalizedTitle)):false;
+const hasManagedKey= !event&& !title?(expansion?.kind=== '魔物'|| worldbookHasManagedKey(raw)|| isAstariaExtensionSubpackTitle(normalizedTitle)):false;
 if (!event&& !title&& !hasManagedKey) continue;
 const classificationInfo= classifyWorldbookEntry(raw);
 const managedMonster= !event&& !title&& hasManagedKey&& classificationInfo?.domain=== 'creature'&& classificationInfo.subkind=== 'monster';
@@ -9994,11 +10026,12 @@ const hasNatural=natural?.split.hasNatural,body=stripWorkshopMeta(hasNatural?nat
 const disabled= Boolean(event)|| raw.disable=== true|| raw.enabled=== false;
 const parsed= event? null:parseFields(body);
 const fields={...(w3Entity?.fields||{}),...(parsed?.fields||{})};
+if (expansion?.label=== '伴生'&& !['刷新模式','调度模式','生态定位','入池策略'].some(k=> fields[k])) fields['刷新模式']= '伴生';
 const imageUrls= extractImageUrls(hasNatural?body:raw.content,CREATURE_IMAGE_FIELDS);
 const imageUrl= imageUrls[0]|| '';
 const bareName= value=> String(value|| '').trim().replace(/^(?:\[[^\]]+\]\s*)+/,'').trim();
 const taggedName= /^\[DLC\]\[魔物\]\[([^\]]+)\]/.exec(normalizedTitle)?.[1]|| bareName(normalizedTitle);
-const name= event? `${event[1]}·${event[3]}`:parsed?.name|| fields['真名']|| fields['名称']|| w3Entity?.name|| taggedName;
+const name= event? `${event[1]}·${event[3]}`:(expansion&& classificationInfo?.name)|| parsed?.name|| fields['真名']|| fields['名称']|| w3Entity?.name|| taggedName;
 if (!name) continue;
 const sourceGroup= event? event[2]|| '事件':title?.[2]|| title?.[1]|| w3Entity?.subkind|| '';
 const previous= creatures.get(name);
@@ -10770,7 +10803,7 @@ return expandWorldbookPackRows(Object.values(rows||{})).flatMap(raw=>{
 const title= worldbookDlcTitle(readWorldbookRowTitle(raw));
 const dlc= title.startsWith('[DLC]');
 const dlcName= /^\[DLC\]\[(?:现象|物候)\]\[([^\]]+)\]/.exec(title)?.[1];
-if (dlc&& !dlcName&& !(isAstariaExtensionSubpackTitle(title)||(/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title)&& worldbookHasManagedKey(raw)))) return [];
+if (dlc&& !dlcName&& parseWorldExpansionTitle(title)?.domain !== 'phenology'&& !(isAstariaExtensionSubpackTitle(title)||(/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title)&& worldbookHasManagedKey(raw)))) return [];
 const classification= classifyWorldbookEntry(raw);
 const w3Entity= classification?.domain=== 'phenology'? w3ReadEntity(raw,classification):null;
 const name= dlcName||(classification?.domain=== 'phenology'? classification.name:null);
@@ -18134,11 +18167,20 @@ return suffix.slice(entryPrefix.length).trim().replace(/^\[([^\]]+)\]$/,'$1');
 }
 return suffix.match(/\[([^\]]+)\]$/)?.[1];
 }
+function authoringValidPrefix(prefix){
+const expansion= parseWorldExpansionTitle(prefix);
+return /^\[DLC\](?:\[[^\[\]\r\n]+\])+$/u.test(prefix)|| Boolean(expansion&& !expansion.domain&& !expansion.isPack&& expansion.prefix=== prefix);
+}
+function authoringPrefixMatches(title,prefix){
+const expansion= parseWorldExpansionTitle(title);
+if (!expansion) return title.startsWith(prefix);
+return !expansion.domain&& !expansion.isPack&&(prefix=== `[DLC][${expansion.label}]`|| parseWorldExpansionTitle(prefix)?.label=== expansion.label);
+}
 function readDomainManifests(rows){
 const defs=new Map();
 for(const row of rows){if(!authoringIsManifestTitle(readWorldbookRowTitle(row))||Number(row.uid)!==0) continue;
 const m=readAstariaRuleBlock(row.content,'domain-manifest');
-if(!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)||!m.label||typeof m.entryPrefix!=='string'||!/^\[DLC\](?:\[[^\[\]\r\n]+\])+$/u.test(m.entryPrefix)||!Array.isArray(m.fields))continue;
+if(!/^custom_[a-z][a-z0-9_]{0,48}$/.test(m.id)||!m.label||typeof m.entryPrefix!=='string'||!authoringValidPrefix(m.entryPrefix)||!Array.isArray(m.fields))continue;
 if(m.fields.some(f=>!f||typeof f.key!=='string'||!['text','textarea','select','number'].includes(f.type)))continue;
 defs.set(m.id,authoringManifestSpec({...m,book:row._world||row.world||''}));
 }
@@ -18148,8 +18190,10 @@ function createManifestDomain(manifest){
 const m=authoringManifestSpec(manifest);
 const parseEntries=rows=>rows.flatMap(r=>{
 const title=worldbookDlcTitle(readWorldbookRowTitle(r));
-if((r._world||r.world||'')!==(m.book||'')||!title.startsWith(m.entryPrefix))return [];
-const body=stripWorkshopMeta(r.content);const name=authoringTitleName(title,m.entryPrefix);
+if((r._world||r.world||'')!==(m.book||'')||!authoringPrefixMatches(title,m.entryPrefix))return [];
+const body=stripWorkshopMeta(r.content);const expansion=parseWorldExpansionTitle(title);
+const dossier=expansion&& w3ReadDossier(r);
+const name=expansion? dossier.parent|| dossier.fields['真名']|| dossier.fields['名称']|| expansion.name:authoringTitleName(title,m.entryPrefix);
 if(!name)return [];
 const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(body,[f.key])]));
 const rules=normalizeCustomRule(authoringReadCustomRule(r.content));
@@ -18275,7 +18319,7 @@ if (isBridgeEntry(raw)) return false;
 const rawContent= String(raw?.content|| '');
 if (/^\s*<%[_=-]?/.test(rawContent)&& !/^\s*<%#\s*astaria-/.test(rawContent)&& /^\s*(?:<event>|$)/.test(rawContent.replace(/<%[\s\S]*?%>/g,''))) return false;
 const title= worldbookDlcTitle(readWorldbookRowTitle(raw));
-if (!Object.hasOwn(specs,id)) return Boolean(entryPrefix&& title.startsWith(entryPrefix));
+if (!Object.hasOwn(specs,id)) return Boolean(entryPrefix&& authoringPrefixMatches(title,entryPrefix));
 const untagged= !title.startsWith('[')||(/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(title)&& worldbookHasManagedKey(raw));
 const classification= classifyWorldbookEntry(raw,{allowDossierFallback:untagged});
 if (classification) return (classification.subkind=== 'plant'? 'plant':classification.domain)=== id&& classification.role=== 'entry';
@@ -42223,6 +42267,8 @@ const versionSuffix= verMatch? verMatch[2]:'';
 return{raw,workshopPrefix,coreTitle,coreWithoutVersion,versionSuffix};
 }
 function studioExtractEntryBusinessName(rawTitle,entryPrefix= ''){
+const expansion= parseWorldExpansionTitle(rawTitle);
+if (expansion) return expansion.name;
 const{coreWithoutVersion}= studioSplitWorkshopTitle(rawTitle,entryPrefix? [entryPrefix]:[]);
 if (!coreWithoutVersion) return '';
 const cleanPrefix= String(entryPrefix|| '').trim();
@@ -42316,6 +42362,12 @@ const matchedPrefix= acceptedPrefixes.find(p=> p&& coreWithoutVersion.startsWith
 const extractedSourceName= studioExtractEntryBusinessName(rawSourceTitle,matchedPrefix|| normalizedPrefix);
 const baselineName= String(hydratedName|| extractedSourceName|| '').trim();
 const hasHydratedBaseline= Boolean(String(hydratedName|| '').trim());
+const expansion= parseWorldExpansionTitle(rawSourceTitle);
+if (expansion){
+if (!cleanName|| cleanName=== baselineName|| !expansion.name) return rawSourceTitle;
+const at= rawSourceTitle.indexOf(expansion.prefix) + expansion.prefix.length;
+return rawSourceTitle.slice(0,at) + rawSourceTitle.slice(at).replace(expansion.name,()=> targetName);
+}
 const categoryChanged= Boolean(strictCategory&& coreTitle.startsWith('[DLC]')&& !matchedPrefix);
 const nameChanged= hasHydratedBaseline
 ? cleanName !== baselineName

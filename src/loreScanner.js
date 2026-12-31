@@ -107,7 +107,7 @@ const { poolAdmResolve, poolAdmParseGeo, poolAdmMonths, poolAdmPeriods } = requi
 const { inspectWorldbookCompatibility } = require('./versioning');
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
 const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields } = require('./lorePack');
-const { worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
+const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
 
 
 
@@ -294,7 +294,7 @@ function w3ReadDossier(raw) {
     const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
   });
   const title = worldbookDlcTitle(readWorldbookRowTitle(raw));
-  const isBook = title.startsWith('[DLC][书籍]') || ((!title.startsWith('[DLC]') || (loreWorkshopWrapperRe.test(title) && worldbookHasManagedKey(raw))) && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
+  const isBook = parseWorldExpansionTitle(title)?.kind === '书籍' || title.startsWith('[DLC][书籍]') || ((!title.startsWith('[DLC]') || (loreWorkshopWrapperRe.test(title) && worldbookHasManagedKey(raw))) && rows.some(r => r.indent <= 2 && r.key === '书籍分类'));
   let headerEnd = 0;
   while (rows[headerEnd]?.indent === 0 && (isBook ? loreW3BookHeaderKeys.has(rows[headerEnd].key)
     : ['编号', '状态', ...loreScannerAliasFields].includes(rows[headerEnd].key))) headerEnd++;
@@ -389,6 +389,15 @@ function classifyWorldbookEntry(raw, options) {
   const originalTitle=readWorldbookRowTitle(raw);
   const title=worldbookDlcTitle(originalTitle);
   const explicit=/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍)\](?:\[([^\]]+)\])?(.*)$/.exec(title);
+  const expansion = !explicit && parseWorldExpansionTitle(originalTitle);
+  if (expansion) {
+    if (!expansion.kind || loreW3Management(expansion.name)) return null;
+    const dossier = w3ReadDossier(raw);
+    const name = (dossier.parent || dossier.fields['真名'] || dossier.fields['名称'] || expansion.name).trim();
+    const [domain, subkind] = loreW3Domains[expansion.kind];
+    const role = expansion.kind === '神秘学' ? 'occultMeta' : domain === 'phenology' && (raw.constant || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) ? 'meta' : 'entry';
+    return name && !loreW3Management(name) ? {domain,subkind,role,name,sourceKey:loreW3SourceKey(raw)} : null;
+  }
   const legacyPhenomenon=!explicit ? /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[现象\]\[([^\]]+)\]/u.exec(title) : null;
   const legacyCreature=!explicit&&!legacyPhenomenon ? loreCreatureTitle(title) : null;
   const managedKey=!explicit ? worldbookHasManagedKey(raw) : false;
@@ -865,7 +874,7 @@ function parseLoreEntries(rawEntries, opts) {
     const disabled = raw.disable === true || raw.enabled === false;
     const normalizedDlcTitle = worldbookDlcTitle(title);
     const m = /^\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(normalizedDlcTitle);
-    const fallbackWeather = !m && (worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedDlcTitle)) ? classifyWorldbookEntry(raw) : null;
+    const fallbackWeather = !m && (parseWorldExpansionTitle(title) || worldbookHasManagedKey(raw) || isAstariaExtensionSubpackTitle(normalizedDlcTitle)) ? classifyWorldbookEntry(raw) : null;
     if (!m && fallbackWeather?.domain !== 'weather') continue;
 
     const categoryTag = m ? m[1] : (fallbackWeather.subkind === 'disaster' ? '灾厄' : '天气');
@@ -1058,7 +1067,7 @@ function parseLoreEntries(rawEntries, opts) {
   };
   // Keep the archival source inventory available without changing legacy JSON fingerprints.
   Object.defineProperty(result, 'environmentText', { value:opts?.environmentText ?? readWorldbookEnvironmentText(list) });
-  Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && !isBridgeEntry(raw) && /^\[DLC\]\[(天气|灾厄|气象)\]/.test(worldbookDlcTitle(readWorldbookRowTitle(raw)))), enumerable: false });
+  Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && !isBridgeEntry(raw) && (/^\[DLC\]\[(天气|灾厄|气象)\]/.test(worldbookDlcTitle(readWorldbookRowTitle(raw))) || parseWorldExpansionTitle(readWorldbookRowTitle(raw))?.domain === 'weather')), enumerable: false });
   Object.defineProperty(result, 'scanWarnings', { value: scanWarnings, enumerable: false });
   return result;
 }

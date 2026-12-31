@@ -87,16 +87,36 @@ function worldbookDlcTitle(title) {
   return stripped;
 }
 
+// Recognition only: never replace the host's grouping/author suffix in the source row.
+const WORLDBOOK_EXPANSION_KINDS = Object.freeze({
+  天象:'天气', 天气:'天气', 气象:'气象', 灾厄:'灾厄', 现象:'现象', 物候:'物候',
+  魔物:'魔物', 生物:'魔物', 生灵:'魔物', 伴生:'魔物', 植物:'植物', 材料:'材料', 神秘学:'神秘学', 书籍:'书籍'
+});
+function parseWorldExpansionTitle(title) {
+  const text = String(title || '').trim();
+  const dlc = worldbookDlcTitle(text);
+  if (/^\[DLC\]\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义|总集)\]/u.test(dlc)) return null;
+  const match = /^\[DLC\]\[(生物|生灵|伴生)\]/u.exec(dlc) || /\[世界(?:拓展|扩展)[-:：－—]([^\[\]\r\n]+)\]/u.exec(text);
+  if (!match) return null;
+  const label = match[1].trim();
+  const tail = match.input.slice(match.index + match[0].length).trim().replace(/^(?:\[[<>!][^\]]*\]\s*)+/u, '');
+  const name = (/^\[([^\[\]]+)\]/u.exec(tail)?.[1] || tail.replace(/\[[<>!][^\]]+\]|\s*[（(][^（）()]*[)）](?=\s*(?:v?\d+(?:\.\d+)+)?$)/giu, '').replace(/\s*v?\d+(?:\.\d+)+$/iu, '')).trim();
+  const kind = Object.hasOwn(WORLDBOOK_EXPANSION_KINDS, label) ? WORLDBOOK_EXPANSION_KINDS[label] : '';
+  const domain = !kind ? null : /天气|气象|灾厄/.test(kind) ? 'weather' : /现象|物候/.test(kind) ? 'phenology'
+    : /魔物|植物/.test(kind) ? 'creature' : kind === '书籍' ? 'book' : 'material';
+  return { label, kind, domain, name, isPack: label.endsWith('总集'), prefix: match[0] };
+}
+
 function readWorldbookRowTitle(row) {
   const comment = String(row?.comment ?? '').trim();
   const name = String(row?.name ?? '').trim();
-  if (!comment || !name || worldbookDlcTitle(comment).startsWith('[DLC]')) return comment || name;
-  return worldbookDlcTitle(name).startsWith('[DLC]') ? name : comment;
+  if (!comment || !name || parseWorldExpansionTitle(comment) || worldbookDlcTitle(comment).startsWith('[DLC]')) return comment || name;
+  return parseWorldExpansionTitle(name) || worldbookDlcTitle(name).startsWith('[DLC]') ? name : comment;
 }
 
 function isStructuredWorldbookTitle(title) {
   const text = String(title || '').trim();
-  return worldbookDlcTitle(text).startsWith('[DLC]')
+  return Boolean(parseWorldExpansionTitle(text)) || worldbookDlcTitle(text).startsWith('[DLC]')
     || /^(?:\[(?!DLC\])[^\[\]\r\n]+\][^\S\r\n]*)*?\[(?:现象|物候|魔物)\]/u.test(text);
 }
 
@@ -106,7 +126,7 @@ function isBridgeEntry(rawEntry) {
   if (isStandaloneBridgeBookName(wb)) return true;
   if (extractBridgeSlotVarKey(rawEntry)) return true;
   const nm = readWorldbookRowTitle(rawEntry);
-  if (BRIDGE_SLOT_INNER_TITLES.has(nm)) return true;
+  if (BRIDGE_SLOT_INNER_TITLES.has(nm) || BRIDGE_SLOT_INNER_TITLES.has(parseWorldExpansionTitle(nm)?.name)) return true;
   const dlc = worldbookDlcTitle(nm);
   const inner = /^\[DLC\]\[[^\]]+\]\[([^\]]+)\]/u.exec(dlc)?.[1]?.trim();
   return Boolean(inner && BRIDGE_SLOT_INNER_TITLES.has(inner));
@@ -123,6 +143,7 @@ module.exports = {
   isBridgeEntry,
   worldbookHasManagedKey,
   readWorldbookPackFirstLineHeader,
+  parseWorldExpansionTitle,
   worldbookDlcTitle,
   readWorldbookRowTitle,
   isStructuredWorldbookTitle
