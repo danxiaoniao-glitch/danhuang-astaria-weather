@@ -303,7 +303,7 @@
      - 兼容 Markdown 图片 `![说明](URL)` 与 HTML `<img src="URL">`（只提取地址，不把 `alt` 当图名）。
    · 仅收可解析、有主机名且无用户名或密码的 `http://`、`https://` 地址，不限图床。可去掉外层引号或尖括号；拒绝 `data:`、`blob:`、相对路径及含空白、控制字符、引号或尖括号的 URL。链接内的分隔符须百分号编码，如空格 `%20`、逗号 `%2C`、竖线 `%7C`，否则可能被拆开。
    · 逐个跳过非法 token，不连带作废同一行的有效地址。六类内置实体产出 `images: [{title, url, description?}]`，按 URL 首次出现顺序去重并保留首个图名与可选简介；兼容 `imageUrls`，首张有效图为默认主图（`imageUrl`），无图时为空字符串。（`custom_*` 声明式域仅取首张有效 URL，见〇、4。）
-   · 官方仓库 CDN 图床标准路径模板（强烈推荐透明底或精裁 `.webp`，兼顾高画质与秒加载；`.png` 完全兼容）：
+   · 官方仓库 CDN 图床标准路径模板（强烈推荐透明底或精裁 `.webp`，兼顾高画质与秒加载；`.png` 完全兼容；脚本层由 `src/catalog/releaseEndpointCatalog.js` 统一托管公开资源仓端点并在未来双仓切换时对历史官方 `assets/` 链接自动透明映射）：
      - 生物：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/001.webp`
      - 植物：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/001.webp`
      - 材料：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/materials/001.webp`

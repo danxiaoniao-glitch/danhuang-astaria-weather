@@ -11,6 +11,7 @@ function resolvePlaywright() {
   const candidates = [
     process.env.AW_PLAYWRIGHT,
     'playwright',
+    path.resolve(ROOT, '..', 'pi-web', 'node_modules', 'playwright'),
     'C:\\Users\\39827\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\node_modules\\playwright'
   ].filter(Boolean);
   for (const cand of candidates) {
@@ -454,6 +455,13 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
   // Both editions consume the same read-only inspector; the lasso remains dev-only.
   await page.locator('[data-aw-act="toggle-codex"]').click();
   await page.waitForSelector('#__aw_codex_modal__', { state: 'visible' });
+  for (let step = 0; step < 4; step++) {
+    const heroNext = page.locator('#__aw_codex_modal__ [data-aw-codex-hero] [data-aw-codex-hero-next]');
+    if (await heroNext.count() === 0) break;
+    await heroNext.click();
+    await page.waitForTimeout(80);
+  }
+  await page.waitForSelector('#__aw_codex_modal__ [data-aw-codex-hero], #__aw_codex_modal__ [data-aw-codex-hero-exit]', { state: 'detached' });
   const header = page.locator('#__aw_codex_modal__ [data-aw-cx="xsm-system"]');
   await header.click();
   const status = await page.evaluate(() => {
@@ -461,7 +469,7 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
     return dto.sections.find(s => s.stage === 'In' && s.title === '运行状态');
   });
   assert.ok(status?.rows.some(row => row.label === '推演'));
-  await page.waitForFunction(title => document.body.innerText.includes(title), status.title);
+  await page.waitForFunction(title => document.documentElement.innerText.includes(title), status.title);
   assert.equal(await page.locator('[data-aw-cx="toggle-dev"], [data-aw-codex-edit-entry]').count(), 0);
 
   // 8. Verify chr.map_markers and .openseadragon-overlay-wrapper were NEVER mutated
@@ -492,7 +500,11 @@ async function runBrowserAcceptanceForEdition(browser, edition) {
     targetEditions = [args[idxArg + 1]];
   }
 
-  const browser = await chromium.launch({ headless: true });
+  let browser;
+  for (const launchOpts of [{ headless: true }, { headless: true, channel: 'chrome' }, { headless: true, channel: 'msedge' }]) {
+    try { browser = await chromium.launch(launchOpts); break; } catch (e) { /* try fallback channel */ }
+  }
+  if (!browser) throw new Error('BLOCKED: Unable to launch headless Chromium/Chrome/Edge');
   try {
     for (const ed of targetEditions) {
       await runBrowserAcceptanceForEdition(browser, ed);

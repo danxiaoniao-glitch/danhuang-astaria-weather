@@ -24,13 +24,13 @@
 
 ### 1.2 全量前端文件职责表（共 69 个源文件：66 个正式包模块 + 3 个开发版套索模块，按物理行计）
 
-> `src/` 共 134 个 `.js`，后端 65 个，前端由 `UI_MODULES` 的 62 个文件、`ui.js / icons.js / textFloat.js / memoBook.js` 与开发版专属套索组成。`ORDER_PLAYER` 共 131 个模块，`ORDER_DEV` 共 134 个。悬浮「掌中星轨典籍」见 `src/ui/registry/hudAppletRegistry.js`；分段权重控件见 `src/ui/units/filterToolbarUnit.js` 与 `src/ui/units/loreArticleUnit.js`。
+> `src/` 共 135 个 `.js`，后端 66 个，前端由 `UI_MODULES` 的 62 个文件、`ui.js / icons.js / textFloat.js / memoBook.js` 与开发版专属套索组成。`ORDER_PLAYER` 共 132 个模块，`ORDER_DEV` 共 135 个。悬浮「掌中星轨典籍」见 `src/ui/registry/hudAppletRegistry.js`；分段权重控件见 `src/ui/units/filterToolbarUnit.js` 与 `src/ui/units/loreArticleUnit.js`。
 
 | 层级 | 文件路径 | 行数 | 核心职责与对外导出 |
 |---|---|---:|---|
 | **薄门面与图标** | `src/ui.js` | 178 | 薄兼容门面：`createMapUiController`、`formatCreatureSections`；调度 XSM 共享子视图、维护 `UI` 状态（含深链关闭复位 `_codexHeroDeferred` ）、850ms `tick()` 摘要防抖、订阅 `opts.api.store`（含 `memo / bookShop / tokenBudget / pendingNear`）、挂载 `window.AstariaWeather.ui` SDK |
 | | `src/icons.js` | 147 | 全项目纯单色内联 SVG 线性/纹章图标库（`renderUiIcon` / `renderWeatherIcon`，含典籍 `book_tome`、`periodical_issue`、`book_bag` 等单色图标，零死图标，100% 零彩色 Emoji） |
-| **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 416 | 统一转出 `Z_LAYER`、`createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
+| **宿主桥接层**（`src/ui/host/`） | `src/ui/host/domUtils.js` | 426 | 统一转出 `Z_LAYER`、`createInitialUiState`、`loadUiPrefs` / `saveUiPrefs`、`esc` / `escStamp`（防 `#91;/#93;` 双重转义）、`ensureVersionedStyle` |
 | | `src/ui/host/codexPageTheme.js` | 138 | `codexManifestPresentation` 校验世界书预设与颜色；规范化受信 SDK 页级主题、按页面持有样式节点、在宿主主题刷新前还原覆盖并于刷新后重新接管。 |
 | | `src/ui/host/docBridge.js` | 1500 | 同源多窗穿透与 Top-Portal：转出 `Z_LAYER`（16 级单调层级常量，含 `MEMO_DRAG_PROXY > MEMO_BOOK > CODEX_MODAL`、`CODEX_NOTICE > RELOAD_NOTICE > BOOK_SHOP_TOAST > MEMO_TOAST > TOAST`）、`mountOverlayPortal`、`resolveTavernHostDoc`、`ensureCodexModalHost`、`syncThemeVariablesTo`、OSD 坐标映射、跨 iframe 定位 `#send_textarea` |
 | | `src/ui/host/gestureKit.js` | 368 | 统一 Pointer 拖拽、四角缩放、惯性边界钳制与偶数像素坐标对齐（消除亚像素文字发虚） |
@@ -69,10 +69,10 @@
 | | `src/ui/pages/creatureCodexPage.js` | 1478 | 生物图鉴页控制器：`createCreatureCodexPage`（合并魔物+植物，恒定 `全部/魔物/植物` 单管线，野生魔物未评估 `probFrac === null` 显示 `本区概率 —` 而非 `0%`，并在 `probFrac === 0` 时透出 `冷却中 / 近观优先` 等阻断短因，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
 | | `src/ui/pages/materialCodexPage.js` | 364 | 独立顶层材料图鉴页：`createMaterialCodexPage`（两行紧凑筛选栏：状态/分类/品质下拉 + 搜索框，扁平目录保留 `prob_desc` 与 `codex_only` 沉底） |
 | | `src/ui/pages/phenologyCodexPage.js` | 394 | 现象图鉴页：`createPhenologyCodexPage`（严格默认遮罩、五槽门控达成度与跨槽余波） |
-| | `src/ui/pages/phenologyCodexAdapter.js` | 593 | 现象图鉴页适配器（目录分组、门控条件与状态格式化） |
+| | `src/ui/pages/phenologyCodexAdapter.js` | 581 | 现象图鉴页适配器（目录分组、门控条件与状态格式化，仅暴露 `phenologyCodexPage` 消费契约） |
 | | `src/ui/pages/bookCodexPage.js` | 1279 | 书籍图鉴页：`createBookCodexPage`（极简两行筛选栏：首行「分类（含仅看期刊杂志/仅看今日新刊，按地域 `isPublishedTodayHere` 判定）+ 分级 + 排序」三下拉同排 + 次行搜索框；右半区严格零重复与已解锁分层展示（明文显示表层定义、`readingGain` 阅读收获与 `chapters` 正文章节，同时 `hiddenSummary` 暗层真意保持 `.aw-book-mask-block--masked` 独立默认遮罩）；可见态可购书提供 `[买这本]` / `[问最新一期]`，触发 `api.codex.queueBookShopIntent` 并拉起独立 `#__aw_book_shop_toast__`，严禁把未揭晓真书名写入 `data-*` 属性） |
 | | `src/ui/pages/masterControlDebugUnit.js` | 178 | 总控默认值与兼容读取、调试审计报告渲染；不另建频率或配额写入路径 |
-| | `src/ui/pages/masterControlCodexPage.js` | 1469 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项关键词联动与伴生参数、CDN 热更控制、简洁版本管理栏：新版合并主世界书静默解绑成功后保持干净 `✓ 与脚本匹配` 零冗余警告与按钮，仅在自动解绑失败时展示失败原因 `data-aw-bridge-dup-warn` 与手动重试 `[解绑旧同步书]` `data-aw-unbind-legacy-bridge`，旧版世界书默认不动并在 `data-aw-wb-update-hint` 单行友好提示更新至最新世界书即可消除旧版全局同步书；开发者 `debugInjectionLog` 注入审计与问题反馈；顶栏 Token 公示统一收敛由 `ui.js` 维护） |
+| | `src/ui/pages/masterControlCodexPage.js` | 1502 | `[总控]` 筒子页：`createMasterControlCodexPage`（双列独立书页栈、含 `book` 世界书籍在内的模块开关、默认关闭的神秘学开关、触发频率四档、含 `capBook` (0-2) 在内的 12 项关键词联动与伴生参数、CDN 热更控制、简洁版本管理栏：新版合并主世界书静默解绑成功后保持干净 `✓ 与脚本匹配` 零冗余警告与按钮，仅在自动解绑失败时展示失败原因 `data-aw-bridge-dup-warn` 与手动重试 `[解绑旧同步书]` `data-aw-unbind-legacy-bridge`，旧版世界书默认不动并在 `data-aw-wb-update-hint` 单行友好提示更新至最新世界书即可消除旧版全局同步书；开发者 `debugInjectionLog` 注入审计与问题反馈；顶栏 Token 公示统一收敛由 `ui.js` 维护） |
 | **地图 HUD 层**（`src/ui/map/`） | `src/ui/map/mapSubRegionHighlight.js` | 994 | Voronoi / 最近邻子区高亮叠加层与开发工具挂载钩子 |
 | | `src/ui/map/mapPrefsBridgeUnit.js` | 37 | 地图 HUD 统一偏好读写桥接单元（`createMapPrefsBridge`） |
 | | `src/ui/map/mapCustomLandmarks.js` / `mapCustomLandmarkPopover.js` | 1069 / 636 | 玩家自建地标锚点与编辑/导入导出弹层渲染器 |
