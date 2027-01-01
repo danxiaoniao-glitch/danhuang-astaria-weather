@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.6-dev-ce0a29be';
+  const ASTARIA_BUILD_TOKEN = '2.2.6-dev-301f32df';
 
 // ---- catalog/releaseEndpointCatalog.js ----
 // Single Source of Truth for release repositories, jsDelivr mirrors, public asset endpoints,
@@ -1831,6 +1831,7 @@ function recentPoolIds(history, msgId, field, limit = 3) {
 
 // ---- rulePredicates.js ----
 'use strict';
+
 // Shared, domain-neutral rule predicates. Domain-specific vocabulary stays in
 // the owning engine; these helpers only evaluate already-normalized values.
 function rulePredicatesNumber(value) {
@@ -28810,7 +28811,6 @@ const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
 const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
 const AW_CHANGELOG_BUILT_VER_KEY = '__astaria_weather_changelog_built_ver__';
-const AW_FEEDBACK_API_URL = 'https://astaria-feedback.danhuang.workers.dev/api/feedback';
 
 function getUiStorage(host, fallbackWin) {
   const candidates = [];
@@ -47199,10 +47199,6 @@ function phenologyCodexAdapterRequirements(entry) {
   });
 }
 
-function phenologyCodexAdapterTiming(entry) {
-  return phenologyCodexAdapterRequirements(entry).map(row => `${row.slotLabel}·${row.stageLabel}`).join(' / ');
-}
-
 function phenologyCodexAdapterSafety(entry) {
   if (!entry) return null;
   const gate = entry.safetyGate || {};
@@ -47647,18 +47643,12 @@ const DEFAULT_PHENO_VOLUMES = phenologyCodexAdapterVolumes;
 const buildView = phenologyCodexAdapterBuildView;
 const clearPeek = phenologyCodexAdapterClearPeek;
 const ensureState = phenologyCodexAdapterEnsureState;
-const identity = phenologyCodexAdapterIdentity;
 const article = phenologyCodexAdapterArticle;
 const cuePayload = phenologyCodexAdapterCuePayload;
 const directoryRow = phenologyCodexAdapterDirectoryRow;
 const gaugeHtml = phenologyCodexAdapterGaugeHtml;
 const poolText = phenologyCodexAdapterPoolText;
 const regionHint = phenologyCodexAdapterRegionHint;
-const requirementsHtml = phenologyCodexAdapterRequirementsHtml;
-const timing = phenologyCodexAdapterTiming;
-const safety = phenologyCodexAdapterSafety;
-const volume = phenologyCodexAdapterVolume;
-const valence = phenologyCodexAdapterValence;
 
 // ---- ui/units/creatureResourceUnit.js ----
 const creatureResourcePublicFields = ['出现大区', '出现子区', '出现城市/区域', '出现地貌', '时令'];
@@ -62760,7 +62750,6 @@ function createMapChangelogModal(ctx) {
 // Map HUD toolbar and view settings popover. Master controls live in the codex workbench.
 function createMapModulesAndSettings(ctx) {
   const c = ctx || {};
-  const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 
   const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};

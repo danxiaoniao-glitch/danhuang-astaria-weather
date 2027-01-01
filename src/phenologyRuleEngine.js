@@ -498,4 +498,4 @@ function evaluatePhenomenaRule(entry,site,slots,failed) {
   const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
   return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:poolAdmissionAllows(entry)&&!entry.xsmRuleError&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoRuleWeight(r) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
-module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,parsePhenologyAppearTime,evaluatePhenologyAppearTime,formatPhenomenonCue,phenoParseCrossTickEffects,PHENO_SEVERITIES};
+module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,parsePhenologyAppearTime,evaluatePhenologyAppearTime,formatPhenomenonCue,phenoParseCrossTickEffects};

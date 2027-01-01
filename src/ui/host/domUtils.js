@@ -7,7 +7,6 @@ const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
 const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
 const AW_CHANGELOG_BUILT_VER_KEY = '__astaria_weather_changelog_built_ver__';
-const AW_FEEDBACK_API_URL = 'https://astaria-feedback.danhuang.workers.dev/api/feedback';
 
 function getUiStorage(host, fallbackWin) {
   const candidates = [];

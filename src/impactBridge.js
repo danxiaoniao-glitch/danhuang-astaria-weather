@@ -1,5 +1,5 @@
 const { entryReferenceToken, entryLooksLikeId } = require('./entryIdentity');
-const { impactLinkerParse, impactLinkerResolve, impactLinkerWake } = require('./impactLinker');
+const { impactLinkerWake } = require('./impactLinker');
 const { poolImpactClamp, poolImpactTier, poolUniqueImpacts, combineImpactWeights } = require('./poolKernel');
 const IMPACT_DEFAULT_MULTIPLIERS = Object.freeze({ '↓↓': .15, '↓': .5, '': 1, '↑': 2, '↑↑': 3.8, '↑↑↑': 7.5 });
 const IMPACT_NUMBER_PATTERN = '(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
@@ -173,4 +173,4 @@ function collectImpactContributions(sources, index, site = {}) {
   return { contributions: poolUniqueImpacts(contributions, row => diagnostics.push({ code: 'DUPLICATE_IMPACT', ...row })), diagnostics };
 }
 
-module.exports = { createImpactRegistry, parseImpactDirectives, resolveImpacts, combineImpactWeights, buildImpactIndex, collectImpactContributions, impactSiteKey, impactLinkerParse, impactLinkerResolve, impactLinkerWake };
+module.exports = { createImpactRegistry, parseImpactDirectives, resolveImpacts, combineImpactWeights, buildImpactIndex, collectImpactContributions, impactSiteKey, impactLinkerWake };

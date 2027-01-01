@@ -1384,7 +1384,6 @@ function createMemoBookController(host, options) {
 }
 module.exports = {
   createMemoBookController,
-  MB_STYLE_VER,
   MB_FONTS,
   MB_TEXTURES,
   MB_RULINGS,

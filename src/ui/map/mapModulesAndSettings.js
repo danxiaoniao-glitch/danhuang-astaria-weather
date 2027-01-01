@@ -7,7 +7,6 @@ const { renderWeatherIcon } = require('../../icons');
 
 function createMapModulesAndSettings(ctx) {
   const c = ctx || {};
-  const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 
   const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};

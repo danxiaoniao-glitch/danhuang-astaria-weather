@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.6-player-827c13d4';
+  const ASTARIA_BUILD_TOKEN = '2.2.6-player-10033d3e';
 
 // ---- catalog/releaseEndpointCatalog.js ----
 const DEFAULT_CDN_REPO= 'danxiaoniao-glitch/danhuang-astaria-weather';
@@ -26970,7 +26970,6 @@ const PREFS_KEY= '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY= '__astaria_weather_changelog_cur__';
 const AW_CHANGELOG_PREV_KEY= '__astaria_weather_changelog_prev__';
 const AW_CHANGELOG_BUILT_VER_KEY= '__astaria_weather_changelog_built_ver__';
-const AW_FEEDBACK_API_URL= 'https://astaria-feedback.danhuang.workers.dev/api/feedback';
 function getUiStorage(host,fallbackWin){
 const candidates= [];
 if (host){
@@ -44200,9 +44199,6 @@ const merged= Object.assign({},gate,row,{stage:row.stage|| gate.stage});
 return{...merged,slotLabel:phenologyCodexAdapterSlotLabel(merged.slot),stageLabel:phenologyCodexAdapterStageLabel(merged.stage,merged)};
 });
 }
-function phenologyCodexAdapterTiming(entry){
-return phenologyCodexAdapterRequirements(entry).map(row=> `${row.slotLabel}·${row.stageLabel}`).join(' / ');
-}
 function phenologyCodexAdapterSafety(entry){
 if (!entry) return null;
 const gate= entry.safetyGate||{};
@@ -44625,18 +44621,12 @@ const DEFAULT_PHENO_VOLUMES= phenologyCodexAdapterVolumes;
 const buildView= phenologyCodexAdapterBuildView;
 const clearPeek= phenologyCodexAdapterClearPeek;
 const ensureState= phenologyCodexAdapterEnsureState;
-const identity= phenologyCodexAdapterIdentity;
 const article= phenologyCodexAdapterArticle;
 const cuePayload= phenologyCodexAdapterCuePayload;
 const directoryRow= phenologyCodexAdapterDirectoryRow;
 const gaugeHtml= phenologyCodexAdapterGaugeHtml;
 const poolText= phenologyCodexAdapterPoolText;
 const regionHint= phenologyCodexAdapterRegionHint;
-const requirementsHtml= phenologyCodexAdapterRequirementsHtml;
-const timing= phenologyCodexAdapterTiming;
-const safety= phenologyCodexAdapterSafety;
-const volume= phenologyCodexAdapterVolume;
-const valence= phenologyCodexAdapterValence;
 // ---- ui/units/creatureResourceUnit.js ----
 const creatureResourcePublicFields= ['出现大区','出现子区','出现城市/区域','出现地貌','时令'];
 const creatureResourceAllFragmentKeys= ['story','definition','appearance','occult','harvest','links','use_0','use_1','use_2','use_3','use_4','use_5','use_6','use_7'];
@@ -56250,7 +56240,6 @@ formatFeedbackMarkdown
 // ---- ui/map/mapModulesAndSettings.js ----
 function createMapModulesAndSettings(ctx){
 const c= ctx||{};
-const DEFAULT_GH_REPO= 'danxiaoniao-glitch/danhuang-astaria-weather';
 const getUI=()=>(typeof c.getUI=== 'function'? c.getUI():c.UI)||{};
 const getOpts=()=>(typeof c.getOpts=== 'function'? c.getOpts():c.opts)||{};
 const getHost=()=>(typeof c.getHost=== 'function'? c.getHost():c.host)||(typeof window !== 'undefined'? window:null);

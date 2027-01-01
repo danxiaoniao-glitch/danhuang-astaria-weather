@@ -753,7 +753,6 @@ module.exports = {
   deriveWorldbookVersion,
   resolveRemoteVersionsFromTags,
   extractEntryVersion,
-  isBridgeEntry,
   inspectWorldbookCompatibility,
   readRemoteTagsCache,
   fetchRemoteVersionTags,

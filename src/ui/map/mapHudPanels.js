@@ -8,7 +8,7 @@ const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../catalog/geoCatalog');
 const { awGeoMatchSubRegionMarkers } = require('./mapSubRegionHighlight');
-const { BUILT_IN_CHANGELOG_V155, createMapChangelogModal } = require('./mapChangelogModal');
+const { createMapChangelogModal } = require('./mapChangelogModal');
 const { createMapModulesAndSettings } = require('./mapModulesAndSettings');
 
 function createMapHudPanels(ctx) {
@@ -726,6 +726,5 @@ function createMapHudPanels(ctx) {
 }
 
 module.exports = {
-  BUILT_IN_CHANGELOG_V155,
   createMapHudPanels
 };

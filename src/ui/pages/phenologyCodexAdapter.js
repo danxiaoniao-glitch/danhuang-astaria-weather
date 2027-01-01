@@ -119,10 +119,6 @@ function phenologyCodexAdapterRequirements(entry) {
   });
 }
 
-function phenologyCodexAdapterTiming(entry) {
-  return phenologyCodexAdapterRequirements(entry).map(row => `${row.slotLabel}·${row.stageLabel}`).join(' / ');
-}
-
 function phenologyCodexAdapterSafety(entry) {
   if (!entry) return null;
   const gate = entry.safetyGate || {};
@@ -567,33 +563,22 @@ const DEFAULT_PHENO_VOLUMES = phenologyCodexAdapterVolumes;
 const buildView = phenologyCodexAdapterBuildView;
 const clearPeek = phenologyCodexAdapterClearPeek;
 const ensureState = phenologyCodexAdapterEnsureState;
-const identity = phenologyCodexAdapterIdentity;
 const article = phenologyCodexAdapterArticle;
 const cuePayload = phenologyCodexAdapterCuePayload;
 const directoryRow = phenologyCodexAdapterDirectoryRow;
 const gaugeHtml = phenologyCodexAdapterGaugeHtml;
 const poolText = phenologyCodexAdapterPoolText;
 const regionHint = phenologyCodexAdapterRegionHint;
-const requirementsHtml = phenologyCodexAdapterRequirementsHtml;
-const timing = phenologyCodexAdapterTiming;
-const safety = phenologyCodexAdapterSafety;
-const volume = phenologyCodexAdapterVolume;
-const valence = phenologyCodexAdapterValence;
 
 module.exports = {
   DEFAULT_PHENO_VOLUMES,
   buildView,
   clearPeek,
   ensureState,
-  identity,
   article,
   cuePayload,
   directoryRow,
   gaugeHtml,
   poolText,
-  regionHint,
-  timing,
-  safety,
-  volume,
-  valence
+  regionHint
 };

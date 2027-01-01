@@ -1,4 +1,4 @@
-const { parseBookEntries, parseBookPublishSchedule, isBookPublishedToday, getBookIssueStatus, bookCatalogContentMode, bookCatalogHasReadingGain, bookCatalogIsPurchasable, bookCatalogEliteLocation, selectBookBinding } = require('./bookCatalog');
+const { parseBookEntries, getBookIssueStatus, bookCatalogContentMode, bookCatalogHasReadingGain, bookCatalogIsPurchasable, bookCatalogEliteLocation, selectBookBinding } = require('./bookCatalog');
 const {
   bookPoolIsLostTome,
   bookPoolIsPeriodical,
@@ -694,8 +694,6 @@ module.exports = {
   createBookDomain,
   BOOK_POOL_VGL,
   parseBookEntries,
-  parseBookPublishSchedule,
-  isBookPublishedToday,
   selectBookBinding,
   bookPoolSiteFromSnapshot,
   bookPoolListShopCandidates,
