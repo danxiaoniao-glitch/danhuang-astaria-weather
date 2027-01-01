@@ -40,6 +40,8 @@ test('all catalog modules load and expose central static values', () => {
   assert.deepEqual(Object.keys(titles).sort(), [
     'BRIDGE_BOOK_NAME',
     'BRIDGE_ENTRY_NAME',
+    'DEFAULT_GLOBAL_HERO_HASH',
+    'DEFAULT_NATIVE_OPENING_HERO',
     'LEGACY_BRIDGE_BOOK_NAME',
     'LEGACY_BRIDGE_ENTRY_NAME',
     'WORLDBOOK_MANAGED_KEYS',
@@ -51,15 +53,25 @@ test('all catalog modules load and expose central static values', () => {
     'readWorldbookPackFirstLineHeader',
     'readWorldbookRowTitle',
     'worldbookDlcTitle',
-    'worldbookHasManagedKey'
+    'worldbookHasManagedKey',
+    'worldbookHeroHash'
   ]);
   assert.ok(Array.isArray(titles.WORLDBOOK_MANAGED_KEYS) && Object.isFrozen(titles.WORLDBOOK_MANAGED_KEYS));
-  const stringKeys = new Set(['BRIDGE_BOOK_NAME', 'BRIDGE_ENTRY_NAME', 'LEGACY_BRIDGE_BOOK_NAME', 'LEGACY_BRIDGE_ENTRY_NAME']);
+  assert.ok(titles.DEFAULT_NATIVE_OPENING_HERO && typeof titles.DEFAULT_NATIVE_OPENING_HERO === 'object' && Object.isFrozen(titles.DEFAULT_NATIVE_OPENING_HERO));
+  assert.ok(Array.isArray(titles.DEFAULT_NATIVE_OPENING_HERO.stages) && Object.isFrozen(titles.DEFAULT_NATIVE_OPENING_HERO.stages));
+  const stringKeys = new Set([
+    'BRIDGE_BOOK_NAME',
+    'BRIDGE_ENTRY_NAME',
+    'DEFAULT_GLOBAL_HERO_HASH',
+    'LEGACY_BRIDGE_BOOK_NAME',
+    'LEGACY_BRIDGE_ENTRY_NAME'
+  ]);
   for (const name of stringKeys) {
     assert.equal(typeof titles[name], 'string', name);
     assert.ok(titles[name].length > 0, name);
   }
-  for (const name of Object.keys(titles).filter(key => key !== 'WORLDBOOK_MANAGED_KEYS' && !stringKeys.has(key))) {
+  const objectKeys = new Set(['WORLDBOOK_MANAGED_KEYS', 'DEFAULT_NATIVE_OPENING_HERO']);
+  for (const name of Object.keys(titles).filter(key => !objectKeys.has(key) && !stringKeys.has(key))) {
     assert.equal(typeof titles[name], 'function', name);
   }
 });

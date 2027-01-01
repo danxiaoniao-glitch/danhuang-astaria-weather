@@ -28,6 +28,12 @@ const {
   updateWorkbenchFilterBar
 } = require('../units/filterToolbarUnit');
 const {
+  filterVisiblePagesForActivePack,
+  renderCodexBrandBreadcrumbHtml,
+  resolvePackForTerm,
+  syncSearchRowMergeToggle
+} = require('../units/codexPackSwitcherUnit');
+const {
   formatLoreSections,
   formatLoreFragmentSections,
   extractLoreFragmentList,
@@ -402,7 +408,8 @@ function createCodexPageRegistry(ctx) {
   }
 
   function getVisiblePages(checkCtx) {
-    return getAllPages().filter(p => isPageVisible(p, checkCtx || liveCtx));
+    const baseVisible = getAllPages().filter(p => isPageVisible(p, checkCtx || liveCtx));
+    return filterVisiblePagesForActivePack(baseVisible, checkCtx || liveCtx);
   }
 
   function getPage(pageId) {
@@ -506,13 +513,20 @@ function createCodexPageRegistry(ctx) {
     }
     const name = String(termName || '');
     const rawReqDomain = domain ? String(domain) : '';
-    const reqDomain = rawReqDomain === 'books' ? 'book' : (rawReqDomain === 'phenomena' ? 'phenology' : rawReqDomain);
+    let reqDomain = rawReqDomain === 'books' ? 'book' : (rawReqDomain === 'phenomena' ? 'phenology' : rawReqDomain);
+    const crossPack = resolvePackForTerm(name, reqDomain, liveCtx);
+    if (crossPack && liveCtx.UI) {
+      liveCtx.UI.activePackId = crossPack.packId;
+      if (!reqDomain) reqDomain = crossPack.domainId;
+    }
     let targetDomain = 'weather';
-    if (reqDomain && pages.has(reqDomain) && isPageVisible(pages.get(reqDomain), liveCtx)) {
+    const visNow = getVisiblePages(liveCtx);
+    if (reqDomain && pages.has(reqDomain) && visNow.some(p => p.id === reqDomain)) {
       targetDomain = reqDomain;
-    } else if (!pages.has('weather') || !isPageVisible(pages.get('weather'), liveCtx)) {
-      const vis = getVisiblePages(liveCtx);
-      if (vis[0]) targetDomain = vis[0].id;
+    } else if (reqDomain && pages.has(reqDomain) && isPageVisible(pages.get(reqDomain), liveCtx)) {
+      targetDomain = reqDomain;
+    } else if (!pages.has('weather') || !visNow.some(p => p.id === 'weather')) {
+      if (visNow[0]) targetDomain = visNow[0].id;
     }
 
     clearSubviews();
@@ -612,7 +626,7 @@ function createCodexPageRegistry(ctx) {
 
     if (shell.headDiv) {
       shell.headDiv._awKey = null;
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">${esc(pageName)}</span> <span class="aw-tag-pill">渲染异常</span></div>
+      shell.headDiv.innerHTML = `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)} <span class="aw-note-muted">${esc(pageName)}</span> <span class="aw-tag-pill">渲染异常</span></div>
         <button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="关闭图鉴">×</button>`;
       const closeBtn = shell.headDiv.querySelector('[data-aw-cx-act="close"], [data-aw-cx="close"]');
       if (closeBtn) {
@@ -682,7 +696,7 @@ function createCodexPageRegistry(ctx) {
     ).join('');
 
     if (shell.headDiv) {
-      const defaultTitleHtml = `<div class="aw-card-title">${esc(title)}${subtitle ? ` <span class="aw-note-muted">${esc(subtitle)}</span>` : ''}${badgesHtml ? ` ${badgesHtml}` : ''}</div>`;
+      const defaultTitleHtml = `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)} <span class="aw-note-muted">${esc(title)}</span>${subtitle ? ` <span class="aw-note-muted">${esc(subtitle)}</span>` : ''}${badgesHtml ? ` ${badgesHtml}` : ''}</div>`;
       updateWorkbenchShellHeader(shell, {
         ctx: liveCtx,
         domainId: page.id,
@@ -716,6 +730,7 @@ function createCodexPageRegistry(ctx) {
     }
 
     // 2. Filters
+    syncSearchRowMergeToggle(shell, liveCtx, Boolean(derived && derived.showMergeToggle));
     const fltSpec = resolveSpec(units.filters);
     if (fltSpec === false || fltSpec === null) {
       updateWorkbenchFilterBar(shell, { visible: false });
@@ -1197,9 +1212,10 @@ function createCodexPageRegistry(ctx) {
     lastShell = shell;
     // A shared subview, not a registered domain. Never mount a domain reader behind it.
     if (getActiveSubview() === 'xsm') {
+      syncSearchRowMergeToggle(shell, liveCtx, false);
       updateWorkbenchShellHeader(shell, {
         ctx: liveCtx, sharedActions: true, headKey: 'xsm', onClose: closeModal, onRender: requestRender,
-        titleHtml: '<div class="aw-card-title">阿斯塔利亚 · 世界</div>'
+        titleHtml: `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)}</div>`
       });
       renderXsmInspector(liveCtx, shell);
       return;

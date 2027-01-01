@@ -131,6 +131,7 @@ const versionWorldbookDlcTitle = /^\[DLC\]\[(?:天气|灾厄|气象|现象|物�
 
 // Definition revisions and reference rules are independent of the content release.
 function versionIsReferenceRow(raw, title, expansion) {
+  if (expansion?.metaKind === 'hero' || expansion?.metaKind === 'theme' || expansion?.isDisplayOnly === true) return true;
   if (title.startsWith('[DLC][神秘学]') || expansion?.kind === '神秘学') return true;
   if (/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/u.test(String(raw.content || ''))) return true;
   if (worldbookHasManagedKey(raw)) {

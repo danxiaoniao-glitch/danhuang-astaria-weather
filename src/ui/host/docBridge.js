@@ -434,11 +434,20 @@ function ensureCodexModalHost(host, UI, helpers) {
       UI.codexModal = cm;
     }
     const mountHost = resolveTopLevelMountHost(topDoc);
-    if (mountHost && UI.codexModal.parentElement !== mountHost) mountHost.appendChild(UI.codexModal);
+    let remountedTop = false;
+    if (mountHost && UI.codexModal.parentElement !== mountHost) {
+      mountHost.appendChild(UI.codexModal);
+      remountedTop = true;
+    }
     UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
     const topFontScale = Number.isFinite(Number(UI?.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
     UI.codexModal.style?.setProperty?.('--aw-font-scale', String(topFontScale));
-    syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    if (remountedTop || !UI.codexModal._awHostSyncedOnce) {
+      UI.codexModal._awHostSyncedOnce = true;
+      UI.codexModal._awHostSyncEpoch = (UI.codexModal._awHostSyncEpoch || 0) + 1;
+      UI.codexModal._awAppliedSkinSig = '';
+      syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    }
     if (UI.codexOpen && !UI.codexModal._awThemeSyncBound) {
       // Perf: the theme resync used to be bound unconditionally (and used to include an
       // unfiltered top-window 'message' listener plus a pointerdown rescan). That swept
@@ -450,7 +459,11 @@ function ensureCodexModalHost(host, UI, helpers) {
         const now = Date.now();
         if (now - lastSyncAt < 1000) return;
         lastSyncAt = now;
-        if (UI.codexModal) syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+        if (UI.codexModal) {
+          UI.codexModal._awHostSyncEpoch = (UI.codexModal._awHostSyncEpoch || 0) + 1;
+          UI.codexModal._awAppliedSkinSig = '';
+          syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+        }
       };
       if (topWin && typeof topWin.addEventListener === 'function') {
         topWin.addEventListener('storage', resync);
@@ -483,6 +496,7 @@ function ensureCodexModalHost(host, UI, helpers) {
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
       UI.codexModal = cm;
     }
+    let remountedLocal = false;
     if (UI.codexModal.parentElement !== anchor) {
       if (UI.codexModal.parentElement && Array.isArray(UI.codexModal.parentElement.children)) {
         const sibs = UI.codexModal.parentElement.children;
@@ -490,11 +504,17 @@ function ensureCodexModalHost(host, UI, helpers) {
         if (idx !== -1) sibs.splice(idx, 1);
       }
       anchor.appendChild(UI.codexModal);
+      remountedLocal = true;
     }
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
     const localFontScale = Number.isFinite(Number(UI?.fontScale)) && Number(UI.fontScale) > 0 ? Math.max(0.85, Math.min(1.25, Number(UI.fontScale))) : 1;
     UI.codexModal.style?.setProperty?.('--aw-font-scale', String(localFontScale));
-    syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    if (remountedLocal || !UI.codexModal._awHostSyncedOnce) {
+      UI.codexModal._awHostSyncedOnce = true;
+      UI.codexModal._awHostSyncEpoch = (UI.codexModal._awHostSyncEpoch || 0) + 1;
+      UI.codexModal._awAppliedSkinSig = '';
+      syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    }
     try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
     return UI.codexModal;
   }
@@ -591,9 +611,9 @@ function docBridgeSyncNoShadowsAttr(targetEl, ownerDoc) {
   else if (typeof targetEl.removeAttribute === 'function') targetEl.removeAttribute('data-aw-no-shadows');
 }
 
-function syncThemeVariablesTo(targetEl, sourceDoc, host, page) {
+function syncThemeVariablesTo(targetEl, sourceDoc, host, page, skinSig) {
   if (!targetEl || !targetEl.style || typeof targetEl.style.setProperty !== 'function') return;
-  syncCodexPageTheme(targetEl, page, () => docBridgeSyncHostVariables(targetEl, sourceDoc, host));
+  syncCodexPageTheme(targetEl, page, () => docBridgeSyncHostVariables(targetEl, sourceDoc, host), skinSig);
 }
 
 function docBridgeSyncHostVariables(targetEl, sourceDoc, host) {

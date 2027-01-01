@@ -5031,11 +5031,12 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   ctrlFresh.openCodexForTerm(illustrated.name, 'creature');
   creatureShell.bodyDiv.querySelector('[data-aw-creature-radar-toggle]').onclick();
   const radarHtml = creatureShell.bodyDiv.innerHTML;
+  const radarSvgHtml = (radarHtml.match(/class="aw-radar-svg-wrap"[\s\S]*?<svg[\s\S]*?<\/svg>/) || [''])[0];
   assert.match(radarHtml, /<svg[\s\S]+如何提高遇见概率/);
   assert.match(radarHtml, /data-aw-creature-pool-summary="1">遭遇总概率 \d+% · 随机池数量: \d+/);
   assert.match(radarHtml, /class="aw-radar-formula">P = [^<]+%（遭遇总概率 \d+% · 随机池数量: \d+）<\/div>/);
   assert.doesNotMatch(radarHtml, /总硬币|池内占比/);
-  assert.deepStrictEqual([...radarHtml.matchAll(/<polygon points="([^"]+)"/g)].map(hit => hit[1].split(' ').length), [3, 3, 3, 3, 3, 3]);
+  assert.deepStrictEqual([...radarSvgHtml.matchAll(/<polygon points="([^"]+)"/g)].map(hit => hit[1].split(' ').length), [3, 3, 3, 3, 3, 3]);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['环境安全', '魔力浓度', '气候烈度']);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
   creatureShell.headDiv.querySelector('[data-aw-creature-explore]').onclick({ stopPropagation() {} });

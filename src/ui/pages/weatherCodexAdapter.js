@@ -1,5 +1,10 @@
 const { esc, escStamp, formatEncounterPercent } = require('../host/domUtils');
 const {
+  filterEntriesByActivePack,
+  renderCodexBrandBreadcrumbHtml
+} = require('../units/codexPackSwitcherUnit');
+const { renderCodexTriggerGuideHtml } = require('../units/codexTriggerGuideUnit');
+const {
   readPureChassisGuard,
   isCodexCueActive,
   unlockAndShareCodexEntry,
@@ -178,7 +183,9 @@ function weatherCodexAdapterPageDefinition(ctx) {
     const api = opts.api;
     const snap = UI.snapshot;
     const cat = api?.domains?.getCatalog?.('weather') || opts.getCatalog?.() || null;
-    const entries = Array.isArray(cat?.enabled) ? cat.enabled : [];
+    const rawEntries = Array.isArray(cat?.enabled) ? cat.enabled : [];
+    const packFiltered = filterEntriesByActivePack(rawEntries, 'weather', c);
+    const entries = packFiltered.entries;
     const codex = awLoreCachedDomainCodex(api, 'weather', opts.getCodex?.()) || { unlocked: {} };
     const chatRev = String(snap?.chatId || snap?.sessionKey || snap?.msgId || '');
     if (UI._weatherManualChatRev !== undefined && UI._weatherManualChatRev !== chatRev) {
@@ -234,6 +241,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       c, UI, pageState, opts, api, snap, entries, codex, unlocked, naturalUnlocked, pureChassis, domainEnabled,
       blacklistArr, mutedArr, chasedArr, blacklistSet, mutedSet, chasedSet, curReg, candMap,
       poolPolicy: poolPolicy(c, api), nextTurnCueSig, searchScores, hereOnly, regionInfo,
+      showMergeToggle: packFiltered.showMergeToggle,
       sortMode: resolveCodexDomainSortMode(UI, 'weather', pageState)
     };
     const filteredRaw = entries.filter(entry => {
@@ -630,7 +638,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       firstAtHtml: !isFullPeeked && isUnl ? `<div class="aw-note-muted" style="margin-top:4px">首次收录：${escStamp(unlEntry.firstAt || '本存档')} · ${esc(unlEntry.region || '阿斯塔利亚')}</div>` : '',
       summaryHtml: `<div data-aw-weather-radar-host="1">${radar}</div>${fullBody
         ? `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}${esc(suffix)}</div>`
-        : `<div class="aw-lore-meta"><div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}${esc(suffix)}</span></div></div>`}`,
+        : `<div class="aw-lore-meta"><div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}${esc(suffix)}</span></div></div>`}${renderCodexTriggerGuideHtml({ domain: 'weather', entry: selected, presentation: pres })}`,
       dossierHtml: fullBody
         ? formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, Object.assign({}, selected, { browseAll: Boolean(UI.codexBrowseAll) }))
         : formatLoreFragmentSections(selected.content, selected.name, selected.summary, UI.codexTheme, {
@@ -779,8 +787,8 @@ function weatherCodexAdapterPageDefinition(ctx) {
     },
     units: {
       header: d => ({
-        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled === false ? ' <span class="aw-tag-pill">唤醒已关闭</span>' : ''}</div>`,
+        headKey: `${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}|${d.UI.activePackId || 'world'}|${Boolean(d.UI.codexMergePacks)}`,
+        titleHtml: `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(d.c)} <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled === false ? ' <span class="aw-tag-pill">唤醒已关闭</span>' : ''}</div>`,
         actionsWrapClass: 'aw-creature-fragment-controls',
         closeAriaLabel: '关闭天象图鉴',
         isLocked: () => Boolean(d.UI.codexConfirmDialog),

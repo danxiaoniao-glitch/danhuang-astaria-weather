@@ -511,9 +511,11 @@ test('极简两行筛选栏（3下拉+搜索框）与默认全遮罩/全览下�
   assert.equal(shell.filterBtnsSpan.querySelectorAll('button').length, 0, 'zero chip buttons inside left filter controls row');
   const filterSelects = shell.filterBtnsSpan.querySelectorAll('select');
   assert.equal(filterSelects.length, 3, 'first row strictly contains 3 dropdowns: category + infoTier + sort');
-  assert.equal(shell.filtersDiv.children.length, 2, 'filtersDiv has strictly 2 child rows (selects row + search input row)');
-  assert.equal(shell.filtersDiv.children[0], shell.filterBtnsSpan);
-  assert.equal(shell.filtersDiv.children[1], shell.searchInp);
+  assert.equal(shell.filtersDiv.children.length, 2, 'filtersDiv has strictly 2 child rows (selects row + search row)');
+  assert.ok(shell.filtersDiv.children[0] === shell.filterBtnsSpan, 'first row is filterBtnsSpan');
+  assert.ok(shell.filtersDiv.children[1] === shell.searchRowDiv, 'second row is searchRowDiv');
+  assert.ok(shell.searchRowDiv.children[0] === shell.searchInp, 'searchRowDiv contains searchInp');
+  assert.equal(shell.mergePacksBtn.style.display, 'none', 'mergePacksBtn is hidden when no third-party pack entries exist');
 
   const catSelect = shell.filterBtnsSpan.querySelector('select[data-aw-book-filter="category"]');
   const tierSelect = shell.filterBtnsSpan.querySelector('select[data-aw-book-filter="infoTier"]');

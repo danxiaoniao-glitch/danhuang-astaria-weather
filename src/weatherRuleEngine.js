@@ -46,10 +46,30 @@ function readAstariaRuleBlock(content, protocol, {strict=false}={}) {
     let i=0;
     function parse(indent, parentKey) {
       if(indent>48) throw Error('Too deeply nested');
-      const list=lines[i][1].startsWith('- '), result=list?[]:{};
+      const list=lines[i][1]==='-'||lines[i][1].startsWith('- '), result=list?[]:{};
       while(i<lines.length&&lines[i][0]===indent) {
         const line=lines[i++][1];
-        if(list) { if(!line.startsWith('- '))throw Error('Invalid list');result.push(ruleDataAtom(line.slice(2),parentKey)); }
+        if(list) {
+          if(line==='-') {
+            if(i>=lines.length||lines[i][0]<=indent) throw Error('Invalid list');
+            result.push(parse(lines[i][0],parentKey));
+            continue;
+          }
+          if(!line.startsWith('- ')) throw Error('Invalid list');
+          const restRaw=line.slice(2), rest=restRaw.trim();
+          const kv=!rest.startsWith('[')&&!rest.startsWith('{')&&!rest.startsWith('"')&&!rest.startsWith("'")
+            ? /^([^:\s]+)\s*:(?:[ \t]+(.*))?$/u.exec(rest) : null;
+          if(kv) {
+            const k=ruleDataKey(kv[1]), v=(kv[2]??'').trim(), item={}, keyCol=indent+2+(restRaw.length-restRaw.trimStart().length);
+            item[k]=v?ruleDataAtom(v,k):i<lines.length&&lines[i][0]>keyCol?parse(lines[i][0],k):{};
+            if(i<lines.length&&lines[i][0]>indent) {
+              const tail=parse(lines[i][0]);
+              if(Array.isArray(tail)) throw Error('Invalid map');
+              for(const [tk,tv] of Object.entries(tail)) item[ruleDataKey(tk)]=tv;
+            }
+            result.push(item);
+          } else result.push(ruleDataAtom(rest,parentKey));
+        }
         else { const n=line.indexOf(':');if(n<=0)throw Error('Invalid map'); const k=ruleDataKey(line.slice(0,n).trim()),v=line.slice(n+1).trim();result[k]=v?ruleDataAtom(v,k):i<lines.length&&lines[i][0]>indent?parse(lines[i][0],k):{}; }
       }
       return result;

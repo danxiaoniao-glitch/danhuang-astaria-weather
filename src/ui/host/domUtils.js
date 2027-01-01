@@ -167,6 +167,8 @@ function createInitialUiState(defaultBracket) {
     materialPeekFields: new Set(), materialManualUnlocked: {}, materialManualLights: {}, materialRevokedManual: {},
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
+    activePackId: 'world', codexMergePacks: false, codexPackMenuOpen: false, codexSkinPref: 'follow_pack',
+    disabledWorldPacks: [], collapsedMasterPacks: [],
     wakeQuotaStatusMsg: '', wakeQuotaStatusErr: false,
     modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
     modMemoAutoCollect: false, modCodexFloatingBall: true, codexFloatingExplicit: false, modCodexTavernPortal: false, modCodexInputButton: true,
@@ -294,6 +296,13 @@ function loadUiPrefs(host, UI, helpers) {
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
     if (['journal', 'parchment', 'archive', 'minimal'].includes(o.codexTheme)) UI.codexTheme = o.codexTheme;
+    if (typeof o.codexSkinPref === 'string' && /^(?:follow_pack|native_host|preset:[a-z0-9_-]+|pack:[a-z0-9_-]+)$/i.test(o.codexSkinPref.trim())) {
+      UI.codexSkinPref = o.codexSkinPref.trim();
+    }
+    if (typeof o.codexMergePacks === 'boolean') UI.codexMergePacks = o.codexMergePacks;
+    if (Array.isArray(o.disabledWorldPacks)) {
+      UI.disabledWorldPacks = [...new Set(o.disabledWorldPacks.filter(id => typeof id === 'string' && id.trim() && id.trim() !== 'world'))];
+    }
     if (o.codexSortByDomain && typeof o.codexSortByDomain === 'object') {
       const validSortModes = new Set(['prob_desc', 'name_asc', 'name_desc', 'collected_first', 'source_order']);
       if (!UI.codexSortByDomain || typeof UI.codexSortByDomain !== 'object') UI.codexSortByDomain = {};
@@ -343,8 +352,8 @@ function saveUiPrefs(host, UI) {
     // SharedPrefsStore 与布局共用此键；拖窗、换肤时保留由 store 独立管理的正文与扩展页偏好。
     let disclosure = {};
     try {
-      const { disclosureCardsEnabled, disclosureCardsMax, disabledCustomPages } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
-      disclosure = { disclosureCardsEnabled, disclosureCardsMax, disabledCustomPages };
+      const { disclosureCardsEnabled, disclosureCardsMax, disabledCustomPages, disabledWorldPacks, codexSkinPref } = JSON.parse(st.getItem(PREFS_KEY) || '{}');
+      disclosure = { disclosureCardsEnabled, disclosureCardsMax, disabledCustomPages, disabledWorldPacks, codexSkinPref };
     } catch { /* 损坏的旧布局不阻止写入 */ }
     st.setItem(PREFS_KEY, JSON.stringify({
       ...disclosure,
@@ -354,6 +363,8 @@ function saveUiPrefs(host, UI) {
       subRegWidth: UI.subRegWidth, subRegHeight: UI.subRegHeight,
       settingsWidth: UI.settingsWidth, settingsMaxHeightPct: UI.settingsMaxHeightPct,
       fontScale: UI.fontScale, badgeScale: UI.badgeScale, badgeTheme: UI.badgeTheme, codexTheme: UI.codexTheme,
+      ...(UI.codexSkinPref ? { codexSkinPref: UI.codexSkinPref } : {}),
+      codexMergePacks: Boolean(UI.codexMergePacks),
       codexW: Number.isFinite(UI.codexW) && UI.codexW > 0 ? Math.round(UI.codexW) : null,
       codexH: Number.isFinite(UI.codexH) && UI.codexH > 0 ? Math.round(UI.codexH) : null,
       codexDx: Number.isFinite(UI.codexDx) ? Math.round(UI.codexDx) : 0,

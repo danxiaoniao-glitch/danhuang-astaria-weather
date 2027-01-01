@@ -1,5 +1,9 @@
 const { esc } = require('../host/domUtils');
 const {
+  filterEntriesByActivePack,
+  renderCodexBrandBreadcrumbHtml
+} = require('../units/codexPackSwitcherUnit');
+const {
   readPureChassisGuard,
   resetCodexManualEntry
 } = require('../host/overlayManager');
@@ -50,9 +54,11 @@ function createMaterialCodexPage(ctx) {
     const sortMode = resolveCodexDomainSortMode(UI, 'material', stateBag);
 
     const cat = api && api.domains && api.domains.getCatalog ? api.domains.getCatalog('material') : null;
-    const entries = ((cat && (cat.enabled || cat.all)) || []).filter(entry =>
+    const rawEntries = ((cat && (cat.enabled || cat.all)) || []).filter(entry =>
       entry && entry.role !== 'occultMeta' && entry.role !== 'meta' && entry.subkind !== 'plant' && entry.domain !== 'plant'
     );
+    const packFiltered = filterEntriesByActivePack(rawEntries, 'material', c);
+    const entries = packFiltered.entries;
     const codex = awLoreCachedDomainCodex(api, 'material', null) || {};
     const naturalSeen = new Set([...(codex.seen || []), ...Object.keys(codex.unlocked || {})]);
     const recordOf = entry => creatureResourceRecordState(entry, {
@@ -154,7 +160,7 @@ function createMaterialCodexPage(ctx) {
 
     return {
       c, UI, opts, api, stateBag, sortMode, entries, list, resources, resourceMap,
-      hereOnly, regionInfo,
+      hereOnly, regionInfo, showMergeToggle: packFiltered.showMergeToggle,
       recordOf, isMaterialKnown, q, status, categoryFilter, gradeFilter, categories, grades,
       selected, selectedId, pureChassis, occultEnabled, collectedCount, eligibleMatCount, guaranteedMatCount
     };
@@ -226,10 +232,10 @@ function createMaterialCodexPage(ctx) {
     },
     units: {
       header: (d, stateBag, liveCtx, extraOpts) => ({
-        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.UI.codexTheme || 'journal'}`,
+        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.UI.codexTheme || 'journal'}|${d.UI.activePackId || 'world'}|${Boolean(d.UI.codexMergePacks)}`,
         force: Boolean(extraOpts && extraOpts.domainChanged),
         closeAriaLabel: '关闭材料图鉴',
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
+        titleHtml: `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx || d.c)} <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
         browseToggle: {
           pressed: Boolean(d.stateBag.browseAll),
           dataAttribute: 'data-aw-material-browse="1"',

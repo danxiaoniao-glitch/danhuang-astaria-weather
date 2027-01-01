@@ -1,6 +1,12 @@
 const { esc } = require('../host/domUtils');
-const { codexManifestPresentation } = require('../host/codexPageTheme');
-const { awLoreManifestView, awLoreManifestArticleParts } = require('../units/loreDomainCacheUnit');
+const { codexManifestPresentation, codexManifestWatermarkSrc } = require('../host/codexPageTheme');
+const {
+  awLoreManifestImageUrl,
+  awLoreManifestFieldLocked,
+  awLoreManifestView,
+  awLoreManifestArticleParts
+} = require('../units/loreDomainCacheUnit');
+const { renderCodexTriggerGuideHtml } = require('../units/codexTriggerGuideUnit');
 const {
   recordCodexManualEntry,
   revokeCodexManualEntries
@@ -308,6 +314,8 @@ function createManifestDomainPageFactory(deps) {
       title: initTitle,
       order: Number.isFinite(initMeta.order) ? Math.max(60, Math.min(98, initMeta.order)) : 70,
       ...codexManifestPresentation(initMeta.presentation),
+      ...(codexManifestWatermarkSrc(initMeta.presentation) ? { watermarkSrc: codexManifestWatermarkSrc(initMeta.presentation) } : {}),
+      ...(initMeta.packId ? { packId: initMeta.packId } : {}),
       initialState: () => ({ search: '', selectedId: '', filterValues: {}, collapsedGroups: [], browseAll: false, _ephemeralBrowseAll: true }),
       onOpenTerm(name, st) {
         resetManifestView(st);
@@ -340,10 +348,17 @@ function createManifestDomainPageFactory(deps) {
           const view = d.views.get(it);
           const maskedTitle = `??? · 未知${d.title}`;
           const title = view.named ? it.name : maskedTitle;
-          const titleLocked = d.layout.hideWhenLocked && !view.open;
+          const titleLocked = (d.layout.hideWhenLocked || it.defaultMasked === true) && !view.open;
           const parts = awLoreManifestArticleParts(d.layout, it, view);
-          const canRecord = !view.unlocked && (d.layout.hideWhenLocked || d.layout.fields.some(fd =>
-            fd.visibility === 'locked' && fd.slot !== 'prompt-only' && it.fields?.[fd.key]));
+          const triggerGuideHtml = !d.codexOnly
+            ? renderCodexTriggerGuideHtml({
+                domain: domainId,
+                entry: it,
+                presentation: api?.codex?.getEntryPresentation?.({ domain: domainId, entryId: it.id })
+              })
+            : '';
+          const canRecord = !view.unlocked && (d.layout.hideWhenLocked || it.defaultMasked === true || d.layout.fields.some(fd =>
+            (fd.visibility === 'locked' || (Array.isArray(it.lockedFields) && it.lockedFields.includes(fd.key))) && fd.slot !== 'prompt-only' && it.fields?.[fd.key]));
           const canRevoke = view.manual && !d.picked.has(it.id);
           const hookSpec = canRecord && api?.codex?.manualRecord ? {
             mode: 'explore', title: '收录提示', manualBtnLabel: '手动补录图鉴',
@@ -361,19 +376,32 @@ function createManifestDomainPageFactory(deps) {
             st.peek.entryId = fields.size ? it.id : '';
           };
           return {
-            ...parts, title, maskedTitle, locked: titleLocked, masked: titleLocked,
+            ...parts,
+            html: `${triggerGuideHtml}${parts.html || ''}`,
+            title, maskedTitle, locked: titleLocked, masked: titleLocked,
             titleHtml: titleLocked ? `<button type="button" class="aw-card-title" data-aw-codex-title-mask="1" aria-pressed="${view.named}" aria-label="${view.named ? '盖回名称' : '临时查看名称'}">${esc(title)}</button>` : undefined,
             entry: d.codexOnly || !view.named ? null : it, entryId: it.id, fragments: [], hookSpec,
             ...(d.codexOnly ? { cueBtnHtml: '', maskActionsHtml: '', entryCue: { active: false } } : {}),
             onTitleMask: () => flip('__title__'),
             onFragment: btn => flip(btn.getAttribute('data-aw-codex-fragment')),
-            illustrationSpec: box => ({
-              images: [],
-              onToggleImagePeek: () => {
-                flip(box.getAttribute('data-aw-cd-image'));
-                (liveCtx.requestRender || liveCtx.renderCodexModal)?.(true);
-              }
-            }),
+            illustrationSpec: box => {
+              const peekKey = box?.getAttribute?.('data-aw-cd-image') || '';
+              const fd = d.layout.fields.find(f => f.slot === 'illustration' && (!peekKey || f.peekKey === peekKey));
+              const isLocked = fd ? awLoreManifestFieldLocked(it, fd, view.open) : true;
+              const isPeeked = Boolean(isLocked && fd && view.peek.fields?.has(fd.peekKey));
+              const validImgs = fd && (!isLocked || isPeeked) && Array.isArray(it.imageMap?.[fd.key])
+                ? it.imageMap[fd.key]
+                    .map(item => (item && typeof item === 'object' ? { ...item, url: awLoreManifestImageUrl(item.url) } : null))
+                    .filter(item => item && item.url)
+                : [];
+              return {
+                images: validImgs,
+                onToggleImagePeek: () => {
+                  flip(peekKey);
+                  (liveCtx.requestRender || liveCtx.renderCodexModal)?.(true);
+                }
+              };
+            },
             onManualRecord: () => {
               resetManifestView(st);
               if (canRevoke) revokeCodexManualEntries(null, opts, domainId, it.id);

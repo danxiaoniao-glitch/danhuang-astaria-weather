@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.6-player-d5e72f5a';
+  const ASTARIA_BUILD_TOKEN = '2.2.6-player-02a3ba1f';
 
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
@@ -1235,19 +1235,43 @@ const WORLDBOOK_EXPANSION_KINDS= Object.freeze({
 天象:'天气',天气:'天气',气象:'气象',灾厄:'灾厄',现象:'现象',物候:'物候',
 魔物:'魔物',生物:'魔物',生灵:'魔物',伴生:'魔物',植物:'植物',材料:'材料',神秘学:'神秘学',书籍:'书籍'
 });
+const WORLDBOOK_EXPANSION_META_KINDS= Object.freeze({
+扉页:'hero',
+主题:'theme'
+});
 function parseWorldExpansionTitle(title){
 const text= String(title|| '').trim();
+if (!text.includes('[DLC')&& !text.includes('[世界')) return null;
 const dlc= worldbookDlcTitle(text);
 if (/^\[DLC\]\[(?:天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学|书籍|系统定义|图鉴定义|总集)\]/u.test(dlc)) return null;
-const match= /^\[DLC\]\[(生物|生灵|伴生)\]/u.exec(dlc)|| /\[世界(?:拓展|扩展)[-:：－—]([^\[\]\r\n]+)\]/u.exec(text);
+const dlcBio= /^\[DLC\]\[(生物|生灵|伴生)\]/u.exec(dlc);
+const expTag= !dlcBio&& /\[世界(?:拓展|扩展)[-:：－—]([^\[\]\r\n]+)\]/u.exec(text);
+const match= dlcBio|| expTag;
 if (!match) return null;
-const label= match[1].trim();
+let packLabel= null;
+let label= match[1].trim();
+if (expTag){
+const dashIdx= label.indexOf('-');
+if (dashIdx > 0&& dashIdx < label.length - 1){
+const left= label.slice(0,dashIdx).trim();
+const right= label.slice(dashIdx + 1).trim();
+if (left&& right){
+packLabel= left;
+label= right;
+}
+}
+}
 const tail= match.input.slice(match.index + match[0].length).trim().replace(/^(?:\[[<>!][^\]]*\]\s*)+/u,'');
 const name=(/^\[([^\[\]]+)\]/u.exec(tail)?.[1]|| tail.replace(/\[[<>!][^\]]+\]|\s*[（(][^（）()]*[)）](?=\s*(?:v?\d+(?:\.\d+)+)?$)/giu,'').replace(/\s*v?\d+(?:\.\d+)+$/iu,'')).trim();
 const kind= Object.hasOwn(WORLDBOOK_EXPANSION_KINDS,label)? WORLDBOOK_EXPANSION_KINDS[label]:'';
+const metaKind= Object.hasOwn(WORLDBOOK_EXPANSION_META_KINDS,label)? WORLDBOOK_EXPANSION_META_KINDS[label]:null;
 const domain= !kind? null:/天气|气象|灾厄/.test(kind)? 'weather':/现象|物候/.test(kind)? 'phenology'
 :/魔物|植物/.test(kind)? 'creature':kind=== '书籍'? 'book':'material';
-return{label,kind,domain,name,isPack:label.endsWith('总集'),prefix:match[0]};
+const isPack= label.endsWith('总集');
+const packBaseLabel= isPack? label.slice(0,-2).trim():'';
+const isBuiltinPack= isPack&&(!packBaseLabel|| Object.hasOwn(WORLDBOOK_EXPANSION_KINDS,packBaseLabel));
+const isDisplayOnly= Boolean(packLabel&& !kind&& !metaKind&& !isBuiltinPack);
+return{packLabel,label,kind,metaKind,domain,name,isPack,isDisplayOnly,prefix:match[0]};
 }
 function readWorldbookRowTitle(row){
 const comment= String(row?.comment?? '').trim();
@@ -1271,6 +1295,66 @@ const dlc= worldbookDlcTitle(nm);
 const inner= /^\[DLC\]\[[^\]]+\]\[([^\]]+)\]/u.exec(dlc)?.[1]?.trim();
 return Boolean(inner&& BRIDGE_SLOT_INNER_TITLES.has(inner));
 }
+function worldbookHeroHash(input){
+const str= String(input|| '');
+let h= 0x811c9dc5;
+for (let i= 0;i < str.length;i++){
+let code= str.charCodeAt(i);
+if (code >= 0xd800&& code <= 0xdbff&& i + 1 < str.length){
+const low= str.charCodeAt(i + 1);
+if (low >= 0xdc00&& low <= 0xdfff){
+code=((code - 0xd800) << 10) +(low - 0xdc00) + 0x10000;
+i++;
+}
+}
+if (code < 0x80){
+h ^= code;h= Math.imul(h,0x01000193) >>> 0;
+} else if (code < 0x800){
+h ^= 0xc0|(code >> 6);h= Math.imul(h,0x01000193) >>> 0;
+h ^= 0x80|(code& 0x3f);h= Math.imul(h,0x01000193) >>> 0;
+} else if (code < 0x10000){
+h ^= 0xe0|(code >> 12);h= Math.imul(h,0x01000193) >>> 0;
+h ^= 0x80|((code >> 6)& 0x3f);h= Math.imul(h,0x01000193) >>> 0;
+h ^= 0x80|(code& 0x3f);h= Math.imul(h,0x01000193) >>> 0;
+} else{
+h ^= 0xf0|(code >> 18);h= Math.imul(h,0x01000193) >>> 0;
+h ^= 0x80|((code >> 12)& 0x3f);h= Math.imul(h,0x01000193) >>> 0;
+h ^= 0x80|((code >> 6)& 0x3f);h= Math.imul(h,0x01000193) >>> 0;
+h ^= 0x80|(code& 0x3f);h= Math.imul(h,0x01000193) >>> 0;
+}
+}
+return (h >>> 0).toString(16).padStart(8,'0');
+}
+const DEFAULT_NATIVE_OPENING_STAGES= Object.freeze([
+Object.freeze({
+title:'项目创作者',
+subtitle:'',
+detail:'蛋黄鸟派 · 鼠鼠剧终',
+note:'喜欢《阿斯塔利亚 · 世界》的话，记得去帖子和创意工坊点个心哦',
+cta:'继续'
+}),
+Object.freeze({
+title:'致谢帮助者',
+subtitle:'',
+detail:'宇宙设定支持：fiona\n魔兽系统支持：hkg3\n图鉴立绘提供：大白兔泡芙',
+note:'',
+cta:'步入图鉴'
+})
+]);
+const DEFAULT_GLOBAL_HERO_HASH= worldbookHeroHash(
+'tier=large|stage0:项目创作者||蛋黄鸟派 · 鼠鼠剧终|喜欢《阿斯塔利亚 · 世界》的话，记得去帖子和创意工坊点个心哦|stage1:致谢帮助者||宇宙设定支持：fiona\n魔兽系统支持：hkg3\n图鉴立绘提供：大白兔泡芙|'
+);
+const DEFAULT_NATIVE_OPENING_HERO= Object.freeze({
+domainKey:'opening',
+tier:'large',
+title:'项目创作者',
+subtitle:'',
+detail:'蛋黄鸟派 · 鼠鼠剧终',
+note:'喜欢《阿斯塔利亚 · 世界》的话，记得去帖子和创意工坊点个心哦',
+stages:DEFAULT_NATIVE_OPENING_STAGES,
+hash:DEFAULT_GLOBAL_HERO_HASH,
+isDefaultNative:true
+});
 // ---- poolKernel.js ----
 const BLACKLIST_WEIGHT= 0.04;
 const POOL_BOOST_WEIGHT= 4;
@@ -2680,6 +2764,8 @@ const number=(fallback,min,max,zero= false)=> value=> Number.isFinite(value)
 const normalize={
 modMapView:bool(true),modTextFloat:bool(true),modMemoBook:bool(false),modMemoAutoCollect:bool(false),
 disabledCustomPages:ids=> Object.freeze(Array.isArray(ids)? [...new Set(ids.filter(id=> typeof id=== 'string'&& id.trim()))]:[]),
+disabledWorldPacks:ids=> Object.freeze(Array.isArray(ids)? [...new Set(ids.filter(id=> typeof id=== 'string'&& id.trim()&& id.trim() !== 'world'))]:[]),
+codexSkinPref:val=>(typeof val=== 'string'&& /^(?:follow_pack|native_host|preset:[a-z0-9_-]+|pack:[a-z0-9_-]+)$/i.test(val.trim())? val.trim():'follow_pack'),
 disclosureCardsEnabled:bool(true),disclosureCardsMax:number(2,1,6),
 modCodexEntry:bool(true),textFloatFontSize:number(15,12,22),iconMode:pick(['svg','emoji']),
 codexTheme:pick(['journal','parchment','archive','minimal']),memoWidthPct:number(0,55,98,true),
@@ -2728,7 +2814,7 @@ return Object.freeze(Object.fromEntries([...new Set([...Object.keys(normalize),.
 let last= snapshot();
 function refresh(){
 const next= snapshot();
-const changed= Object.keys(next).filter(name=> name=== 'disabledCustomPages'
+const changed= Object.keys(next).filter(name=>(name=== 'disabledCustomPages'|| name=== 'disabledWorldPacks')
 ? JSON.stringify(next[name]) !== JSON.stringify(last[name]):next[name] !== last[name]);
 last= next;
 if (changed.length) for (const listener of listeners) listener(next,changed);
@@ -6295,6 +6381,7 @@ return false;
 }
 const versionWorldbookDlcTitle= /^\[DLC\]\[(?:天气|灾厄|气象|现象|物候|生物|魔物|植物|材料|书籍|世界)\]\[([^\]]+)\]/;
 function versionIsReferenceRow(raw,title,expansion){
+if (expansion?.metaKind=== 'hero'|| expansion?.metaKind=== 'theme'|| expansion?.isDisplayOnly=== true) return true;
 if (title.startsWith('[DLC][神秘学]')|| expansion?.kind=== '神秘学') return true;
 if (/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/u.test(String(raw.content|| ''))) return true;
 if (worldbookHasManagedKey(raw)){
@@ -8011,10 +8098,30 @@ const lines=body.split(/\r?\n/).filter(l=>l.trim()&&!l.trimStart().startsWith('#
 let i=0;
 function parse(indent,parentKey){
 if(indent>48) throw Error('Too deeply nested');
-const list=lines[i][1].startsWith('- '),result=list?[]:{};
+const list=lines[i][1]==='-'||lines[i][1].startsWith('- '),result=list?[]:{};
 while(i<lines.length&&lines[i][0]===indent){
 const line=lines[i++][1];
-if(list){if(!line.startsWith('- '))throw Error('Invalid list');result.push(ruleDataAtom(line.slice(2),parentKey));}
+if(list){
+if(line==='-'){
+if(i>=lines.length||lines[i][0]<=indent) throw Error('Invalid list');
+result.push(parse(lines[i][0],parentKey));
+continue;
+}
+if(!line.startsWith('- ')) throw Error('Invalid list');
+const restRaw=line.slice(2),rest=restRaw.trim();
+const kv=!rest.startsWith('[')&&!rest.startsWith('{')&&!rest.startsWith('"')&&!rest.startsWith("'")
+? /^([^:\s]+)\s*:(?:[ \t]+(.*))?$/u.exec(rest):null;
+if(kv){
+const k=ruleDataKey(kv[1]),v=(kv[2]??'').trim(),item={},keyCol=indent+2+(restRaw.length-restRaw.trimStart().length);
+item[k]=v?ruleDataAtom(v,k):i<lines.length&&lines[i][0]>keyCol?parse(lines[i][0],k):{};
+if(i<lines.length&&lines[i][0]>indent){
+const tail=parse(lines[i][0]);
+if(Array.isArray(tail)) throw Error('Invalid map');
+for(const [tk,tv] of Object.entries(tail)) item[ruleDataKey(tk)]=tv;
+}
+result.push(item);
+} else result.push(ruleDataAtom(rest,parentKey));
+}
 else{const n=line.indexOf(':');if(n<=0)throw Error('Invalid map');const k=ruleDataKey(line.slice(0,n).trim()),v=line.slice(n+1).trim();result[k]=v?ruleDataAtom(v,k):i<lines.length&&lines[i][0]>indent?parse(lines[i][0],k):{};}
 }
 return result;
@@ -8688,10 +8795,13 @@ return Boolean(fields['天象层级']||fields['气象层级']||fields['现象分
 }}):null;
 if(compiled?.hasErrors)admission=xsmFailClosedAdmission(admission);
 const geoScope= role==='entry'? compiled.geoScope?? poolAdmParseGeo(fields,getEffectiveGeo()):null;
+const rowTitle= readWorldbookRowTitle(raw);
+const expPackLabel= parseWorldExpansionTitle(rowTitle)?.packLabel|| null;
 return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,
-...entryIdentity(subkind=== 'plant'? 'plant':domain,raw,name,w3Id),title:readWorldbookRowTitle(raw)||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
+...entryIdentity(subkind=== 'plant'? 'plant':domain,raw,name,w3Id),title:rowTitle||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
 ecologyFamily:(()=>{const value= String(fields['生态族']|| '').trim();return value&& !['无','暂无'].includes(value)? value:null;})(),
 disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
+...(expPackLabel?{packLabel:expPackLabel}:{}),
 ...(compiled?{xsm:compiled,geoDenied:compiled.geoDenied,diagnostics:compiled.diagnostics}:{}),
 body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
 impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
@@ -9220,6 +9330,7 @@ rule,iconKey:rule.icon,regionIds:geoScope?.restricted? effGeoScopeParents(geoSco
 months:rule.time.months,periods:rule.time.periods,weatherCondition:rule.sky.weatherCondition,
 content:loreScannerStripPrivateDossierFields(body),fields:sceneFields,aliases,travelerNote,travelerNoteLabel,
 sourceWorld:raw.world|| raw._world|| '',
+...((w3Entity?.packLabel|| parseWorldExpansionTitle(title)?.packLabel)?{packLabel:w3Entity?.packLabel|| parseWorldExpansionTitle(title)?.packLabel}:{}),
 ...(!w3Entity&& fields['影响']?{impactText:fields['影响']}:{}),
 ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceUid:w3Entity.sourceUid,sourceWorld:w3Entity.sourceWorld||raw.world||raw._world||'',travelerNote:w3Entity.travelerNote||travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel||travelerNoteLabel,impactText:w3Entity.impactText||''}:{})
 };
@@ -10219,6 +10330,7 @@ classification,
 trophicRole,
 sociality,
 sourceWorld:raw.world|| raw._world|| '',
+...(expansion?.packLabel?{packLabel:expansion.packLabel}:{}),
 lifeLevel,
 lifeLevels,
 encounterBand:classifyCreatureEncounter(fields,lifeLevel,rule),
@@ -11041,13 +11153,15 @@ let admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:
 :isGuaranteedMode? poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},{id:'phenology',hasPoolPrerequisites:()=>true}):null;
 if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
 const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
+const phenoExpPackLabel= parseWorldExpansionTitle(readWorldbookRowTitle(raw))?.packLabel|| null;
+const fallbackSourceWorld= !w3Entity? String(raw._world?? raw.world?? raw.book?? ''):'';
 rememberLoreCompilation(raw,'phenology',w3Entity?.xsm,legacy,natural,authored?.diagnostics);
 return [phenoAttachIdentity({
 ...(admission?{admission,scheduleKind:admission.scheduleKind,...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{}),v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:(guaranteedMode?.uniqueWindowFloors>0?{uniqueWindowFloors:guaranteedMode.uniqueWindowFloors}:{})),id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
 ...(w3Entity|| aliases.length?{aliases}:{}),...(phenologyGroup?{phenologyGroup}:{}),...bannerFields,
 severityLabel,summary:field('景象','现象表现','场景表现'),
 ...(!w3Entity&& field('影响')?{impactText:field('影响')}:{}),
-hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,...readLoreImages(natural.split.narrativeBody),...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote|| field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel||(field('旅人手记')? '旅人手记':''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false},raw,catalogIdentity)];
+hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,...readLoreImages(natural.split.narrativeBody),...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:(fallbackSourceWorld?{sourceWorld:fallbackSourceWorld}:{})),...(phenoExpPackLabel?{packLabel:phenoExpPackLabel}:{}),travelerNote:dossier.travelerNote|| field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel||(field('旅人手记')? '旅人手记':''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false},raw,catalogIdentity)];
 });
 }
 function formatPhenomenonCue(entry,pair){
@@ -13557,7 +13671,9 @@ hammer_pick:'<path d="m14 6 4 4M4 20l9-9M11 4l3-1 6 6-1 3-3-1-4-4-1-3Z"/>',
 resize_se:'<path d="M7 7l10 10M17 11v6h-6"/>',
 resize_sw:'<path d="M17 7L7 17M7 11v6h6"/>',
 resize_ne:'<path d="M7 17L17 7M11 7h6v6"/>',
-move_cross:'<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'
+move_cross:'<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
+chevron_down:'<path d="m6 9 6 6 6-6"/>',
+close_x:'<path d="M18 6 6 18M6 6l12 12"/>'
 };
 const ICON_COLORS={
 sun:'#eab308',
@@ -17966,6 +18082,37 @@ return{...state,seen,records,...(key=== 'seen'?{}:{[key]:records})};
 }
 };
 }
+function authoringCleanPackText(value,maxLen= 80){
+if (typeof value !== 'string') return undefined;
+const clean= value.replace(/[\x00-\x1f\x7f]/g,'').trim();
+return clean? clean.slice(0,maxLen):undefined;
+}
+function authoringCleanPackCoverUrl(value){
+if (typeof value !== 'string'|| !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value.trim())
+|| /[\s\p{Cc}\p{Cf}\\<>"']|%(?:0[\da-f]|1[\da-f]|20|7f)/iu.test(value.trim())) return undefined;
+try{
+const parsed= new URL(value.trim());
+return parsed.hostname&& !parsed.username&& !parsed.password&& parsed.protocol=== 'https:'? parsed.href:undefined;
+} catch{
+return undefined;
+}
+}
+function authoringSanitizePackMeta(m){
+if (!m|| typeof m !== 'object') return{};
+const packId= typeof m.packId=== 'string'&& /^[a-z0-9_-]{1,48}$/i.test(m.packId.trim())
+&& !['__proto__','constructor','prototype'].includes(m.packId.trim())? m.packId.trim():undefined;
+const packLabel= authoringCleanPackText(m.packLabel,48);
+const packSummary= authoringCleanPackText(m.packSummary,160);
+const packAuthor= authoringCleanPackText(m.packAuthor,64);
+const packCover= authoringCleanPackCoverUrl(m.packCover);
+return{
+...(packId?{packId}:{}),
+...(packLabel?{packLabel}:{}),
+...(packSummary?{packSummary}:{}),
+...(packAuthor?{packAuthor}:{}),
+...(packCover?{packCover}:{})
+};
+}
 function authoringManifestSpec(m){
 const enabledSignals= Array.isArray(m.enabledSignals)? [...new Set(m.enabledSignals.filter(id=>typeof id==='string'))]:[...authoringDefaultSignals];
 const dependencies= id=>{
@@ -17978,8 +18125,14 @@ return [];
 };
 const dependsOnDomains= [...new Set(Array.isArray(m.dependsOnDomains)? m.dependsOnDomains.filter(id=>typeof id==='string').map(id=>id==='phenomena'?'phenology':id)
 :enabledSignals.flatMap(dependencies))];
-const{layout,...rest}= m;
-return{...rest,enabledSignals,dependsOnDomains,...(layout&& typeof layout==='object'&& !Array.isArray(layout)?{layout}:{})};
+const{layout,packId,packLabel,packSummary,packAuthor,packCover,...rest}= m;
+return{
+...rest,
+...authoringSanitizePackMeta({packId,packLabel,packSummary,packAuthor,packCover}),
+enabledSignals,
+dependsOnDomains,
+...(layout&& typeof layout==='object'&& !Array.isArray(layout)?{layout}:{})
+};
 }
 function authoringReadCustomRule(content){
 return mergeAstariaRules(readAstariaRuleBlock(content,'rules'),readAstariaRuleBlock(content,'custom-rules'));
@@ -18016,19 +18169,24 @@ function authoringManifestPrefix(prefix){
 if (typeof prefix !== 'string') return null;
 const parts= authoringTitleSegments(prefix,true)?.dlc;
 if (parts&& !parts.some(part=> authoringDefinitionTags.has(part))){
-return{parts,dedicated:!parts.some(part=> authoringReservedTags.has(part)|| authoringWorkshopTags.has(part))};
+return{parts,packLabel:null,dedicated:!parts.some(part=> authoringReservedTags.has(part)|| authoringWorkshopTags.has(part))};
 }
 const expansion= parseWorldExpansionTitle(prefix);
-if (!expansion?.label|| expansion.domain|| expansion.isPack|| expansion.prefix !== prefix) return null;
-return{label:expansion.label,dedicated:!authoringReservedTags.has(expansion.label)&& !authoringWorkshopTags.has(expansion.label)};
+if (!expansion?.label|| expansion.domain|| expansion.metaKind|| expansion.isPack|| expansion.prefix !== prefix) return null;
+return{
+packLabel:expansion.packLabel|| null,
+label:expansion.label,
+dedicated:Boolean(expansion.packLabel)||(!authoringReservedTags.has(expansion.label)&& !authoringWorkshopTags.has(expansion.label))
+};
 }
 function authoringTitleName(title,prefix){
 const tokens= authoringTitleSegments(title);
 if (!prefix|| !tokens|| tokens.parts.some(part=> authoringDefinitionTags.has(part))) return null;
 const expansion= parseWorldExpansionTitle(title);
 if (expansion){
-const label= prefix.label||(prefix.parts.length=== 1&& prefix.parts[0]);
-if (expansion.domain|| expansion.isPack|| expansion.label !== label) return null;
+const label= prefix.label||(prefix.parts?.length=== 1&& prefix.parts[0]);
+if (expansion.domain|| expansion.metaKind|| expansion.isPack|| expansion.label !== label) return null;
+if ((prefix.packLabel|| null) !==(expansion.packLabel|| null)) return null;
 const index= tokens.parts.indexOf(expansion.prefix.slice(1,-1));
 if (index < 0|| tokens.parts.slice(0,index).some(part=> authoringReservedTags.has(part))) return null;
 return expansion.name;
@@ -18076,29 +18234,140 @@ defs.set(m.id,spec);
 }
 return defs;
 }
+const authoringDisplayCommentUnwrapRe= /<%#(?!\s*astaria-(?:domain-manifest|custom-rules|rules|geo-patch|plugin|injection)\b)([\s\S]*?)%>/gu;
+const authoringDisplayPackBlockRe= /^===[ \t]*(\[[^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
+function authoringUnwrapDisplayContent(text){
+return String(text|| '').replace(authoringDisplayCommentUnwrapRe,'$1');
+}
+function authoringExpandVirtualDisplayRows(rows){
+const list= Array.isArray(rows)? rows:Object.values(rows||{});
+const out= [];
+for (const row of list){
+if (!row|| isBridgeEntry(row)) continue;
+if (row._isPackedBlock){
+out.push({...row,content:authoringUnwrapDisplayContent(row.content)});
+continue;
+}
+const unwrapped= authoringUnwrapDisplayContent(row.content);
+const blocks= unwrapped.includes('===')
+? [...unwrapped.matchAll(authoringDisplayPackBlockRe)].filter(b=> parseWorldExpansionTitle(b[1])?.isDisplayOnly)
+:[];
+if (!blocks.length){
+out.push({...row,content:unwrapped});
+continue;
+}
+const containerUid= row.uid?? readWorldbookRowTitle(row);
+for (const [idx,block] of blocks.entries()){
+const comment= block[1];
+const next= blocks[idx + 1]?.index?? unwrapped.length;
+const delimiterEnd= block.index + block[0].length;
+const headerEnd= delimiterEnd +(/^(?:\r\n|\n|\r)/u.exec(unwrapped.slice(delimiterEnd))?.[0].length|| 0);
+const blockBody= unwrapped.slice(headerEnd,next);
+out.push({
+...row,
+comment,
+content:blockBody,
+disable:false,
+enabled:true,
+uid:`${containerUid}::${idx}`,
+_isPackedBlock:true
+});
+}
+}
+return out;
+}
+function authoringExtractDisplayMaskFlags(content,entryName){
+const lines= String(content|| '').split(/\r?\n/);
+const kept= [];
+const lockedFields= [];
+let defaultMasked= false;
+let parentIndent= -1;
+let currentFieldKey= '';
+let currentFieldIndent= -1;
+const truthyRe= /^(?:是|开启|锁定|加锁|true|yes|1)$/iu;
+for (const line of lines){
+const kv= /^([ \t]*)([^:：]+?)\s*[:：]\s*(.*?)\s*$/u.exec(line);
+if (!kv){
+kept.push(line);
+continue;
+}
+const indent= kv[1].replace(/\t/g,'  ').length;
+const key= kv[2].trim();
+const val= kv[3].trim();
+if (entryName&& key=== entryName&& !val&& parentIndent < 0){
+parentIndent= indent;
+kept.push(line);
+continue;
+}
+if (key=== '默认遮罩'){
+const isMaskedVal= truthyRe.test(val);
+if (currentFieldKey&& indent > currentFieldIndent){
+if (isMaskedVal&& !lockedFields.includes(currentFieldKey)) lockedFields.push(currentFieldKey);
+} else if (isMaskedVal){
+defaultMasked= true;
+}
+continue;
+}
+if (currentFieldIndent < 0|| indent <= currentFieldIndent){
+currentFieldKey= key;
+currentFieldIndent= indent;
+}
+kept.push(line);
+}
+return{content:kept.join('\n'),defaultMasked,lockedFields};
+}
 function createManifestDomain(manifest){
 const m=authoringManifestSpec(manifest);
 const prefix= authoringManifestPrefix(m.entryPrefix);
+const isVirtualDisplay= m.isVirtualDisplayPack=== true;
 const parseEntries= rows=>{
 const entries= new Map();
-for (const r of expandWorldbookPackRows(rows)){
-const local=(r._world|| r.world|| r.book|| '')===(m.book|| '');
-if ((!local&& !m.allowCrossBookEntries)|| r.disable|| r.enabled=== false|| isBridgeEntry(r)) continue;
-const titleName= authoringTitleName(readWorldbookRowTitle(r),prefix);
+const candidateRows= isVirtualDisplay? authoringExpandVirtualDisplayRows(rows):expandWorldbookPackRows(rows);
+for (const r of candidateRows){
+const sourceWorld= String(r._world|| r.world|| r.book|| '');
+const local= sourceWorld===(m.book|| '');
+if ((!local&& !m.allowCrossBookEntries)||(!isVirtualDisplay&&(r.disable|| r.enabled=== false))|| isBridgeEntry(r)) continue;
+const rowTitle= readWorldbookRowTitle(r);
+const titleName= authoringTitleName(rowTitle,prefix);
 if (titleName== null) continue;
-const dossier= w3ReadDossier(r);
-const name= dossier.parent|| dossier.fields['真名']|| dossier.fields['名称']|| titleName;
-if (!name|| ['__proto__','constructor','prototype'].includes(name)||(!local&& entries.has(name))) continue;
-const body= stripWorkshopMeta(stripXsmRuleSectionsForProse(r.content|| '',m.id));
+const preDossier= w3ReadDossier(r);
+const name= preDossier.parent|| preDossier.fields['真名']|| preDossier.fields['名称']|| titleName;
+if (!name|| ['__proto__','constructor','prototype'].includes(name)||(!local&& !isVirtualDisplay&& entries.has(name))) continue;
+const maskInfo= isVirtualDisplay
+? authoringExtractDisplayMaskFlags(r.content|| '',name)
+:{content:r.content|| '',defaultMasked:false,lockedFields:[]};
+const sourceContent= maskInfo.content;
+const body= stripWorkshopMeta(stripXsmRuleSectionsForProse(sourceContent,m.id));
 const prose= readLoreDossier(body,m.id,name);
-if (/^(?:停用|禁用|关闭|false|disabled)$/i.test(prose.fields['状态']|| '')) continue;
-const fields= Object.fromEntries(m.fields.map(f=> [f.key,f.slot=== 'illustration'&& CREATURE_IMAGE_FIELDS.includes(f.key)
-? extractImageItems(r.content,[f.key])[0]?.url|| '':prose.fields[f.key]||(f.key=== prose.travelerNoteLabel? prose.travelerNote:'')]));
-const rules= normalizeCustomRule(authoringReadCustomRule(r.content));
+if (/^(?:停用|禁用|关闭|false|disabled)$/i.test(prose.fields['状态']|| preDossier.fields['状态']|| '')) continue;
+const imageMap={};
+const pureProseFallback= isVirtualDisplay&& !prose.travelerNote&& Object.keys(prose.fields).length=== 0
+? String(prose.publicBody|| '').trim()
+:'';
+const fields= Object.fromEntries(m.fields.map(f=>{
+if (f.slot=== 'illustration'){
+const imgs= extractImageItems(sourceContent,[f.key]);
+if (imgs.length) imageMap[f.key]= imgs;
+return [f.key,imgs[0]?.url|| prose.fields[f.key]|| ''];
+}
+return [f.key,prose.fields[f.key]||(f.key=== prose.travelerNoteLabel? prose.travelerNote:'')||(f.key=== '概述'? pureProseFallback:'')];
+}));
+const rules= normalizeCustomRule(authoringReadCustomRule(sourceContent));
 const summary= m.fields.find(f=> f.visibility=== 'public'&& ['quote','section'].includes(f.slot)&& fields[f.key]);
 const admission= poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'});
-entries.set(name,{id:name,name,fields,rules,aliases:loreScannerAliases(r,name,fields),summary:summary? fields[summary.key]:'',
-admission:m.mode=== 'codex_only'?{...admission,channel:'codex_only',poolEligible:false,scheduleKind:'none'}:admission});
+const expPackLabel= parseWorldExpansionTitle(rowTitle)?.packLabel|| null;
+entries.set(name,{
+id:name,name,fields,
+...(Object.keys(imageMap).length?{imageMap}:{}),
+rules,aliases:loreScannerAliases({...r,content:sourceContent},name,fields),
+summary:summary? fields[summary.key]:'',
+...(sourceWorld?{sourceWorld}:{}),
+...(m.packId?{packId:m.packId}:{}),
+...(expPackLabel?{packLabel:expPackLabel}:{}),
+...(maskInfo.defaultMasked?{defaultMasked:true}:{}),
+...(maskInfo.lockedFields.length?{lockedFields:maskInfo.lockedFields}:{}),
+admission:m.mode=== 'codex_only'?{...admission,channel:'codex_only',poolEligible:false,scheduleKind:'none'}:admission
+});
 }
 return [...entries.values()];
 };
@@ -18203,6 +18472,675 @@ return ()=> adapters.get(id)=== adapter&& adapters.delete(id);
 }
 };
 }
+// ---- worldPackConfig.js ----
+const worldPackBlockedKeyRe= /^(?:__proto__|prototype|constructor)$/;
+const worldPackCommentUnwrapRe= /<%#(?!\s*astaria-(?:domain-manifest|custom-rules|rules|geo-patch|plugin|injection)\b)([\s\S]*?)%>/gu;
+const worldPackPackedBlockRe= /^===[ \t]*(\[[^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
+const WORLD_PACK_HERO_DOMAIN_ALIASES= Object.freeze({
+开屏:'opening',序幕:'opening',opening:'opening',
+天象:'weather',天气:'weather',weather:'weather',
+生物:'creature',魔物:'creature',生灵:'creature',creature:'creature',
+植物:'creature:plant',plant:'creature:plant',
+现象:'phenology',物候:'phenology',phenology:'phenology',
+材料:'material',material:'material',
+书籍:'book',book:'book'
+});
+const WORLD_PACK_META_KEY_MAP= Object.freeze({
+包ID:'packId',packId:'packId',
+包名:'packLabel',世界包名:'packLabel',packLabel:'packLabel',
+包简介:'packSummary',简介:'packSummary',packSummary:'packSummary',
+包作者:'packAuthor',作者:'packAuthor',packAuthor:'packAuthor',
+包封面:'packCover',封面:'packCover',packCover:'packCover',
+关联世界书:'relatedBooks',关联书名:'relatedBooks',relatedBooks:'relatedBooks'
+});
+const WORLD_PACK_THEME_KEY_MAP= Object.freeze({
+主题名称:'themeName',themeName:'themeName',
+色调模式:'mode',mode:'mode',colorScheme:'mode',
+主题预设:'preset',预设:'preset',themePreset:'preset',preset:'preset',
+底色:'paper',paper:'paper',
+深底:'inset',inset:'inset',
+书壳色:'jacketSolid',jacketSolid:'jacketSolid',
+书壳暗部:'jacket',jacket:'jacket',
+主墨:'ink',ink:'ink',
+次墨:'muted',muted:'muted',
+强调色:'accent',accent:'accent',
+浅强调色:'accentLight',accentLight:'accentLight',
+选中胶囊底:'activeBg',activeBg:'activeBg',
+选中胶囊字:'activeInk',activeInk:'activeInk',
+分割线:'border',border:'border',
+圆角倍率:'radiusScale',radiusScale:'radiusScale',
+书脊暗影:'spineOpacity',spineOpacity:'spineOpacity',
+底纹图:'watermarkUrl',watermarkUrl:'watermarkUrl'
+});
+const WORLD_PACK_HERO_PROP_MAP= Object.freeze({
+扉页样式:'tier',样式:'tier',style:'tier',tier:'tier',
+标题:'title',主标题:'title',title:'title',
+副标题:'subtitle',眉题:'subtitle',subtitle:'subtitle',eyebrow:'subtitle',
+正文:'detail',导读:'detail',内容:'detail',detail:'detail',
+小字:'note',附注:'note',note:'note',
+亮点:'highlights',highlights:'highlights',
+按钮:'cta',按钮文案:'cta',cta:'cta'
+});
+function worldPackUnwrapText(raw){
+const s= String(raw|| '');
+return s.includes('<%#')? s.replace(worldPackCommentUnwrapRe,'$1'):s;
+}
+function worldPackCleanStr(value,maxLen= 240){
+if (typeof value !== 'string') return '';
+return value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'').trim().slice(0,maxLen);
+}
+function worldPackCleanHttpsUrl(value){
+const s= typeof value=== 'string'? value.trim():'';
+if (!s|| !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(s)
+|| /[\s\p{Cc}\p{Cf}\\<>"']|%(?:0[\da-f]|1[\da-f]|20|7f)/iu.test(s)) return '';
+try{
+const u= new URL(s);
+return u.hostname&& !u.username&& !u.password&& u.protocol=== 'https:'? u.href:'';
+} catch{
+return '';
+}
+}
+function worldPackNormalizeTier(raw,isOpening= false){
+const v= String(raw|| '').trim().toLowerCase();
+if (v=== '大'|| v=== 'large'|| v=== 'lg'|| v=== '全屏') return 'large';
+if (v=== '中'|| v=== 'medium'|| v=== 'md'|| v=== '书笺') return 'medium';
+if (v=== '小'|| v=== 'small'|| v=== 'sm'|| v=== '顶栏') return 'small';
+return isOpening? 'large':'small';
+}
+function worldPackHeroHashPayload(hero){
+if (!hero) return '';
+if (Array.isArray(hero.stages)&& hero.stages.length){
+const parts= hero.stages.map((st,idx)=>
+`stage${idx}:${st.title|| ''}|${st.subtitle|| ''}|${st.detail|| ''}|${st.note|| ''}`);
+return `tier=${hero.tier}|${parts.join('|')}`;
+}
+return `tier=${hero.tier}|${hero.title|| ''}|${hero.subtitle|| ''}|${hero.detail|| ''}|${hero.note|| ''}|${(hero.highlights|| []).join(',')}`;
+}
+function worldPackParseRelatedBooks(raw){
+const s= String(raw|| '').trim();
+if (!s) return [];
+const inner=(s.startsWith('[')&& s.endsWith(']')&& !/^\[(?:DLC|世界)/iu.test(s))
+? s.slice(1,-1)
+:s;
+return inner.split(/[,，、;\n]+/u)
+.map(part=> part.trim().replace(/^(["'])(.*?)\1$/,'$2').trim())
+.filter(Boolean);
+}
+function worldPackIsStageKey(key){
+return /^第[一二三四五六七八九十\d]+[幕章页]$/u.test(key)|| /^stage[_\-\s]*\d+$/iu.test(key);
+}
+function parseWorldPackHeroMap(rawContent){
+const meta= Object.create(null);
+const theme= Object.create(null);
+const heroes= Object.create(null);
+const source= stripWorkshopMeta(worldPackUnwrapText(rawContent));
+if (!source|| source.length > 65536) return{meta,theme,heroes};
+let topIndent= -1;
+let activeHero= null;
+let activeHeroIndent= -1;
+let activeStage= null;
+let activeStageIndent= -1;
+let activeListTarget= null;
+let activeListIndent= -1;
+const unquote= val=> String(val|| '').trim().replace(/^(["'])(.*?)\1$/,'$2').trim();
+for (const rawLine of source.split(/\r?\n/)){
+if (!rawLine.trim()|| /^\s*(?:#|\/\/|```)/.test(rawLine)) continue;
+const indent=(/^[ \t]*/.exec(rawLine)?.[0]|| '').replace(/\t/g,'  ').length;
+const trimmed= rawLine.trim();
+if (activeListTarget&& indent > activeListIndent){
+const item= trimmed.replace(/^[-•*]\s+/,'').trim();
+if (item) activeListTarget.push(unquote(item));
+continue;
+}
+activeListTarget= null;
+if (activeStage&& indent <= activeStageIndent) activeStage= null;
+if (activeHero&& indent <= activeHeroIndent){
+activeHero= null;
+activeStage= null;
+}
+const kv= /^([^:：]+?)\s*[:：]\s*(.*?)\s*$/u.exec(trimmed);
+if (activeStage&& indent > activeStageIndent){
+if (kv){
+const subKey= unquote(kv[1]);
+const mapped= Object.hasOwn(WORLD_PACK_HERO_PROP_MAP,subKey)? WORLD_PACK_HERO_PROP_MAP[subKey]:'';
+if (mapped&& mapped !== 'tier'&& mapped !== 'highlights'){
+const val= unquote(kv[2]);
+if (mapped=== 'detail'){
+if (val) activeStage.bodyLines.push(val);
+} else{
+activeStage[mapped]= val;
+}
+continue;
+}
+}
+activeStage.bodyLines.push(trimmed);
+continue;
+}
+if (activeHero&& indent > activeHeroIndent){
+if (kv){
+const subKey= unquote(kv[1]);
+const val= unquote(kv[2]);
+if (!worldPackBlockedKeyRe.test(subKey)){
+if (worldPackIsStageKey(subKey)){
+const st={key:subKey,title:val,subtitle:'',note:'',cta:'',bodyLines:[]};
+activeHero.rawStages.push(st);
+activeStage= st;
+activeStageIndent= indent;
+continue;
+}
+const mapped= Object.hasOwn(WORLD_PACK_HERO_PROP_MAP,subKey)? WORLD_PACK_HERO_PROP_MAP[subKey]:'';
+if (mapped){
+if (mapped=== 'highlights'){
+if (val){
+activeHero.highlights.push(...val.split(/[,，、|｜]/u).map(s=> s.trim()).filter(Boolean));
+} else{
+activeListTarget= activeHero.highlights;
+activeListIndent= indent;
+}
+} else if (mapped=== 'detail'){
+if (val) activeHero.bodyLines.push(val);
+} else{
+activeHero[mapped]= val;
+}
+continue;
+}
+}
+}
+activeHero.bodyLines.push(trimmed);
+continue;
+}
+if (!kv) continue;
+const key= unquote(kv[1]);
+const val= unquote(kv[2]);
+if (!key|| worldPackBlockedKeyRe.test(key)) continue;
+if (topIndent < 0) topIndent= indent;
+if (Object.hasOwn(WORLD_PACK_META_KEY_MAP,key)){
+const targetKey= WORLD_PACK_META_KEY_MAP[key];
+if (targetKey=== 'relatedBooks'){
+meta.relatedBooks= [...(meta.relatedBooks|| []),...worldPackParseRelatedBooks(val)];
+if (!val){
+activeListTarget= meta.relatedBooks;
+activeListIndent= indent;
+}
+} else{
+meta[targetKey]= val;
+}
+continue;
+}
+if (Object.hasOwn(WORLD_PACK_THEME_KEY_MAP,key)){
+theme[WORLD_PACK_THEME_KEY_MAP[key]]= val;
+continue;
+}
+if (key=== '状态'&& /^(?:停用|禁用|关闭|false|disabled)$/iu.test(val)){
+meta.disabled= true;
+continue;
+}
+const heroKey= Object.hasOwn(WORLD_PACK_HERO_DOMAIN_ALIASES,key)
+? WORLD_PACK_HERO_DOMAIN_ALIASES[key]
+:key;
+const heroNode={
+rawKey:key,
+domainKey:heroKey,
+tier:'',
+title:'',
+subtitle:'',
+note:'',
+cta:'',
+highlights:[],
+bodyLines:val? [val]:[],
+rawStages:[]
+};
+heroes[heroKey]= heroNode;
+activeHero= heroNode;
+activeHeroIndent= indent;
+}
+const normalizedHeroes= Object.create(null);
+for (const [heroKey,hNode] of Object.entries(heroes)){
+const isOpening= heroKey=== 'opening';
+const tier= worldPackNormalizeTier(hNode.tier,isOpening);
+const stages= hNode.rawStages
+.map((st,idx,arr)=>{
+const detail= st.bodyLines.join('\n').trim();
+const title= worldPackCleanStr(st.title,80);
+const subtitle= worldPackCleanStr(st.subtitle,80);
+const note= worldPackCleanStr(st.note,180);
+if (!title&& !detail&& !note) return null;
+return{
+title:title|| worldPackCleanStr(hNode.title,80)|| '',
+subtitle:subtitle|| worldPackCleanStr(hNode.subtitle,80)|| '',
+detail,
+note,
+cta:worldPackCleanStr(st.cta,24)||(idx < arr.length - 1? '继续':'步入图鉴')
+};
+})
+.filter(Boolean);
+const detail= hNode.bodyLines.join('\n').trim();
+const title= worldPackCleanStr(hNode.title,80);
+const subtitle= worldPackCleanStr(hNode.subtitle,80);
+const note= worldPackCleanStr(hNode.note,180);
+const highlights= hNode.highlights.map(s=> worldPackCleanStr(s,80)).filter(Boolean).slice(0,6);
+if (isOpening&& !stages.length&&(title|| subtitle|| detail|| note)){
+stages.push({
+title:title|| subtitle|| '',
+subtitle:title&& subtitle? subtitle:'',
+detail,
+note,
+cta:worldPackCleanStr(hNode.cta,24)|| '步入图鉴'
+});
+}
+if (!stages.length&& !title&& !subtitle&& !detail&& !note) continue;
+const built={
+domainKey:heroKey,
+rawKey:hNode.rawKey,
+tier,
+title:stages[0]?.title|| title,
+subtitle:stages[0]?.subtitle|| subtitle,
+detail:stages[0]?.detail|| detail,
+note:stages[0]?.note|| note,
+highlights,
+...(stages.length?{stages}:{}),
+cta:worldPackCleanStr(hNode.cta,24)||(tier=== 'medium'? '知悉':'继续')
+};
+built.hash= worldbookHeroHash(worldPackHeroHashPayload(built));
+normalizedHeroes[heroKey]= built;
+}
+return{meta,theme,heroes:normalizedHeroes};
+}
+function worldPackValidId(raw){
+const s= typeof raw=== 'string'? raw.trim():'';
+return /^[a-z0-9_-]{1,48}$/i.test(s)&& !worldPackBlockedKeyRe.test(s)? s:'';
+}
+function worldPackSynthesizeDisplayManifest({packId,packLabel,pageLabel,rows,book}){
+const domainId= `custom_pack_${effGeoHash(`${packId}:${pageLabel}`)}`;
+const entryPrefix= `[世界拓展-${packLabel}-${pageLabel}]`;
+const groupKeyRe= /^(?:分类|所属分类|类别|所属大区|大区|阵营|阵营归属|所属势力|阶位|层级|类型)$/u;
+const pillKeyRe= /^(?:子区|所属子区|定位标签|标签|安全等级|声望|地位|驻地|首府)$/u;
+const quoteKeyRe= /^(?:副标题|一句话定位|格言|箴言|引言|题记|摘要|简介)$/u;
+const imageKeyRe= /^(?:图鉴配图|配图|立绘|风景配图|徽记配图|地图配图|插图|封面)$/u;
+const lockedKeyRe= /^(?:暗层|暗面|秘辛|隐藏档案|机密|幕后真相|未公开设定)/u;
+const hookKeyRe= /^(?:入局钩子|剧情钩子|传闻|旅人见闻|线索|互动切口)$/u;
+const discoveredKeys= [];
+const seenKeys= new Set();
+const imageKeys= new Set();
+let sawPureProse= false;
+for (const r of rows){
+const rawText= worldPackUnwrapText(r.content|| '');
+const titleName= parseWorldExpansionTitle(readWorldbookRowTitle(r))?.name|| '';
+const pre= w3ReadDossier({...r,content:rawText});
+const name= pre.parent|| pre.fields['真名']|| pre.fields['名称']|| titleName;
+const body= stripWorkshopMeta(stripXsmRuleSectionsForProse(rawText,domainId));
+const prose= readLoreDossier(body,domainId,name);
+for (const line of rawText.split(/\r?\n/)){
+const m= /^[ \t]*([^:：\[\]\r\n]{1,24}?)\s*[:：]/u.exec(line);
+if (m&& imageKeyRe.test(m[1].trim())&& extractImageItems(rawText,[m[1].trim()]).length){
+const ik= m[1].trim();
+imageKeys.add(ik);
+if (!seenKeys.has(ik)){seenKeys.add(ik);discoveredKeys.push(ik);}
+}
+}
+const proseKeys= Object.keys(prose.fields).filter(k=>
+k&& !worldPackBlockedKeyRe.test(k)&& k !== '默认遮罩'&& k !== '状态'&& k !== '真名'&& k !== '名称'&& k !== '别名');
+if (prose.travelerNoteLabel&& prose.travelerNote&& !proseKeys.includes(prose.travelerNoteLabel)){
+proseKeys.push(prose.travelerNoteLabel);
+}
+for (const k of proseKeys){
+if (!seenKeys.has(k)){
+seenKeys.add(k);
+discoveredKeys.push(k);
+}
+}
+if (!proseKeys.length&& !imageKeys.size&& prose.publicBody&& prose.publicBody.trim()){
+sawPureProse= true;
+}
+}
+if (sawPureProse&& !seenKeys.has('概述')){
+seenKeys.add('概述');
+discoveredKeys.push('概述');
+}
+if (!discoveredKeys.length){
+discoveredKeys.push('概述');
+}
+let groupByField= '';
+let subtitleField= '';
+let pillCount= 0;
+const fields= [];
+for (const key of discoveredKeys.slice(0,16)){
+const isLocked= lockedKeyRe.test(key);
+let slot= 'section';
+let type= 'textarea';
+if (imageKeys.has(key)|| imageKeyRe.test(key)){
+slot= 'illustration';
+type= 'text';
+} else if (!groupByField&& groupKeyRe.test(key)&& !isLocked){
+groupByField= key;
+slot= 'pill';
+type= 'text';
+pillCount++;
+} else if (pillCount < 4&& pillKeyRe.test(key)&& !isLocked){
+slot= 'pill';
+type= 'text';
+pillCount++;
+} else if (!subtitleField&& quoteKeyRe.test(key)&& !isLocked){
+subtitleField= key;
+slot= 'quote';
+type= 'textarea';
+} else if (hookKeyRe.test(key)){
+slot= 'hook';
+type= 'textarea';
+}
+fields.push({
+key,
+label:key,
+type,
+slot,
+visibility:isLocked? 'locked':'public'
+});
+}
+return{
+id:domainId,
+label:pageLabel,
+book:book|| '',
+entryPrefix,
+mode:'codex_only',
+allowCrossBookEntries:true,
+isVirtualDisplayPack:true,
+packId,
+packLabel,
+fields,
+codexView:{
+layoutPreset:'dossier',
+hideWhenLocked:false,
+...(groupByField?{groupByField}:{}),
+...(subtitleField?{subtitleField}:{})
+}
+};
+}
+function worldPackExpandAllRows(rawRows){
+const list= Array.isArray(rawRows)? rawRows:Object.values(rawRows||{});
+const out= [];
+for (const row of list){
+if (!row|| isBridgeEntry(row)) continue;
+const unwrapped= worldPackUnwrapText(row.content|| '');
+const blocks= unwrapped.includes('===')? [...unwrapped.matchAll(worldPackPackedBlockRe)]:[];
+if (!blocks.length){
+out.push({row,title:readWorldbookRowTitle(row),unwrapped,isPacked:false});
+continue;
+}
+out.push({row,title:readWorldbookRowTitle(row),unwrapped,isPacked:false});
+const containerUid= row.uid?? readWorldbookRowTitle(row);
+for (const [idx,block] of blocks.entries()){
+const comment= block[1];
+const next= blocks[idx + 1]?.index?? unwrapped.length;
+const delimiterEnd= block.index + block[0].length;
+const headerEnd= delimiterEnd +(/^(?:\r\n|\n|\r)/u.exec(unwrapped.slice(delimiterEnd))?.[0].length|| 0);
+const blockBody= unwrapped.slice(headerEnd,next);
+const virtualRow={
+...row,
+comment,
+content:blockBody,
+uid:`${containerUid}::${idx}`,
+_isPackedBlock:true
+};
+out.push({row:virtualRow,title:comment,unwrapped:blockBody,isPacked:true});
+}
+}
+return out;
+}
+function readWorldPackRegistry(rawRows= [],explicitManifests= new Map()){
+const expanded= worldPackExpandAllRows(rawRows);
+const allBookNames= new Set();
+const nativeBooks= new Set();
+for (const{row,title} of expanded){
+const book= String(row._world?? row.world?? row.book?? '').trim();
+if (book&& !isStandaloneBridgeBookName(book)) allBookNames.add(book);
+const dlc= worldbookDlcTitle(title);
+if (book&& /^\[DLC\]\[天气\]\[(?:世界天象总览|世界总览)/iu.test(dlc)){
+nativeBooks.add(book);
+}
+}
+const packsById= new Map();
+const packLabelToId= Object.create(null);
+const worldToPackId= Object.create(null);
+const domainToPackId= Object.create(null);
+const themes= [];
+const ensurePack=(id,label,isNative= false)=>{
+const cleanId= isNative|| id=== 'world'? 'world':id;
+let p= packsById.get(cleanId);
+if (!p){
+p={
+id:cleanId,
+label:cleanId=== 'world'? '世界':(worldPackCleanStr(label,48)|| cleanId),
+isNative:cleanId=== 'world',
+summary:'',
+author:'',
+coverUrl:'',
+books:new Set(),
+relatedBooks:new Set(),
+builtinDomains:new Set(),
+customDomainIds:[],
+rawHeroes:Object.create(null),
+theme:null,
+hasExplicitOpening:false
+};
+packsById.set(cleanId,p);
+} else if (label&& !p.isNative&& p.label=== p.id){
+p.label= worldPackCleanStr(label,48)|| p.label;
+}
+if (label&& !worldPackBlockedKeyRe.test(label)){
+packLabelToId[label]= p.id;
+}
+return p;
+};
+const resolvePackIdForLabel=(packLabel,explicitPackId)=>{
+const validExplicit= worldPackValidId(explicitPackId);
+if (validExplicit) return validExplicit;
+if (!packLabel|| packLabel=== '世界') return 'world';
+if (Object.hasOwn(packLabelToId,packLabel)) return packLabelToId[packLabel];
+return `pack_${effGeoHash(packLabel)}`;
+};
+const bindBookToPack=(bookName,packId)=>{
+const b= String(bookName|| '').trim();
+if (!b|| isStandaloneBridgeBookName(b)|| nativeBooks.has(b)|| packId=== 'world') return;
+if (!Object.hasOwn(worldToPackId,b)) worldToPackId[b]= packId;
+const p= packsById.get(packId);
+if (p) p.books.add(b);
+};
+ensurePack('world','世界',true);
+packLabelToId['世界']= 'world';
+for (const nb of nativeBooks) packsById.get('world').books.add(nb);
+for (const{row,title,unwrapped} of expanded){
+const exp= parseWorldExpansionTitle(title);
+if (!exp?.metaKind) continue;
+const parsed= parseWorldPackHeroMap(unwrapped);
+if (parsed.meta.disabled) continue;
+const book= String(row._world?? row.world?? row.book?? '').trim();
+const effectiveLabel= worldPackCleanStr(parsed.meta.packLabel|| exp.packLabel|| '',48);
+const packId= resolvePackIdForLabel(effectiveLabel,parsed.meta.packId);
+const pack= ensurePack(packId,effectiveLabel||(packId=== 'world'? '世界':packId));
+if (parsed.meta.packLabel&& !pack.isNative) pack.label= worldPackCleanStr(parsed.meta.packLabel,48)|| pack.label;
+if (parsed.meta.packSummary) pack.summary= worldPackCleanStr(parsed.meta.packSummary,160);
+if (parsed.meta.packAuthor) pack.author= worldPackCleanStr(parsed.meta.packAuthor,64);
+const cover= worldPackCleanHttpsUrl(parsed.meta.packCover);
+if (cover) pack.coverUrl= cover;
+if (book) bindBookToPack(book,pack.id);
+for (const rel of parsed.meta.relatedBooks|| []){
+pack.relatedBooks.add(rel);
+bindBookToPack(rel,pack.id);
+for (const existingBook of allBookNames){
+if (existingBook=== rel|| existingBook.startsWith(rel)){
+bindBookToPack(existingBook,pack.id);
+}
+}
+}
+if (Object.keys(parsed.theme).length){
+const themeName= worldPackCleanStr(parsed.theme.themeName,48)
+||(pack.isNative? '原生主题':`${pack.label} · 主题`);
+const watermarkUrl= worldPackCleanHttpsUrl(parsed.theme.watermarkUrl);
+const rawTheme={
+...parsed.theme,
+...(watermarkUrl?{watermarkUrl}:{watermarkUrl:undefined}),
+id:`pack:${pack.id}`,
+name:themeName,
+packId:pack.id,
+packLabel:pack.label
+};
+if (!watermarkUrl) delete rawTheme.watermarkUrl;
+rawTheme.hash= effGeoHash(JSON.stringify(rawTheme));
+pack.theme= rawTheme;
+const existingIdx= themes.findIndex(t=> t.id=== rawTheme.id);
+if (existingIdx >= 0) themes[existingIdx]= rawTheme;
+else themes.push(rawTheme);
+}
+if (exp.metaKind=== 'hero'){
+for (const [hKey,hVal] of Object.entries(parsed.heroes)){
+pack.rawHeroes[hKey]= hVal;
+if (hKey=== 'opening') pack.hasExplicitOpening= true;
+}
+}
+}
+const explicitPrefixKeys= new Set();
+for (const spec of explicitManifests.values()){
+const pExp= parseWorldExpansionTitle(spec.entryPrefix|| '');
+if (pExp?.label){
+explicitPrefixKeys.add(`${pExp.packLabel|| ''}::${pExp.label}`);
+}
+}
+const displayGroups= new Map();
+for (const{row,title,isPacked} of expanded){
+const exp= parseWorldExpansionTitle(title);
+if (!exp|| exp.metaKind) continue;
+const book= String(row._world?? row.world?? row.book?? '').trim();
+if (exp.packLabel){
+const packId= resolvePackIdForLabel(exp.packLabel,'');
+const pack= ensurePack(packId,exp.packLabel);
+if (book) bindBookToPack(book,pack.id);
+if (exp.domain){
+pack.builtinDomains.add(exp.domain);
+if (exp.kind=== '植物') pack.builtinDomains.add('plant');
+} else if (exp.isDisplayOnly&& !exp.isPack){
+const prefixKey= `${exp.packLabel}::${exp.label}`;
+const packClaimedByExplicit= [...explicitManifests.values()].some(spec=>{
+const sExp= parseWorldExpansionTitle(spec.entryPrefix|| '');
+if (!sExp|| sExp.label !== exp.label) return false;
+if (sExp.packLabel) return sExp.packLabel=== exp.packLabel;
+return spec.packId=== pack.id|| worldToPackId[spec.book]=== pack.id;
+});
+if (!explicitPrefixKeys.has(prefixKey)&& !packClaimedByExplicit){
+const groupKey= `${pack.id}::${exp.label}`;
+let g= displayGroups.get(groupKey);
+if (!g){
+g={packId:pack.id,packLabel:exp.packLabel,pageLabel:exp.label,book,rows:[]};
+displayGroups.set(groupKey,g);
+}
+g.rows.push(row);
+}
+}
+} else if (!isPacked&& exp.domain&& book&& Object.hasOwn(worldToPackId,book)){
+const pack= packsById.get(worldToPackId[book]);
+if (pack){
+pack.builtinDomains.add(exp.domain);
+if (exp.kind=== '植物') pack.builtinDomains.add('plant');
+}
+}
+}
+for (const{row,title} of expanded){
+const book= String(row._world?? row.world?? row.book?? '').trim();
+if (!book|| !Object.hasOwn(worldToPackId,book)) continue;
+const pack= packsById.get(worldToPackId[book]);
+if (!pack|| pack.isNative) continue;
+const dlc= worldbookDlcTitle(title);
+const m= /^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|生物|生灵|伴生|植物|材料|书籍)\]/u.exec(dlc);
+if (!m) continue;
+const k= m[1];
+if (/天气|气象|灾厄/.test(k)) pack.builtinDomains.add('weather');
+else if (/现象|物候/.test(k)) pack.builtinDomains.add('phenology');
+else if (k=== '植物'){pack.builtinDomains.add('creature');pack.builtinDomains.add('plant');}
+else if (/魔物|生物|生灵|伴生/.test(k)) pack.builtinDomains.add('creature');
+else if (k=== '材料') pack.builtinDomains.add('material');
+else if (k=== '书籍') pack.builtinDomains.add('book');
+}
+for (const spec of explicitManifests.values()){
+const prefixExp= parseWorldExpansionTitle(spec.entryPrefix|| '');
+let packId= 'world';
+let packLabel= '世界';
+if (spec.packId){
+packId= spec.packId;
+packLabel= spec.packLabel|| packsById.get(packId)?.label|| spec.label;
+} else if (spec.packLabel|| prefixExp?.packLabel){
+packLabel= spec.packLabel|| prefixExp.packLabel;
+packId= resolvePackIdForLabel(packLabel,'');
+} else if (spec.book&& Object.hasOwn(worldToPackId,spec.book)){
+packId= worldToPackId[spec.book];
+packLabel= packsById.get(packId)?.label|| packId;
+}
+const pack= ensurePack(packId,packLabel);
+if (spec.packSummary&& !pack.summary) pack.summary= worldPackCleanStr(spec.packSummary,160);
+if (spec.packAuthor&& !pack.author) pack.author= worldPackCleanStr(spec.packAuthor,64);
+if (spec.packCover&& !pack.coverUrl) pack.coverUrl= worldPackCleanHttpsUrl(spec.packCover)|| pack.coverUrl;
+if (spec.book&& pack.id !== 'world') bindBookToPack(spec.book,pack.id);
+if (!pack.customDomainIds.includes(spec.id)) pack.customDomainIds.push(spec.id);
+domainToPackId[spec.id]= pack.id;
+}
+const virtualManifests= [];
+for (const group of displayGroups.values()){
+const vSpec= worldPackSynthesizeDisplayManifest(group);
+if (explicitManifests.has(vSpec.id)) continue;
+virtualManifests.push(vSpec);
+const pack= ensurePack(group.packId,group.packLabel);
+if (!pack.customDomainIds.includes(vSpec.id)) pack.customDomainIds.push(vSpec.id);
+domainToPackId[vSpec.id]= pack.id;
+}
+const allManifestSpecs= new Map([...explicitManifests.entries(),...virtualManifests.map(v=> [v.id,v])]);
+const packList= [];
+for (const pack of packsById.values()){
+const resolvedHeroes= Object.create(null);
+if (pack.isNative&& !pack.rawHeroes.opening){
+resolvedHeroes.opening= DEFAULT_NATIVE_OPENING_HERO;
+}
+for (const [hKey,hVal] of Object.entries(pack.rawHeroes)){
+resolvedHeroes[hKey]= hVal;
+if (!Object.hasOwn(WORLD_PACK_HERO_DOMAIN_ALIASES,hKey)&& hKey !== 'opening'){
+const matchedCustomId= pack.customDomainIds.find(cid=>{
+const spec= allManifestSpecs.get(cid);
+return spec&&(spec.id=== hKey|| spec.label=== hKey);
+});
+if (matchedCustomId&& !resolvedHeroes[matchedCustomId]){
+resolvedHeroes[matchedCustomId]={...hVal,domainKey:matchedCustomId};
+}
+}
+}
+const isThemeOnly= !pack.isNative
+&& pack.builtinDomains.size=== 0
+&& pack.customDomainIds.length=== 0
+&& Object.keys(pack.rawHeroes).length=== 0;
+packList.push({
+id:pack.id,
+label:pack.label,
+isNative:pack.isNative,
+isThemeOnly,
+summary:pack.summary,
+author:pack.author,
+coverUrl:pack.coverUrl,
+books:[...pack.books],
+relatedBooks:[...pack.relatedBooks],
+builtinDomains:[...pack.builtinDomains],
+customDomainIds:[...pack.customDomainIds],
+heroes:resolvedHeroes,
+hasExplicitOpening:pack.hasExplicitOpening,
+theme:pack.theme
+});
+}
+const registry= domainFrozenDto({
+defaultOpeningHero:DEFAULT_NATIVE_OPENING_HERO,
+defaultGlobalHeroHash:DEFAULT_GLOBAL_HERO_HASH,
+packs:packList,
+themes,
+worldToPackId:{...worldToPackId},
+packLabelToId:{...packLabelToId},
+domainToPackId:{...domainToPackId}
+});
+return{registry,virtualManifests};
+}
 // ---- bookCatalog.js ----
 const bookCatalogSubCategories={
 历史地理:['历史编年','地方风物','人物传记'],
@@ -18290,9 +19228,12 @@ return val? `${key}: ${val}`:'';
 })
 .filter(Boolean);
 const illustrations= readLoreImages([...headerImageLines,raw.content|| ''].join('\n'));
+const rowTitle= readWorldbookRowTitle(raw);
+const bookExpPackLabel= parseWorldExpansionTitle(rowTitle)?.packLabel|| null;
 entries.push(rememberLoreAuthorSource({
 ...identity,id,codexId:`book:${JSON.stringify([sourceWorld,id,name])}`,
-domain:'book',subkind:'book',name,title:readWorldbookRowTitle(raw),
+domain:'book',subkind:'book',name,title:rowTitle,
+...(bookExpPackLabel?{packLabel:bookExpPackLabel}:{}),
 aliases:bookCatalogTerms(meta('外号')).filter(alias=> alias !== name),
 relatedTerms:bookCatalogTerms(fields['关联词']),enabled:!disabled,disabled,
 backstory:meta('背后的故事')|| note?.text|| '',
@@ -21634,6 +22575,8 @@ isDomainAvailable:id=> !domains.getDescriptor|| Boolean(domains.getDescriptor(id
 });
 const registrations= new Map(),manifestIds= new Map();
 let manifestCount= 0,removeSummarySlot;
+let worldPacksRegistry= readWorldPackRegistry([],new Map()).registry;
+const getWorldPacks=()=> worldPacksRegistry;
 function clearCreatureProjection({clearCatalog= false}={}){
 Object.assign(STATE.creature,{enabled:false,...(clearCatalog&&{entries:[]}),rows:[],companion:null,
 candidates:[],pickedId:null,revealedId:null,revealedIds:[],encountered:new Set(),unlocked:{},
@@ -21766,7 +22709,13 @@ extensionReadyUnsubscribe=h.AstariaWeather.onReady(()=>{if (isActive?.() !== fal
 if (h.AstariaWeather?.isReady) flushExtensions();
 }
 function syncManifests(raw,options){
-const defs=readDomainManifests(raw,options?.manifestWarnings);
+const explicitDefs=readDomainManifests(raw,options?.manifestWarnings);
+const{registry,virtualManifests}= readWorldPackRegistry(raw,explicitDefs);
+worldPacksRegistry= registry;
+const defs= new Map(explicitDefs);
+for (const vm of virtualManifests){
+if (!defs.has(vm.id)) defs.set(vm.id,vm);
+}
 const remove=[...manifestIds.keys()].filter(id=>!defs.has(id));
 const upsert=[];
 for(const [id,m] of defs){
@@ -21782,7 +22731,7 @@ extensionReadyUnsubscribe?.();
 extensionReadyUnsubscribe= null;
 }
 return{authoring,clearCreatureProjection,registerExtension,unregisterExtension,flushExtensions,
-getExtensionStatus,attachRuntime,releaseExtensions,syncManifests};
+getExtensionStatus,attachRuntime,releaseExtensions,syncManifests,getWorldPacks};
 }
 // ---- turnEnvironmentService.js ----
 function turnApiBiomeLexResolve(value){
@@ -22653,7 +23602,7 @@ function createCodexPresentationService(options,{varsNow,journalFloor,invalidate
 runtimeReads,policyFor,operations,scheduleNearDomainCleanup,resync,triggerNearInspection,
 revokeNearInspection,getPendingNearInspections,isNearInspectionPending,publishApi,
 getBookShopIntent,queueBookShopIntent,clearBookShopIntent,getFloorBookShelf,resolveFloorBookReadItems,
-changeCreatureJournal,memoApi}){
+getWorldPacks,changeCreatureJournal,memoApi}){
 const{domains,chatVars,h,STATE,pools}= options;
 const{getLatestMessageId}= options.readers;
 const CODEX_MANUAL_KEY= 'astaria_codex_manual_v1';
@@ -23004,6 +23953,7 @@ enabled:id=== 'material'
 codex:{
 triggerNearInspection,revokeNearInspection,getPendingNearInspections,isNearInspectionPending,
 getBookShopIntent,queueBookShopIntent,clearBookShopIntent,getFloorBookShelf,resolveFloorBookReadItems,
+getWorldPacks:()=> getWorldPacks? getWorldPacks():domainFrozenDto({packs:[],themes:[],worldToPackId:{},packLabelToId:{},domainToPackId:{}}),
 normalizeCodexRef,
 manualRecord(ref,meta={}){
 const normalized= normalizeCodexRef(ref);
@@ -23941,7 +24891,7 @@ return domainFrozenDto(res);
 }
 const pendingNearDomainCleanup= new Set();
 const{authoring,clearCreatureProjection,registerExtension,unregisterExtension,flushExtensions,
-getExtensionStatus,attachRuntime:attachExtensions,releaseExtensions,syncManifests}= createTurnExtensionService(options,{policyFor,scheduleNearDomainCleanup});
+getExtensionStatus,attachRuntime:attachExtensions,releaseExtensions,syncManifests,getWorldPacks}= createTurnExtensionService(options,{policyFor,scheduleNearDomainCleanup});
 const environment= createTurnEnvironmentService(options,{syncManifests,journalFloor,getChatRevision:()=> chatRevision,enqueueTurn,
 hasInvalidFloor:()=> firstInvalidFloor != null,runSyncLatest,varsNow,
 publishApi:topics=> publishApi(topics),effectiveMaxFloor,getMeteorDays:()=> currentMeteorDays,
@@ -23960,6 +24910,7 @@ queueBookShopIntent:queueBookShopIntentRuntime,
 clearBookShopIntent:clearBookShopIntentRuntime,
 getFloorBookShelf:getFloorBookShelfRuntime,
 resolveFloorBookReadItems:resolveFloorBookReadItemsRuntime,
+getWorldPacks,
 changeCreatureJournal,memoApi});
 const{publicCatalog,disclosureIndex,findDisclosureRow}= presentation;
 function attachRuntime(){
@@ -25990,6 +26941,8 @@ plantPeekFields:new Set(),plantManualUnlocked:{},plantManualLights:{},plantRevok
 materialPeekFields:new Set(),materialManualUnlocked:{},materialManualLights:{},materialRevokedManual:{},
 codexBookPos:{xRatio:null,yRatio:0.72,side:'right',docked:false},
 codexStyleMenuOpen:false,codexTierMenuOpen:false,codexPrefMenuOpen:false,
+activePackId:'world',codexMergePacks:false,codexPackMenuOpen:false,codexSkinPref:'follow_pack',
+disabledWorldPacks:[],collapsedMasterPacks:[],
 wakeQuotaStatusMsg:'',wakeQuotaStatusErr:false,
 modMapView:true,modTextFloat:true,modMemoBook:false,memoExplicit:false,
 modMemoAutoCollect:false,modCodexFloatingBall:true,codexFloatingExplicit:false,modCodexTavernPortal:false,modCodexInputButton:true,
@@ -26116,6 +27069,13 @@ if (Number.isFinite(UI.codexH)&& UI.codexH > maxH) UI.codexH= maxH;
 if (Number.isFinite(o.badgeScale)) UI.badgeScale= Math.max(0.65,Math.min(1.30,Number(o.badgeScale.toFixed(2))));
 if (['serif','scroll','glass','clean'].includes(o.badgeTheme)) UI.badgeTheme= o.badgeTheme;
 if (['journal','parchment','archive','minimal'].includes(o.codexTheme)) UI.codexTheme= o.codexTheme;
+if (typeof o.codexSkinPref=== 'string'&& /^(?:follow_pack|native_host|preset:[a-z0-9_-]+|pack:[a-z0-9_-]+)$/i.test(o.codexSkinPref.trim())){
+UI.codexSkinPref= o.codexSkinPref.trim();
+}
+if (typeof o.codexMergePacks=== 'boolean') UI.codexMergePacks= o.codexMergePacks;
+if (Array.isArray(o.disabledWorldPacks)){
+UI.disabledWorldPacks= [...new Set(o.disabledWorldPacks.filter(id=> typeof id=== 'string'&& id.trim()&& id.trim() !== 'world'))];
+}
 if (o.codexSortByDomain&& typeof o.codexSortByDomain=== 'object'){
 const validSortModes= new Set(['prob_desc','name_asc','name_desc','collected_first','source_order']);
 if (!UI.codexSortByDomain|| typeof UI.codexSortByDomain !== 'object') UI.codexSortByDomain={};
@@ -26163,8 +27123,8 @@ const st= getUiStorage(host);
 if (!st) return;
 let disclosure={};
 try{
-const{disclosureCardsEnabled,disclosureCardsMax,disabledCustomPages}= JSON.parse(st.getItem(PREFS_KEY)|| '{}');
-disclosure={disclosureCardsEnabled,disclosureCardsMax,disabledCustomPages};
+const{disclosureCardsEnabled,disclosureCardsMax,disabledCustomPages,disabledWorldPacks,codexSkinPref}= JSON.parse(st.getItem(PREFS_KEY)|| '{}');
+disclosure={disclosureCardsEnabled,disclosureCardsMax,disabledCustomPages,disabledWorldPacks,codexSkinPref};
 } catch{}
 st.setItem(PREFS_KEY,JSON.stringify({
 ...disclosure,
@@ -26174,6 +27134,8 @@ markerOpacity:UI.markerOpacity,cardWidth:UI.cardWidth,cardMaxHeightPct:UI.cardMa
 subRegWidth:UI.subRegWidth,subRegHeight:UI.subRegHeight,
 settingsWidth:UI.settingsWidth,settingsMaxHeightPct:UI.settingsMaxHeightPct,
 fontScale:UI.fontScale,badgeScale:UI.badgeScale,badgeTheme:UI.badgeTheme,codexTheme:UI.codexTheme,
+...(UI.codexSkinPref?{codexSkinPref:UI.codexSkinPref}:{}),
+codexMergePacks:Boolean(UI.codexMergePacks),
 codexW:Number.isFinite(UI.codexW)&& UI.codexW > 0? Math.round(UI.codexW):null,
 codexH:Number.isFinite(UI.codexH)&& UI.codexH > 0? Math.round(UI.codexH):null,
 codexDx:Number.isFinite(UI.codexDx)? Math.round(UI.codexDx):0,
@@ -26224,14 +27186,44 @@ styleCss:typeof def.styleCss=== 'string'? def.styleCss.trim():''
 };
 }
 const codexManifestPalettes={
-'obsidian-shadow':['dark','#181922','#222432','#f2edf9','#c2bcd3','#e1bb84','#655974'],
-'arcane-slate':['dark','#152434','#1d3044','#eff6ff','#b4c9df','#8ed5e6','#526e82'],
-'warm-folio':['light','#fff8e7','#f5ead2','#31271b','#65533e','#79521f','#c9b287']
+'warm-folio':['light','#fff8e7','#f5ead2','#31271b','#65533e','#79521f','#c9b287','#79521f','#fffaf0','#2d241d','#1f1914'],
+'abyss-crimson':['dark','#130a0d','#1d1015','#f7edf0','#c9aeb6','#e85d75','#e11d4838','#9f1239','#fff5f7','#16090d','#0b0406'],
+'obsidian-shadow':['dark','#181922','#222432','#f2edf9','#c2bcd3','#e1bb84','#655974','#e1bb84','#000','#1c1d28','#11121a'],
+'arcane-slate':['dark','#152434','#1d3044','#eff6ff','#b4c9df','#8ed5e6','#526e82','#1e4e68','#f0f9ff','#162636','#0e1924'],
+'cathedral-ivory':['light','#fbfaf6','#f1ede2','#23201a','#5f5748','#8a6822','#d4c9af','#785819','#fffdf7','#2b261e','#1d1913'],
+'verdant-grimoire':['dark','#111c17','#182720','#ebf5ef','#adc7b8','#7cc49e','#3c5e4d','#1f5c42','#f2fbf6','#13201a','#0b130f'],
+'ash-chronicle':['dark','#1d1f21','#26292c','#f1f3f5','#b8bec4','#d49566','#545a60','#7c3f1d','#fff8f3','#1f2124','#131517']
 };
+const codexPresetAliasMap= Object.freeze({
+默认羊皮:'warm-folio',羊皮书卷:'warm-folio','warm-folio':'warm-folio',
+暗红深渊:'abyss-crimson',绯红深渊:'abyss-crimson','abyss-crimson':'abyss-crimson',
+黑曜暗影:'obsidian-shadow','obsidian-shadow':'obsidian-shadow',
+奥术青灰:'arcane-slate','arcane-slate':'arcane-slate',
+圣堂白金:'cathedral-ivory','cathedral-ivory':'cathedral-ivory',
+森罗秘林:'verdant-grimoire','verdant-grimoire':'verdant-grimoire',
+旧日灰雾:'ash-chronicle','ash-chronicle':'ash-chronicle'
+});
+const CODEX_SKIN_PRESET_LIST= Object.freeze([
+Object.freeze({id:'abyss-crimson',label:'暗红深渊',paper:'#130a0d',accent:'#9f1239'}),
+Object.freeze({id:'obsidian-shadow',label:'黑曜暗影',paper:'#181922',accent:'#e1bb84'}),
+Object.freeze({id:'arcane-slate',label:'奥术青灰',paper:'#152434',accent:'#8ed5e6'}),
+Object.freeze({id:'cathedral-ivory',label:'圣堂白金',paper:'#fbfaf6',accent:'#8a6822'}),
+Object.freeze({id:'verdant-grimoire',label:'森罗秘林',paper:'#111c17',accent:'#7cc49e'}),
+Object.freeze({id:'ash-chronicle',label:'旧日灰雾',paper:'#1d1f21',accent:'#d49566'}),
+Object.freeze({id:'warm-folio',label:'默认羊皮',paper:'#fff8e7',accent:'#79521f'})
+]);
+function codexResolvePresetKey(raw){
+const k= typeof raw=== 'string'? raw.trim():'';
+if (!k) return '';
+if (Object.hasOwn(codexPresetAliasMap,k)) return codexPresetAliasMap[k];
+const lower= k.toLowerCase();
+return Object.hasOwn(codexPresetAliasMap,lower)? codexPresetAliasMap[lower]:'';
+}
 function codexManifestHex(value){
-if (typeof value !== 'string'|| !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return '';
-const hex= value.length < 6? value.slice(1).replace(/./g,ch=> ch + ch):value.slice(1);
-return parseInt(hex.slice(0,6),16)=== 0x8b3a2b? '':value;
+if (typeof value !== 'string'|| !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value.trim())) return '';
+const clean= value.trim();
+const hex= clean.length < 6? clean.slice(1).replace(/./g,ch=> ch + ch):clean.slice(1);
+return parseInt(hex.slice(0,6),16)=== 0x8b3a2b? '':clean;
 }
 function codexManifestLuminance(color){
 const hex= color.length < 6? color.slice(1).replace(/./g,ch=> ch + ch):color.slice(1);
@@ -26241,21 +27233,70 @@ return c <= 0.04045? c / 12.92:((c + 0.055) / 1.055) ** 2.4;
 });
 return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+function codexNormalizeColorScheme(raw){
+const v= typeof raw=== 'string'? raw.trim().toLowerCase():'';
+if (v=== 'light'|| v=== '浅色'|| v=== '亮色') return 'light';
+if (v=== 'dark'|| v=== '深色'|| v=== '暗色') return 'dark';
+return undefined;
+}
+function codexNormalizeRadiusScale(raw){
+const v= typeof raw=== 'string'? raw.trim().toLowerCase():Number.isFinite(raw)? String(raw):'';
+if (v=== '锐利'|| v=== 'sharp'|| v=== '0.5') return '0.5';
+if (v=== '标准'|| v=== 'standard'|| v=== '1') return '1';
+if (v=== '圆润'|| v=== 'round'|| v=== '1.25') return '1.25';
+return '';
+}
+function codexNormalizeSpineOpacity(raw){
+if (raw=== undefined|| raw=== null|| raw=== '') return '';
+const n= Number(raw);
+if (!Number.isFinite(n)) return '';
+return String(Math.max(0,Math.min(0.9,Number(n.toFixed(2)))));
+}
+function codexManifestWatermarkSrc(input){
+const raw= typeof input=== 'string'? input:(input?.watermarkUrl|| input?.底纹图|| '');
+const s= typeof raw=== 'string'? raw.trim():'';
+if (!s|| !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(s)
+|| /[\s\p{Cc}\p{Cf}\\<>"']|%(?:0[\da-f]|1[\da-f]|20|7f)/iu.test(s)) return '';
+try{
+const u= new URL(s);
+return u.hostname&& !u.username&& !u.password&& u.protocol=== 'https:'? u.href:'';
+} catch{
+return '';
+}
+}
+function codexMixHexTowardDark(hexColor,ratio= 0.35){
+const hex= hexColor.length < 6? hexColor.slice(1).replace(/./g,ch=> ch + ch):hexColor.slice(1);
+const parts= [0,2,4].map(i=>{
+const c= parseInt(hex.slice(i,i + 2),16);
+const mixed= Math.max(0,Math.min(255,Math.round(c *(1 - ratio) + 8 * ratio)));
+return mixed.toString(16).padStart(2,'0');
+});
+const candidate= `#${parts.join('')}`;
+return codexManifestHex(candidate)|| '#1a1512';
+}
 function codexManifestPresentation(presentation){
 const p= presentation||{};
 const vars= p.cssVars||{};
 const get=(...keys)=> keys.map(k=> Object.hasOwn(vars,k)&& codexManifestHex(vars[k])).find(Boolean);
-const scheme= ['light','dark'].includes(p.colorScheme)? p.colorScheme:undefined;
-const preset= typeof p.themePreset=== 'string'&& Object.hasOwn(codexManifestPalettes,p.themePreset)
-? codexManifestPalettes[p.themePreset]:null;
-const bg= get('--aw-book-page-bg','--theme-card-bg');
-const ink= get('--aw-book-ink','--theme-text-primary');
-const deep= get('--aw-book-page-deep','--theme-surface-muted');
-const muted= get('--aw-book-muted','--theme-text-secondary');
-const brass= get('--aw-book-brass');
-const light= get('--aw-book-brass-light');
-const line= get('--aw-book-line','--theme-card-border');
-if (!preset&& !scheme&& ![bg,ink,deep,muted,brass,light,line].some(Boolean)) return{};
+const scheme= codexNormalizeColorScheme(p.colorScheme?? p.mode);
+const presetKey= codexResolvePresetKey(p.themePreset?? p.preset);
+const preset= presetKey? codexManifestPalettes[presetKey]:null;
+const bg= codexManifestHex(p.paper)|| get('--aw-book-page-bg','--theme-card-bg');
+const ink= codexManifestHex(p.ink)|| get('--aw-book-ink','--theme-text-primary');
+const deep= codexManifestHex(p.inset)|| get('--aw-book-page-deep','--theme-surface-muted');
+const muted= codexManifestHex(p.muted)|| get('--aw-book-muted','--theme-text-secondary');
+const brass= codexManifestHex(p.accent)|| get('--aw-book-brass');
+const light= codexManifestHex(p.accentLight)|| get('--aw-book-brass-light');
+const rawActiveBg= codexManifestHex(p.activeBg)|| get('--aw-book-active-bg','--theme-primary-bg');
+const rawActiveInk= codexManifestHex(p.activeInk)|| get('--theme-primary-text');
+const rawJacketSolid= codexManifestHex(p.jacketSolid)|| get('--aw-book-jacket-solid');
+const rawJacketLo= codexManifestHex(p.jacket)|| get('--aw-book-jacket');
+const line= codexManifestHex(p.border)|| get('--aw-book-line','--theme-card-border');
+const radiusScale= codexNormalizeRadiusScale(p.radiusScale?? vars['--aw-book-radius-scale']);
+const spineOpacity= codexNormalizeSpineOpacity(p.spineOpacity?? vars['--aw-book-spine-opacity']);
+if (!preset&& !scheme&& ![bg,ink,deep,muted,brass,light,rawActiveBg,rawJacketSolid,line,radiusScale,spineOpacity].some(Boolean)){
+return{};
+}
 const opaque= c=> !!c&&(c.length=== 4|| c.length=== 7||(c.length=== 5? /f$/i:/ff$/i).test(c));
 const contrast=(x,y)=>{
 const a= codexManifestLuminance(x),b= codexManifestLuminance(y);
@@ -26276,14 +27317,29 @@ opaque(c)&& contrast(c,paper) >= 3&& contrast(c,inset) >= 3);
 const secondary= readable(muted,base[4]);
 const accent= readable(brass,base[5]);
 const border= line|| base[6];
+const defaultActiveBg=(preset&& preset[0]=== mode&& preset[7])? preset[7]:accent;
+const activeBg=(opaque(rawActiveBg)&& contrast(rawActiveBg,paper) >= 1.6)
+? rawActiveBg
+:(opaque(defaultActiveBg)&& contrast(defaultActiveBg,paper) >= 1.6? defaultActiveBg:accent);
+const presetActiveInk=(preset&& preset[0]=== mode&& preset[8])? preset[8]:'';
+const activeInk= [rawActiveInk,presetActiveInk].find(c=> opaque(c)&& contrast(activeBg,c) >= 4.5)
+||(contrast(activeBg,'#fff') >= 4.5? '#fff':'#000');
+const jacketHi= opaque(rawJacketSolid)? rawJacketSolid
+:(bg|| deep? codexMixHexTowardDark(inset,mode=== 'dark'? 0.32:0.78):(base[9]|| '#2d241d'));
+const jacketLo= opaque(rawJacketLo)? rawJacketLo:codexMixHexTowardDark(jacketHi,0.38);
 const tokens={
 '--aw-book-page-bg':paper,'--theme-card-bg':paper,
 '--aw-book-page-deep':inset,'--theme-surface-muted':inset,
+'--aw-book-jacket-solid':jacketHi,
+'--aw-book-jacket':`linear-gradient(145deg, ${jacketHi}, ${jacketLo})`,
 '--aw-book-ink':text,'--theme-text-primary':text,
 '--aw-book-muted':secondary,'--theme-text-secondary':secondary,'--theme-text-muted':secondary,
 '--aw-book-line':border,'--theme-card-border':border,
-'--aw-book-brass':accent,'--aw-book-brass-light':light|| accent,
-'--theme-primary-bg':accent,'--theme-primary-text':contrast(accent,'#fff') >= 4.5? '#fff':'#000'
+'--aw-book-brass':accent,'--aw-book-brass-light':(opaque(light)? light:accent),
+'--aw-book-active-bg':activeBg,'--aw-book-active-border':activeBg,
+'--theme-primary-bg':activeBg,'--theme-primary-text':activeInk,
+...(radiusScale?{'--aw-book-radius-scale':radiusScale}:{}),
+...(spineOpacity?{'--aw-book-spine-opacity':spineOpacity}:{})
 };
 return{colorScheme:mode,themeTokens:Object.freeze(tokens)};
 }
@@ -26311,8 +27367,13 @@ mounted.set(page.id,node);
 return{mount,remove};
 }
 const codexPageOverrides= new WeakMap();
-function syncCodexPageTheme(el,page,syncHost){
+function syncCodexPageTheme(el,page,syncHost,skinSig){
 const prev= codexPageOverrides.get(el);
+if (page !== undefined&& skinSig&& el._awAppliedSkinSig=== skinSig){
+const prevActive= prev?.page|| null;
+const nextActive=(page&&(Object.keys(page.themeTokens||{}).length|| page.colorScheme))? page:null;
+if (prevActive=== nextActive) return;
+}
 const active= page=== undefined? prev?.page:page;
 const style= el.style;
 if (prev){
@@ -26323,13 +27384,20 @@ else style.removeProperty?.(key);
 codexPageOverrides.delete(el);
 }
 syncHost();
-if (!active) return;
+if (!active){
+el._awAppliedSkinSig= skinSig|| '';
+return;
+}
 const entries= Object.entries(active.themeTokens||{});
 if (active.colorScheme) entries.push(['color-scheme',active.colorScheme]);
-if (!entries.length) return;
+if (!entries.length){
+el._awAppliedSkinSig= skinSig|| '';
+return;
+}
 const saved= entries.map(([key])=> [key,style.getPropertyValue?.(key),style.getPropertyPriority?.(key)]);
 codexPageOverrides.set(el,{page:active,saved});
 for (const [key,value] of entries) style.setProperty(key,value);
+el._awAppliedSkinSig= skinSig|| '';
 }
 // ---- ui/host/docBridge.js ----
 const AW_THEME_CACHE_KEY= '__astaria_weather_theme_cache__';
@@ -26737,11 +27805,20 @@ cm.setAttribute('data-aw-top-portal','1');
 UI.codexModal= cm;
 }
 const mountHost= resolveTopLevelMountHost(topDoc);
-if (mountHost&& UI.codexModal.parentElement !== mountHost) mountHost.appendChild(UI.codexModal);
+let remountedTop= false;
+if (mountHost&& UI.codexModal.parentElement !== mountHost){
+mountHost.appendChild(UI.codexModal);
+remountedTop= true;
+}
 UI.codexModal.setAttribute?.('data-aw-top-portal','1');
 const topFontScale= Number.isFinite(Number(UI?.fontScale))&& Number(UI.fontScale) > 0? Math.max(0.85,Math.min(1.25,Number(UI.fontScale))):1;
 UI.codexModal.style?.setProperty?.('--aw-font-scale',String(topFontScale));
+if (remountedTop|| !UI.codexModal._awHostSyncedOnce){
+UI.codexModal._awHostSyncedOnce= true;
+UI.codexModal._awHostSyncEpoch=(UI.codexModal._awHostSyncEpoch|| 0) + 1;
+UI.codexModal._awAppliedSkinSig= '';
 syncThemeVariablesTo(UI.codexModal,UI.doc,host);
+}
 if (UI.codexOpen&& !UI.codexModal._awThemeSyncBound){
 const topWin= topDoc.defaultView||(host&&(host.top|| host))|| null;
 let lastSyncAt= 0;
@@ -26749,7 +27826,11 @@ const resync=()=>{
 const now= Date.now();
 if (now - lastSyncAt < 1000) return;
 lastSyncAt= now;
-if (UI.codexModal) syncThemeVariablesTo(UI.codexModal,UI.doc,host);
+if (UI.codexModal){
+UI.codexModal._awHostSyncEpoch=(UI.codexModal._awHostSyncEpoch|| 0) + 1;
+UI.codexModal._awAppliedSkinSig= '';
+syncThemeVariablesTo(UI.codexModal,UI.doc,host);
+}
 };
 if (topWin&& typeof topWin.addEventListener=== 'function'){
 topWin.addEventListener('storage',resync);
@@ -26782,6 +27863,7 @@ cm.id= '__aw_codex_modal__';cm.style.display= 'none';
 ['pointerdown','mousedown','touchstart','wheel','dblclick','click'].forEach(t=> cm.addEventListener(t,ev=> ev.stopPropagation(),false));
 UI.codexModal= cm;
 }
+let remountedLocal= false;
 if (UI.codexModal.parentElement !== anchor){
 if (UI.codexModal.parentElement&& Array.isArray(UI.codexModal.parentElement.children)){
 const sibs= UI.codexModal.parentElement.children;
@@ -26789,11 +27871,17 @@ const idx= sibs.indexOf(UI.codexModal);
 if (idx !== -1) sibs.splice(idx,1);
 }
 anchor.appendChild(UI.codexModal);
+remountedLocal= true;
 }
 UI.codexModal.removeAttribute?.('data-aw-top-portal');
 const localFontScale= Number.isFinite(Number(UI?.fontScale))&& Number(UI.fontScale) > 0? Math.max(0.85,Math.min(1.25,Number(UI.fontScale))):1;
 UI.codexModal.style?.setProperty?.('--aw-font-scale',String(localFontScale));
+if (remountedLocal|| !UI.codexModal._awHostSyncedOnce){
+UI.codexModal._awHostSyncedOnce= true;
+UI.codexModal._awHostSyncEpoch=(UI.codexModal._awHostSyncEpoch|| 0) + 1;
+UI.codexModal._awAppliedSkinSig= '';
 syncThemeVariablesTo(UI.codexModal,UI.doc,host);
+}
 try{UI.codexModal._awReapply?.();} catch (e){}
 return UI.codexModal;
 }
@@ -26882,9 +27970,9 @@ const noShadows= Boolean(ownerDoc&& ownerDoc.body&& ownerDoc.body.classList&& ow
 if (noShadows) targetEl.setAttribute('data-aw-no-shadows','1');
 else if (typeof targetEl.removeAttribute=== 'function') targetEl.removeAttribute('data-aw-no-shadows');
 }
-function syncThemeVariablesTo(targetEl,sourceDoc,host,page){
+function syncThemeVariablesTo(targetEl,sourceDoc,host,page,skinSig){
 if (!targetEl|| !targetEl.style|| typeof targetEl.style.setProperty !== 'function') return;
-syncCodexPageTheme(targetEl,page,()=> docBridgeSyncHostVariables(targetEl,sourceDoc,host));
+syncCodexPageTheme(targetEl,page,()=> docBridgeSyncHostVariables(targetEl,sourceDoc,host),skinSig);
 }
 function docBridgeSyncHostVariables(targetEl,sourceDoc,host){
 const vars= [
@@ -29725,9 +30813,9 @@ transition: all 0.16s ease;
 }
 .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
 .aw-btn--active {
-background: var(--aw-book-brass, #b8924a);
+background: var(--aw-book-active-bg, var(--aw-book-brass, #b8924a));
 color: var(--theme-primary-text, #fffaf0);
-border-color: var(--aw-book-brass, #b8924a);
+border-color: var(--aw-book-active-border, var(--aw-book-brass, #b8924a));
 }
 .aw-btn--mini { padding: 4px 8px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 500; }
 .aw-btn--master {
@@ -29764,9 +30852,9 @@ background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12))
 color: var(--theme-text-primary, #2b2015);
 }
 .aw-chip--on {
-background: var(--aw-book-brass, #b8924a);
+background: var(--aw-book-active-bg, var(--aw-book-brass, #b8924a));
 color: var(--theme-primary-text, #fffaf0);
-border-color: var(--aw-book-brass, #b8924a);
+border-color: var(--aw-book-active-border, var(--aw-book-brass, #b8924a));
 }
 .aw-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .aw-card-title { font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -32140,15 +33228,23 @@ color: var(--theme-text-primary, #2b2015);
 display: flex; flex-direction: column; gap: 8px;
 font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.55;
 }
-@media (max-width: 759px) { ${codexNarrowLayoutCss('#__aw_codex_modal__')} } ${codexNarrowLayoutCss('#__aw_codex_modal__[data-aw-narrow="1"]')} @keyframes awHeroBackdropIn { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 759px) { ${codexNarrowLayoutCss('#__aw_codex_modal__')} } ${codexNarrowLayoutCss('#__aw_codex_modal__[data-aw-narrow="1"]')} @media (prefers-reduced-motion: reduce) {
+#__aw_codex_modal__, .aw-book-spine-line, .aw-book-spread > [data-aw-codex-body="1"] > :is(.aw-codex-list, .aw-codex-reader),
+.aw-book-spread > .aw-codex-filters, .aw-book-drawer-scrim { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; transition-delay: 0ms !important; }
+}`;
+}
+// ---- ui/styles/codexPackHeroStyles.js ----
+function getAwCodexPackHeroCss(){
+return ` @keyframes awHeroBackdropIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes awHeroItemRise { from { opacity: 0; transform: translate3d(0, 10px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
 @keyframes awHeroRuleDraw { from { opacity: 0; transform: scaleX(0.18); } to { opacity: 1; transform: scaleX(1); } }
 @keyframes awHeroStageOut { from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } to { opacity: 0; transform: translate3d(0, -9px, 0) scale(0.985); } }
 @keyframes awHeroStageIn { from { opacity: 0; transform: translate3d(0, 10px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
 @keyframes awHeroCurtainExit { from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } to { opacity: 0; transform: translate3d(0, -6px, 0) scale(1.022); } }
+@keyframes awHeroMediumCardIn { from { opacity: 0; transform: translate3d(0, 6px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
 .aw-codex-hero {
 --aw-hero-line: color-mix(in srgb, var(--theme-card-border, #9c8665) 45%, transparent);
---aw-hero-accent: color-mix(in srgb, var(--theme-card-border, #9c8665) 76%, #bfa36f);
+--aw-hero-accent: color-mix(in srgb, var(--aw-book-brass, #9c8665) 76%, #bfa36f);
 position: absolute; inset: 0; z-index: 1000; display: flex; flex-direction: column;
 align-items: center; justify-content: center; padding: 36px 28px; text-align: center;
 overflow: hidden; border-radius: inherit;
@@ -32166,27 +33262,224 @@ animation: awHeroBackdropIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 .aw-hero-stage--initial .aw-hero-detail { animation: awHeroItemRise 380ms cubic-bezier(0.16, 1, 0.3, 1) 145ms both; }
 .aw-hero-stage--in { animation: awHeroStageIn 300ms cubic-bezier(0.16, 1, 0.3, 1) 35ms both; }
 .aw-hero-stage--out { pointer-events: none; animation: awHeroStageOut 210ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-.aw-hero-eyebrow { font-size: 12px; letter-spacing: 0.34em; padding-left: 0.34em; color: var(--theme-text-muted, #7b6d5a); }
-.aw-hero-title { font-size: 28px; font-weight: 700; letter-spacing: 0.14em; padding-left: 0.14em; color: var(--theme-text-primary, #2f261c); }
+.aw-hero-eyebrow { font-size: calc(12px * var(--aw-font-scale, 1)); letter-spacing: 0.34em; padding-left: 0.34em; color: var(--theme-text-muted, #7b6d5a); }
+.aw-hero-title { font-size: calc(26px * var(--aw-font-scale, 1)); font-weight: 700; letter-spacing: 0.14em; padding-left: 0.14em; color: var(--theme-text-primary, #2f261c); }
 .aw-hero-rule { width: 84px; height: 1px; transform-origin: center; background: linear-gradient(90deg, transparent, var(--aw-hero-accent), transparent); }
-.aw-hero-detail { font-size: 15.5px; line-height: 2.05; color: var(--theme-text-secondary, #564838); }
+.aw-hero-detail { max-height: 52dvh; overflow-y: auto; font-size: calc(15px * var(--aw-font-scale, 1)); line-height: 1.95; color: var(--theme-text-secondary, #564838); }
+.aw-hero-highlights { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 4px; }
 .aw-hero-heart-note { margin-top: 6px; font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.5; letter-spacing: 0.04em; color: var(--theme-text-muted, #7b6d5a); opacity: 0.86; }
-.aw-hero-footer { margin-top: 22px; display: flex; flex-direction: column; align-items: center; gap: 14px; animation: awHeroItemRise 380ms cubic-bezier(0.16, 1, 0.3, 1) 175ms both; }
+.aw-hero-footer { margin-top: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; animation: awHeroItemRise 380ms cubic-bezier(0.16, 1, 0.3, 1) 175ms both; }
 .aw-hero-dots { display: inline-flex; align-items: center; gap: 6px; }
 .aw-hero-dot { width: 6px; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--theme-text-muted, #7b6d5a) 32%, transparent); transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease; }
 .aw-hero-dot.is-active { width: 18px; background: var(--aw-hero-accent); }
-.aw-hero-btn { padding: 9px 28px; border-radius: 999px; cursor: pointer; font-size: 13px; font-weight: 600; letter-spacing: 0.14em; padding-left: calc(28px + 0.14em); border: 1px solid color-mix(in srgb, var(--aw-hero-accent) 68%, transparent); background: color-mix(in srgb, var(--theme-surface-muted, #dccdb2) 62%, var(--theme-card-bg, #f6efe0)); color: var(--theme-text-primary, #2f261c); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08); transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease; }
+.aw-hero-btn { padding: 8px 28px; border-radius: 999px; cursor: pointer; font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 600; letter-spacing: 0.14em; padding-left: calc(28px + 0.14em); border: 1px solid color-mix(in srgb, var(--aw-hero-accent) 68%, transparent); background: color-mix(in srgb, var(--theme-surface-muted, #dccdb2) 62%, var(--theme-card-bg, #f6efe0)); color: var(--theme-text-primary, #2f261c); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08); transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease; }
 .aw-hero-btn:hover { transform: translateY(-1px); border-color: var(--aw-hero-accent); background: color-mix(in srgb, var(--theme-surface-muted, #dccdb2) 82%, var(--theme-card-bg, #f6efe0)); box-shadow: 0 5px 16px rgba(0, 0, 0, 0.12); }
 .aw-hero-btn:active { transform: translateY(0) scale(0.975); transition-duration: 85ms; }
 .aw-hero-btn:focus-visible { outline: 2px solid var(--aw-hero-accent); outline-offset: 2px; }
+.aw-hero-sub-link { background: transparent; border: none; padding: 2px 6px; cursor: pointer; font: inherit; font-size: calc(11px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7b6d5a); text-decoration: underline; text-underline-offset: 3px; opacity: 0.85; }
+.aw-hero-sub-link:hover { color: var(--theme-text-primary, #2f261c); opacity: 1; }
+.aw-codex-hero-medium {
+position: absolute; inset: 0; z-index: 85; display: flex; align-items: center; justify-content: center;
+padding: 16px; background: rgba(18, 13, 8, 0.36);
+animation: awHeroBackdropIn 180ms ease both;
+}
+.aw-hero-medium-card {
+position: relative; width: min(400px, calc(100% - 40px)); max-height: min(68dvh, calc(100% - 28px));
+overflow-y: auto; padding: 18px 22px; text-align: center; box-sizing: border-box;
+border: 3px double var(--aw-book-line, rgba(154, 116, 56, 0.42));
+border-radius: calc(8px * var(--aw-book-radius-scale, 1));
+background: var(--aw-book-page-bg, var(--theme-card-bg, #faf5ea));
+color: var(--aw-book-ink, var(--theme-text-primary, #2b2117));
+box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+display: flex; flex-direction: column; align-items: center; gap: 10px;
+animation: awHeroMediumCardIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.aw-hero-medium-close {
+position: absolute; top: 8px; right: 8px; width: 28px; height: 28px;
+display: inline-flex; align-items: center; justify-content: center;
+background: transparent; border: 1px solid transparent; border-radius: 6px;
+color: var(--aw-book-muted, #6f5d47); cursor: pointer;
+}
+.aw-hero-medium-close:hover {
+border-color: var(--aw-book-line); color: var(--aw-book-ink);
+}
+.aw-hero-medium-crest { color: var(--aw-book-brass, #9a7438); display: inline-flex; align-items: center; justify-content: center; }
+.aw-hero-medium-sub { font-size: calc(11px * var(--aw-font-scale, 1)); letter-spacing: 0.16em; color: var(--aw-book-muted, #6f5d47); }
+.aw-hero-medium-title { font-size: calc(18px * var(--aw-font-scale, 1)); font-weight: 700; letter-spacing: 0.08em; color: var(--aw-book-ink); }
+.aw-hero-medium-body { font-size: calc(13.5px * var(--aw-font-scale, 1)); line-height: 1.75; color: var(--theme-text-secondary, #564838); white-space: pre-line; }
+.aw-codex-hero-small {
+display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+width: 100%; box-sizing: border-box; margin: 0 0 10px; padding: 6px 10px 6px 12px;
+border-left: 2px solid var(--aw-book-brass, #9a7438);
+border-bottom: 1px dashed var(--aw-book-line, rgba(154, 116, 56, 0.34));
+background: color-mix(in srgb, var(--aw-book-page-deep, #f3ead7) 58%, transparent);
+border-radius: 0 calc(4px * var(--aw-book-radius-scale, 1)) calc(4px * var(--aw-book-radius-scale, 1)) 0;
+transition: opacity 160ms ease;
+}
+.aw-hero-small-main {
+display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto;
+font-size: calc(12px * var(--aw-font-scale, 1)); line-height: 1.55; color: var(--theme-text-secondary, #564838);
+}
+.aw-hero-small-icon { color: var(--aw-book-brass, #9a7438); flex-shrink: 0; transform: translateY(2px); }
+.aw-hero-small-title { font-weight: 700; color: var(--aw-book-ink, #2b2117); }
+.aw-hero-small-text { min-width: 0; }
+.aw-hero-small-close {
+flex-shrink: 0; min-width: 28px; height: 26px; padding: 0 6px;
+display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+background: transparent; border: 1px solid transparent; border-radius: 4px;
+font: inherit; font-size: calc(11px * var(--aw-font-scale, 1));
+color: var(--aw-book-muted, #6f5d47); cursor: pointer;
+}
+.aw-hero-small-close:hover {
+border-color: var(--aw-book-line); color: var(--aw-book-ink);
+}
+.aw-pack-breadcrumb {
+display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
+font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700;
+letter-spacing: 0.14em; color: var(--aw-book-muted, #6f5d47);
+}
+.aw-pack-switch-wrap { position: relative; display: inline-flex; align-items: center; letter-spacing: normal; }
+.aw-pack-switch-btn {
+display: inline-flex; align-items: center; gap: 3px;
+padding: 1px 6px; min-height: 20px; box-sizing: border-box;
+border-radius: calc(4px * var(--aw-book-radius-scale, 1));
+border: 1px solid color-mix(in srgb, var(--aw-book-line, rgba(154, 116, 56, 0.34)) 68%, transparent);
+background: transparent;
+color: var(--aw-book-muted, #6f5d47);
+font: inherit; font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700;
+letter-spacing: 0.1em; line-height: 1.25; cursor: pointer;
+transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.aw-pack-switch-btn:hover,
+.aw-pack-switch-btn[aria-expanded="true"] {
+background: color-mix(in srgb, var(--aw-book-brass, #9a7438) 10%, transparent);
+border-color: color-mix(in srgb, var(--aw-book-brass, #9a7438) 44%, var(--aw-book-line));
+color: var(--aw-book-ink, #2b2117);
+}
+.aw-pack-switch-dot {
+width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
+background: var(--aw-book-brass, #9a7438);
+}
+.aw-pack-popover {
+position: absolute; top: calc(100% + 6px); left: 0; z-index: 120;
+min-width: 224px; max-width: min(300px, 84vw); padding: 6px;
+border: 1px solid var(--aw-book-line, rgba(154, 116, 56, 0.42));
+border-radius: calc(8px * var(--aw-book-radius-scale, 1));
+background: var(--aw-book-page-bg, #faf5ea);
+color: var(--aw-book-ink, #2b2117);
+box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24);
+display: flex; flex-direction: column; gap: 4px;
+}
+.aw-pack-option {
+display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box;
+padding: 7px 9px; text-align: left; cursor: pointer;
+border: 1px solid transparent;
+border-radius: calc(6px * var(--aw-book-radius-scale, 1));
+background: transparent; color: var(--aw-book-ink, #2b2117); font: inherit;
+transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.aw-pack-option:hover {
+background: color-mix(in srgb, var(--aw-book-page-deep, #f3ead7) 85%, transparent);
+border-color: color-mix(in srgb, var(--aw-book-line) 70%, transparent);
+}
+.aw-pack-option.is-active {
+background: color-mix(in srgb, var(--aw-book-active-bg, var(--aw-book-brass)) 13%, var(--aw-book-page-deep));
+border-color: color-mix(in srgb, var(--aw-book-active-bg, var(--aw-book-brass)) 48%, var(--aw-book-line));
+}
+.aw-pack-option-thumb {
+width: 28px; height: 28px; border-radius: 4px; object-fit: cover; flex-shrink: 0;
+border: 1px solid var(--aw-book-line);
+}
+.aw-pack-option-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.aw-pack-option-title {
+display: flex; align-items: center; justify-content: space-between; gap: 6px;
+font-size: calc(12px * var(--aw-font-scale, 1)); font-weight: 700; line-height: 1.3;
+}
+.aw-pack-option-sub {
+font-size: calc(10.5px * var(--aw-font-scale, 1)); color: var(--aw-book-muted, #6f5d47);
+line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.aw-codex-search-row {
+display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; flex: 0 0 auto;
+}
+#__aw_codex_modal__ .aw-codex-search-row > .aw-codex-search,
+.aw-codex-search-row > .aw-codex-search {
+flex: 1 1 auto; height: 26px; min-width: 0; width: auto;
+}
+.aw-cx-merge-pill {
+flex: 0 0 auto; white-space: nowrap; height: 26px; box-sizing: border-box;
+display: inline-flex; align-items: center; justify-content: center; padding: 0 9px;
+}
+.aw-book-watermark {
+position: absolute; right: 14px; bottom: 14px; z-index: 0;
+max-width: min(220px, 42%); max-height: min(220px, 42%);
+object-fit: contain; opacity: 0.06; pointer-events: none; user-select: none;
+contain: paint;
+}
+.aw-trigger-guide-details {
+margin: 6px 0 8px; padding: 5px 8px;
+border-radius: calc(6px * var(--aw-book-radius-scale, 1));
+border: 1px solid color-mix(in srgb, var(--aw-book-line) 55%, transparent);
+background: color-mix(in srgb, var(--aw-book-page-deep) 52%, transparent);
+font-size: calc(11.5px * var(--aw-font-scale, 1)); line-height: 1.55;
+}
+.aw-trigger-guide-details > summary {
+cursor: pointer; user-select: none; list-style: none;
+display: flex; align-items: center; justify-content: space-between; gap: 6px;
+font-weight: 600; color: var(--theme-text-secondary, #5c4935);
+}
+.aw-trigger-guide-details > summary::-webkit-details-marker { display: none; }
+.aw-trigger-guide-summary-left { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.aw-trigger-guide-status {
+font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 600;
+color: var(--aw-book-brass, #9a7438);
+}
+.aw-trigger-guide-body {
+margin-top: 6px; padding: 4px 0 2px 9px;
+border-left: 2px solid var(--aw-book-brass, #9a7438);
+display: flex; flex-direction: column; gap: 4px;
+color: var(--theme-text-secondary, #564838);
+}
+.aw-trigger-guide-line strong { color: var(--aw-book-ink, #2b2117); font-weight: 700; }
+.aw-skin-swatch-dot {
+display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+margin-right: 4px; vertical-align: middle; box-sizing: border-box;
+border: 1px solid rgba(128, 128, 128, 0.45);
+}
+.aw-master-pack-group {
+border: 1px solid color-mix(in srgb, var(--aw-book-line) 65%, transparent);
+border-radius: calc(6px * var(--aw-book-radius-scale, 1));
+padding: 6px 8px; margin-bottom: 6px;
+background: color-mix(in srgb, var(--aw-book-page-deep) 45%, transparent);
+}
+.aw-master-pack-head {
+display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.aw-master-pack-tabs {
+margin-top: 6px; padding-top: 6px;
+border-top: 1px dashed color-mix(in srgb, var(--aw-book-line) 48%, transparent);
+display: flex; flex-direction: column; gap: 4px;
+}
+#__aw_codex_modal__ .aw-codex-card,
+#__aw_codex_modal__ .aw-input,
+#__aw_codex_modal__ .aw-select {
+border-radius: calc(6px * var(--aw-book-radius-scale, 1));
+}
+@media (max-width: 759px) {
+.aw-codex-hero { padding: 24px 18px; }
+.aw-hero-medium-card { width: calc(100% - 28px); max-height: 68dvh; padding: 16px 16px; }
+}
+#__aw_codex_modal__[data-aw-narrow="1"] .aw-codex-hero { padding: 24px 18px; }
+#__aw_codex_modal__[data-aw-narrow="1"] .aw-hero-medium-card { width: calc(100% - 28px); max-height: 68dvh; padding: 16px 16px; }
 @media (prefers-reduced-motion: reduce) {
-#__aw_codex_modal__, .aw-book-spine-line, .aw-book-spread > [data-aw-codex-body="1"] > :is(.aw-codex-list, .aw-codex-reader),
-.aw-book-spread > .aw-codex-filters, .aw-book-drawer-scrim { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; transition-delay: 0ms !important; }
 .aw-codex-hero, .aw-codex-hero--exit, .aw-hero-stage--initial .aw-hero-eyebrow,
 .aw-hero-stage--initial .aw-hero-title, .aw-hero-stage--initial .aw-hero-rule,
 .aw-hero-stage--initial .aw-hero-detail, .aw-hero-stage--in, .aw-hero-stage--out,
-.aw-hero-footer, .aw-hero-dot, .aw-hero-btn { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
-}`;
+.aw-hero-footer, .aw-hero-dot, .aw-hero-btn,
+.aw-codex-hero-medium, .aw-hero-medium-card, .aw-codex-hero-small {
+animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important;
+}
+} `;
 }
 // ---- ui/styles/masterFrequencyStyles.js ----
 function getAwMasterFrequencyCss(){
@@ -32862,6 +34155,7 @@ return [
 getAwBaseAndCommonCss(),
 getAwMapHudCss(),
 getAwCodexCss(),
+getAwCodexPackHeroCss(),
 getXsmInspectorCss(),
 getAwMasterFrequencyCss(),
 getAwTextFloatCss(),
@@ -33287,129 +34581,627 @@ codexModal.style.setProperty('--aw-codex-transform','none');
 function applyCodexViewportPosition(codexModal,UI,sizeOverride){
 return applyCodexModalTransform(codexModal,UI,sizeOverride);
 }
-// ---- ui/units/splitShellUnit.js ----
-function codexHeroSeen(ctx,codexModal){
-if (ctx?.UI?.codexHeroSeen) return true;
+// ---- ui/units/codexPackSwitcherUnit.js ----
+const CODEX_PACK_VISITED_KEY= 'aw_codex_pack_visited_v1';
+const CODEX_PACK_BUILTIN_FIVE= new Set(['weather','creature','phenology','material','book']);
+function codexPackReadVisitedMap(ctx){
+try{
+const st= getUiStorage(ctx?.host,ctx?.UI?.doc?.defaultView);
+const raw= st&& st.getItem(CODEX_PACK_VISITED_KEY);
+const parsed= raw? JSON.parse(raw):null;
+return parsed&& typeof parsed=== 'object'&& !Array.isArray(parsed)? parsed:{};
+} catch{
+return{};
+}
+}
+function codexPackMarkVisited(ctx,packId){
+if (!packId|| packId=== 'world') return;
+try{
+const st= getUiStorage(ctx?.host,ctx?.UI?.doc?.defaultView);
+if (!st) return;
+const cur= codexPackReadVisitedMap(ctx);
+if (cur[packId]=== 1) return;
+cur[packId]= 1;
+st.setItem(CODEX_PACK_VISITED_KEY,JSON.stringify(cur));
+} catch{}
+}
+function getWorldPackRegistry(ctx){
+const reg= ctx?.opts?.api?.codex?.getWorldPacks?.();
+if (reg&& Array.isArray(reg.packs)&& reg.packs.length) return reg;
+return{
+packs:[{
+id:'world',
+label:'世界',
+isNative:true,
+isThemeOnly:false,
+summary:'',
+author:'',
+coverUrl:'',
+books:[],
+builtinDomains:[],
+customDomainIds:[],
+heroes:{},
+hasExplicitOpening:false,
+theme:null
+}],
+themes:[],
+worldToPackId:{},
+packLabelToId:{世界:'world'},
+domainToPackId:{}
+};
+}
+function codexPackDisabledSet(ctx){
+const storeDisabled= ctx?.opts?.api?.store?.getPrefs?.()?.disabledWorldPacks;
+const list= Array.isArray(storeDisabled)
+? storeDisabled
+:(Array.isArray(ctx?.UI?.disabledWorldPacks)? ctx.UI.disabledWorldPacks:[]);
+return new Set(list.filter(id=> typeof id=== 'string'&& id !== 'world'));
+}
+function getNavigableWorldPacks(ctx,regOverride){
+const reg= regOverride|| getWorldPackRegistry(ctx);
+const disabled= codexPackDisabledSet(ctx);
+const packs= reg.packs.filter(p=> p&& !p.isThemeOnly&&(p.isNative|| !disabled.has(p.id)));
+if (!packs.length){
+return reg.packs.filter(p=> p?.isNative);
+}
+if (ctx?.UI&& !packs.some(p=> p.id=== ctx.UI.activePackId)){
+ctx.UI.activePackId= 'world';
+}
+return packs;
+}
+function resolveEntryPackId(entry,reg){
+if (!entry|| typeof entry !== 'object') return 'world';
+if (typeof entry.packId=== 'string'&& entry.packId.trim()) return entry.packId.trim();
+if (typeof entry.packLabel=== 'string'&& entry.packLabel.trim()){
+const lbl= entry.packLabel.trim();
+if (lbl=== '世界') return 'world';
+if (reg?.packLabelToId&& Object.hasOwn(reg.packLabelToId,lbl)) return reg.packLabelToId[lbl];
+}
+const sw= String(entry.sourceWorld|| entry.fallbackSourceWorld|| '').trim();
+if (sw&& reg?.worldToPackId&& Object.hasOwn(reg.worldToPackId,sw)){
+return reg.worldToPackId[sw];
+}
+return 'world';
+}
+function filterEntriesByActivePack(entries,_domainId,ctx){
+const list= Array.isArray(entries)? entries:[];
+const reg= getWorldPackRegistry(ctx);
+const navPacks= getNavigableWorldPacks(ctx,reg);
+const disabled= codexPackDisabledSet(ctx);
+const activePackId=(ctx?.UI?.activePackId&& navPacks.some(p=> p.id=== ctx.UI.activePackId))
+? ctx.UI.activePackId
+:'world';
+let hasThirdPartyEntries= false;
+for (const item of list){
+const pid= resolveEntryPackId(item,reg);
+if (pid !== 'world'&& !disabled.has(pid)){
+hasThirdPartyEntries= true;
+break;
+}
+}
+if (navPacks.length <= 1&& !hasThirdPartyEntries){
+return{entries:list,hasThirdPartyEntries:false,showMergeToggle:false,activePackId:'world'};
+}
+if (activePackId=== 'world'){
+const mergeOn= Boolean(ctx?.UI?.codexMergePacks);
+const filtered= mergeOn
+? list.filter(item=> !disabled.has(resolveEntryPackId(item,reg)))
+:list.filter(item=> resolveEntryPackId(item,reg)=== 'world');
+return{
+entries:filtered,
+hasThirdPartyEntries,
+showMergeToggle:hasThirdPartyEntries,
+activePackId
+};
+}
+const filtered= list.filter(item=> resolveEntryPackId(item,reg)=== activePackId);
+return{
+entries:filtered,
+hasThirdPartyEntries,
+showMergeToggle:false,
+activePackId
+};
+}
+function filterVisiblePagesForActivePack(pages,ctx){
+const list= Array.isArray(pages)? pages:[];
+const reg= getWorldPackRegistry(ctx);
+const navPacks= getNavigableWorldPacks(ctx,reg);
+if (navPacks.length <= 1) return list;
+const activePack= navPacks.find(p=> p.id===(ctx?.UI?.activePackId|| 'world'))|| navPacks[0];
+return list.filter(page=>{
+if (!page) return false;
+if (page.id=== 'master') return true;
+if (CODEX_PACK_BUILTIN_FIVE.has(page.id)){
+if (activePack.isNative) return true;
+if (activePack.builtinDomains?.includes(page.id)) return true;
+if (page.id=== 'creature'&& activePack.builtinDomains?.includes('plant')) return true;
+return false;
+}
+const ownerPack=(reg.domainToPackId&& Object.hasOwn(reg.domainToPackId,page.id))
+? reg.domainToPackId[page.id]
+:(page.packId|| 'world');
+return ownerPack=== activePack.id;
+});
+}
+function renderCodexBrandBreadcrumbHtml(ctx){
+const reg= getWorldPackRegistry(ctx);
+const navPacks= getNavigableWorldPacks(ctx,reg);
+if (navPacks.length <= 1){
+return '阿斯塔利亚 · 世界';
+}
+const UI= ctx?.UI||{};
+const activePack= navPacks.find(p=> p.id===(UI.activePackId|| 'world'))|| navPacks[0];
+const visited= codexPackReadVisitedMap(ctx);
+const hasNewPack= navPacks.some(p=> !p.isNative&& !visited[p.id]);
+const open= Boolean(UI.codexPackMenuOpen);
+const optionsHtml= open
+? `<div class="aw-pack-popover" role="listbox" data-aw-pack-popover="1" aria-label="选择世界包">${navPacks.map(p=>{
+const isCurrent= p.id=== activePack.id;
+const isUnvisited= !p.isNative&& !visited[p.id];
+const sub= p.summary||(p.isNative? '原版大陆主世界图鉴':(p.author? `作者：${p.author}`:'世界拓展图鉴包'));
+const thumb= p.coverUrl
+? `<img class="aw-pack-option-thumb" src="${esc(p.coverUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">`
+:'';
+return `<button type="button" role="option" aria-selected="${isCurrent? 'true':'false'}" class="aw-pack-option${isCurrent? ' is-active':''}" data-aw-pack-pick="${esc(p.id)}">${thumb}<span class="aw-pack-option-body"><span class="aw-pack-option-title"><span>${esc(p.label)}</span>${isCurrent? '<span class="aw-tag-pill">当前</span>':(isUnvisited? '<span class="aw-pack-switch-dot" aria-hidden="true"></span>':'')}</span><span class="aw-pack-option-sub">${esc(sub)}</span></span></button>`;
+}).join('')}</div>`
+:'';
+return `<span class="aw-pack-breadcrumb"><span>阿斯塔利亚 ·</span><span class="aw-pack-switch-wrap"><button type="button" class="aw-pack-switch-btn" data-aw-pack-switch-btn="1" aria-haspopup="listbox" aria-expanded="${open? 'true':'false'}" aria-label="切换世界包（当前：${esc(activePack.label)}）"><span>${esc(activePack.label)}</span>${hasNewPack? '<span class="aw-pack-switch-dot" aria-hidden="true"></span>':''}${renderUiIcon('chevron_down',11)}</button>${optionsHtml}</span></span>`;
+}
+function resolvePackForTerm(termName,preferredDomain,ctx){
+const clean= String(termName|| '').trim();
+if (!clean) return null;
+const reg= getWorldPackRegistry(ctx);
+const navPacks= getNavigableWorldPacks(ctx,reg);
+if (navPacks.length <= 1) return null;
+const api= ctx?.opts?.api;
+if (!api?.domains?.getCatalog) return null;
+const customIds= Object.keys(reg.domainToPackId||{});
+const order= [];
+if (preferredDomain) order.push(preferredDomain=== 'plant'? 'material':preferredDomain);
+for (const d of ['weather','creature','phenology','material','book',...customIds]){
+if (!order.includes(d)) order.push(d);
+}
+for (const domId of order){
+const cat= api.domains.getCatalog(domId);
+const list= Array.isArray(cat?.all)? cat.all:(Array.isArray(cat?.books)? cat.books:[]);
+const hit= list.find(e=> e&&(e.name=== clean|| e.id=== clean|| e.codexId=== clean
+||(Array.isArray(e.aliases)&& e.aliases.includes(clean))));
+if (!hit) continue;
+const targetDom= domId=== 'material'&& hit.subkind=== 'plant'? 'creature':domId;
+const packId= CODEX_PACK_BUILTIN_FIVE.has(domId)
+? resolveEntryPackId(hit,reg)
+:(reg.domainToPackId?.[domId]|| 'world');
+if (navPacks.some(p=> p.id=== packId)){
+return{packId,domainId:targetDom};
+}
+}
+return null;
+}
+function switchActiveWorldPack(ctx,nextPackId,opts={}){
+const UI= ctx?.UI;
+if (!UI) return false;
+const reg= getWorldPackRegistry(ctx);
+const navPacks= getNavigableWorldPacks(ctx,reg);
+const target= navPacks.find(p=> p.id=== nextPackId)|| navPacks[0];
+if (!target) return false;
+const changed= UI.activePackId !== target.id;
+UI.activePackId= target.id;
+UI.codexPackMenuOpen= false;
+codexPackMarkVisited(ctx,target.id);
+if (opts.fromTopSwitcher&& !target.isNative){
+UI._pendingPackSwitchOpening= target.id;
+}
+const vis= ctx?.pageRegistry?.getVisiblePages?.(ctx)|| [];
+if (vis.length&&(!vis.some(p=> p.id=== UI.codexDomain)||(changed&& UI.codexDomain=== 'master'))){
+const firstContent= vis.find(p=> p.id !== 'master')|| vis[0];
+if (firstContent&& firstContent.id !== UI.codexDomain){
+UI.codexDomain= firstContent.id;
+ctx?.pageRegistry?.clearSubviews?.();
+}
+}
+ctx?.savePrefs?.();
+if (opts.render !== false) ctx?.renderCodexModal?.(true);
+return changed;
+}
+function syncSearchRowMergeToggle(shell,ctx,showMergeToggle){
+const btn= shell?.mergePacksBtn;
+if (!btn) return;
+if (!showMergeToggle){
+if (btn.style.display !== 'none') btn.style.display= 'none';
+return;
+}
+if (btn.style.display=== 'none') btn.style.display= '';
+const on= Boolean(ctx?.UI?.codexMergePacks);
+const nextCls= `aw-chip aw-cx-merge-pill${on? ' aw-chip--on':''}`;
+if (btn.className !== nextCls) btn.className= nextCls;
+btn.setAttribute('aria-pressed',on? 'true':'false');
+}
+const codexSkinPresentationCache= new Map();
+function codexCachedPresentation(key,rawSpec){
+if (!rawSpec) return null;
+if (codexSkinPresentationCache.has(key)) return codexSkinPresentationCache.get(key);
+const built= codexManifestPresentation(rawSpec);
+const valid= built&&(built.colorScheme|| Object.keys(built.themeTokens||{}).length)? built:null;
+if (codexSkinPresentationCache.size > 48) codexSkinPresentationCache.clear();
+codexSkinPresentationCache.set(key,valid);
+return valid;
+}
+function resolveActiveCodexSkin(ctx,activePage){
+const UI= ctx?.UI||{};
+const reg= getWorldPackRegistry(ctx);
+const pref= String(UI.codexSkinPref|| 'follow_pack').trim();
+if (pref=== 'native_host'){
+return{presentation:null,watermarkSrc:'',skinKey:'native_host',skinHash:'native'};
+}
+if (pref.startsWith('preset:')){
+const presetId= pref.slice('preset:'.length);
+const presentation= codexCachedPresentation(`preset:${presetId}`,{themePreset:presetId});
+if (presentation){
+return{presentation,watermarkSrc:'',skinKey:pref,skinHash:presetId};
+}
+}
+if (pref.startsWith('pack:')){
+const packId= pref.slice('pack:'.length);
+const foundTheme= reg.themes?.find(t=> t.id=== pref|| t.packId=== packId)
+|| reg.packs?.find(p=> p.id=== packId)?.theme;
+if (foundTheme){
+const cacheKey= `pack:${packId}:${foundTheme.hash|| ''}`;
+const presentation= codexCachedPresentation(cacheKey,foundTheme);
+return{
+presentation,
+watermarkSrc:codexManifestWatermarkSrc(foundTheme),
+skinKey:pref,
+skinHash:foundTheme.hash|| packId
+};
+}
+}
+if (activePage&&(activePage.colorScheme|| Object.keys(activePage.themeTokens||{}).length)){
+return{
+presentation:activePage,
+watermarkSrc:codexManifestWatermarkSrc(activePage),
+skinKey:`page:${activePage.id}`,
+skinHash:JSON.stringify([activePage.colorScheme|| '',activePage.themeTokens||{}])
+};
+}
+const activePackId= UI.activePackId|| 'world';
+const activePack= reg.packs?.find(p=> p.id=== activePackId);
+if (activePack?.theme){
+const cacheKey= `follow:${activePack.id}:${activePack.theme.hash|| ''}`;
+const presentation= codexCachedPresentation(cacheKey,activePack.theme);
+if (presentation){
+return{
+presentation,
+watermarkSrc:codexManifestWatermarkSrc(activePack.theme),
+skinKey:`follow:${activePack.id}`,
+skinHash:activePack.theme.hash|| activePack.id
+};
+}
+}
+return{presentation:null,watermarkSrc:'',skinKey:'host_default',skinHash:'host'};
+}
+function listAvailableCodexSkinChoices(ctx){
+const reg= getWorldPackRegistry(ctx);
+const choices= [
+{id:'follow_pack',label:'跟随世界包',kind:'mode'},
+{id:'native_host',label:'原生默认',kind:'mode'}
+];
+for (const t of reg.themes|| []){
+if (!t?.id) continue;
+const p= codexCachedPresentation(`preview:${t.id}:${t.hash|| ''}`,t);
+choices.push({
+id:t.id,
+label:t.name|| `${t.packLabel|| t.packId} · 主题`,
+kind:'pack',
+paper:p?.themeTokens?.['--aw-book-page-bg']|| '',
+accent:p?.themeTokens?.['--aw-book-active-bg']|| p?.themeTokens?.['--aw-book-brass']|| ''
+});
+}
+for (const preset of CODEX_SKIN_PRESET_LIST){
+choices.push({
+id:`preset:${preset.id}`,
+label:preset.label,
+kind:'preset',
+paper:preset.paper,
+accent:preset.accent
+});
+}
+return choices;
+}
+function renderMasterSkinRowHtml(ctx){
+const curSkinPref= ctx?.UI?.codexSkinPref|| 'follow_pack';
+const chips= listAvailableCodexSkinChoices(ctx).map(ch=>{
+const swatch= ch.paper&& ch.accent
+? `<span class="aw-skin-swatch-dot" style="background:linear-gradient(135deg, ${esc(ch.paper)} 50%, ${esc(ch.accent)} 50%)"></span>`
+:'';
+return `<button type="button" class="aw-chip ${curSkinPref=== ch.id? 'aw-chip--on':''}" data-aw-master-skin="${esc(ch.id)}" aria-pressed="${curSkinPref=== ch.id? 'true':'false'}">${swatch}${esc(ch.label)}</button>`;
+}).join('');
+return `<div class="aw-chip-row" style="margin-bottom:6px" data-aw-master-skin-row="1"><span class="aw-mod-name">主题美化包</span>${chips}</div>`;
+}
+function renderMasterWorldPacksHtml(ctx,customPages,disabledPages){
+const reg= getWorldPackRegistry(ctx);
+const disabledPacks= codexPackDisabledSet(ctx);
+const contentPacks=(reg.packs|| []).filter(p=> p&& !p.isThemeOnly);
+const pagesList= Array.isArray(customPages)? customPages:[];
+if (contentPacks.length <= 1){
+if (!pagesList.length) return '';
+const buttons= pagesList.map(page=>{
+const on= !disabledPages.has(page.id);
+return `<button type="button" class="aw-chip ${on? 'aw-chip--on':''}" data-aw-custom-page="${esc(page.id)}" aria-pressed="${on}">${esc(page.label|| page.title|| page.id)}</button>`;
+}).join(' ');
+return `<div class="aw-mod-row"><span class="aw-mod-name">附属扩展页签</span><span>${buttons}</span></div>`;
+}
+const activePackId= ctx?.UI?.activePackId|| 'world';
+const pagesByPack= new Map();
+for (const page of pagesList){
+const pid=(reg.domainToPackId&& Object.hasOwn(reg.domainToPackId,page.id))
+? reg.domainToPackId[page.id]
+:(page.packId|| 'world');
+if (!pagesByPack.has(pid)) pagesByPack.set(pid,[]);
+pagesByPack.get(pid).push(page);
+}
+const sortedPacks= [...contentPacks].sort((a,b)=>{
+const aCur= a.id=== activePackId? 0:1;
+const bCur= b.id=== activePackId? 0:1;
+if (aCur !== bCur) return aCur - bCur;
+if (a.isNative !== b.isNative) return a.isNative? -1:1;
+return 0;
+});
+const groupsHtml= sortedPacks.map(p=>{
+const isCurrent= p.id=== activePackId;
+const packOn= p.isNative|| !disabledPacks.has(p.id);
+const packPages= pagesByPack.get(p.id)|| [];
+const metaDesc= p.summary||(p.isNative? '内置五域主图鉴与通用附属页':'第三方世界拓展图鉴');
+const enterBtn= !isCurrent&& packOn
+? `<button type="button" class="aw-chip" data-aw-pack-enter="${esc(p.id)}">切入</button>`
+:'';
+const toggleBtn= !p.isNative
+? `<button type="button" class="aw-mod-toggle ${packOn? 'aw-mod-toggle--on':''}" data-aw-world-pack-toggle="${esc(p.id)}">${packOn? '入口开启':'入口隐藏'}</button>`
+:'';
+const tabsHtml= packPages.length
+? `<div class="aw-master-pack-tabs"><span class="aw-chip-row"><span class="aw-note-muted">附属页签：</span>${packPages.map(page=>{
+const on= !disabledPages.has(page.id);
+return `<button type="button" class="aw-chip ${on? 'aw-chip--on':''}" data-aw-custom-page="${esc(page.id)}" aria-pressed="${on}">${esc(page.label|| page.title|| page.id)}</button>`;
+}).join(' ')}</span></div>`
+:'';
+return `<div class="aw-master-pack-group" data-aw-master-pack="${esc(p.id)}"><div class="aw-master-pack-head"><span class="aw-mod-info"><span class="aw-mod-name">${esc(p.label)}${isCurrent? ' <span class="aw-tag-pill">当前包</span>':''}</span><span class="aw-mod-desc">${esc(metaDesc)}</span></span><span class="aw-chip-row">${enterBtn}${toggleBtn}</span></div>${tabsHtml}</div>`;
+}).join('');
+return `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:6px" data-aw-master-pack-groups="1"><span class="aw-mod-name">已装载世界拓展包</span><div>${groupsHtml}</div></div>`;
+}
+// ---- ui/units/codexHeroUnit.js ----
+const CODEX_PACK_HERO_SEEN_KEY= 'aw_codex_pack_hero_seen_v1';
+const CODEX_DOMAIN_HERO_SEEN_KEY= 'aw_codex_domain_hero_seen_v1';
+function codexHeroCollectStores(ctx,codexModal){
 const stores= [];
 try{
 const uiSt= getUiStorage(ctx?.host);
 if (uiSt) stores.push(uiSt);
-} catch (e){}
+} catch{}
 try{
 const modalWin= codexModal?.ownerDocument?.defaultView|| ctx?.UI?.codexModal?.ownerDocument?.defaultView;
-if (modalWin?.localStorage) stores.push(modalWin.localStorage);
-} catch (e){}
+if (modalWin?.localStorage&& !stores.includes(modalWin.localStorage)) stores.push(modalWin.localStorage);
+} catch{}
 try{
 const docWin= ctx?.UI?.doc?.defaultView;
-if (docWin?.localStorage) stores.push(docWin.localStorage);
-} catch (e){}
+if (docWin?.localStorage&& !stores.includes(docWin.localStorage)) stores.push(docWin.localStorage);
+} catch{}
 try{
-if (typeof localStorage !== 'undefined'&& localStorage) stores.push(localStorage);
-} catch (e){}
+if (typeof localStorage !== 'undefined'&& localStorage&& !stores.includes(localStorage)) stores.push(localStorage);
+} catch{}
+return stores;
+}
+function codexHeroReadJsonMap(stores,key){
 for (const st of stores){
 try{
-if (st&& typeof st.getItem=== 'function'&& st.getItem(CODEX_HERO_SEEN_KEY)=== '1'){
+const raw= st?.getItem?.(key);
+if (!raw) continue;
+const parsed= JSON.parse(raw);
+if (parsed&& typeof parsed=== 'object'&& !Array.isArray(parsed)) return parsed;
+} catch{}
+}
+return{};
+}
+function codexHeroWriteJsonMap(stores,key,patchKey,hashVal){
+if (!patchKey|| !hashVal) return;
+const base= codexHeroReadJsonMap(stores,key);
+base[patchKey]= String(hashVal);
+const serialized= JSON.stringify(base);
+for (const st of stores){
+try{st?.setItem?.(key,serialized);} catch{}
+}
+}
+function codexLegacyHeroSeen(ctx,stores){
+if (ctx?.UI?.codexHeroSeen) return true;
+for (const st of stores){
+try{
+if (st?.getItem?.(CODEX_HERO_SEEN_KEY)=== '1'){
 if (ctx?.UI) ctx.UI.codexHeroSeen= true;
 return true;
 }
-} catch (e){}
+} catch{}
 }
 return Boolean(ctx?.UI?.codexHeroSeen);
 }
-function persistCodexHeroSeen(ctx,doc){
+function persistLegacyOpeningSeen(ctx,stores,packId,hashVal){
 const UI= ctx?.UI;
 if (UI){
 UI.codexHeroStage= -1;
-UI.codexHeroSeen= true;
+if (packId=== 'world') UI.codexHeroSeen= true;
 }
-const stores= [];
-try{
-const uiSt= getUiStorage(ctx?.host);
-if (uiSt) stores.push(uiSt);
-} catch (e){}
-try{
-if (doc?.defaultView?.localStorage) stores.push(doc.defaultView.localStorage);
-} catch (e){}
-try{
-if (UI?.doc?.defaultView?.localStorage) stores.push(UI.doc.defaultView.localStorage);
-} catch (e){}
-try{
-if (typeof localStorage !== 'undefined'&& localStorage) stores.push(localStorage);
-} catch (e){}
+if (packId=== 'world'){
 for (const st of stores){
-try{
-if (st&& typeof st.setItem=== 'function') st.setItem(CODEX_HERO_SEEN_KEY,'1');
-} catch (e){}
+try{st?.setItem?.(CODEX_HERO_SEEN_KEY,'1');} catch{}
 }
-try{ctx?.savePrefs?.();} catch (e){}
 }
-function renderCodexHero(codexModal,ctx,replay){
-if (!codexModal|| !ctx?.UI) return;
+codexHeroWriteJsonMap(stores,CODEX_PACK_HERO_SEEN_KEY,packId,hashVal);
+try{ctx?.savePrefs?.();} catch{}
+}
+function persistDomainHeroSeen(UI,stores,packId,domainKey,hashVal){
+if (!packId|| !domainKey|| !hashVal) return;
+const compoundKey= `${packId}:${domainKey}`;
+if (UI){
+if (!UI._domainHeroSeenMem) UI._domainHeroSeenMem= Object.create(null);
+UI._domainHeroSeenMem[compoundKey]= String(hashVal);
+}
+codexHeroWriteJsonMap(stores,CODEX_DOMAIN_HERO_SEEN_KEY,compoundKey,hashVal);
+}
+function resolveActiveHeroDomainKey(ctx,activePack){
+const UI= ctx?.UI;
+if (!UI) return '';
+if (ctx?.pageRegistry?.getActiveSubview?.()=== 'xsm') return '';
+const dom= String(UI.codexDomain|| 'weather');
+if (!dom|| dom=== 'master') return '';
+if (dom=== 'creature'&& UI.creatureCodex?.subkind=== 'plant'){
+if (activePack?.heroes?.['creature:plant']) return 'creature:plant';
+return 'creature:plant';
+}
+return dom;
+}
+function codexHeroClearOverlays(codexModal,keepTier){
+if (!codexModal?.querySelector) return;
+if (keepTier !== 'large') codexModal.querySelector('[data-aw-codex-hero]')?.remove?.();
+if (keepTier !== 'medium') codexModal.querySelector('[data-aw-codex-hero-medium]')?.remove?.();
+if (keepTier !== 'small') codexModal.querySelector('[data-aw-codex-hero-small]')?.remove?.();
+}
+function codexHeroFormatDetailHtml(detail,note,highlights){
+const linesHtml= esc(detail|| '').replace(/\r?\n/g,'<br>');
+const noteHtml= note? `<div class="aw-hero-heart-note">${esc(note)}</div>`:'';
+const hlList= Array.isArray(highlights)? highlights.filter(Boolean):[];
+const hlHtml= hlList.length
+? `<div class="aw-hero-highlights">${hlList.map(item=> `<span class="aw-tag-pill">${esc(item)}</span>`).join('')}</div>`
+:'';
+return `${linesHtml}${hlHtml}${noteHtml}`;
+}
+function codexHeroBuildStages(hero,defaultTitle){
+if (Array.isArray(hero?.stages)&& hero.stages.length) return hero.stages;
+return [{
+title:hero?.title|| defaultTitle|| '',
+subtitle:hero?.subtitle|| '',
+detail:hero?.detail|| '',
+note:hero?.note|| '',
+cta:hero?.cta||(hero?.tier=== 'medium'? '知悉':'步入图鉴')
+}];
+}
+function codexHeroDomainLabel(ctx,domainKey){
+if (domainKey=== 'creature:plant') return '植物图鉴';
+const page= ctx?.pageRegistry?.getPage?.(domainKey);
+if (page?.label) return `${page.label}${page.label.endsWith('图鉴')? '':'图鉴'}`;
+const map={weather:'天象图鉴',creature:'生物图鉴',phenology:'现象图鉴',material:'材料图鉴',book:'书籍图鉴'};
+return map[domainKey]|| domainKey;
+}
+function dismissActiveCodexHero(codexModal,ctx){
+const UI= ctx?.UI;
+if (!UI?._activeHeroTask) return false;
+const task= UI._activeHeroTask;
+const stores= codexHeroCollectStores(ctx,codexModal);
+if (task.kind=== 'opening'){
+persistLegacyOpeningSeen(ctx,stores,task.packId,task.hero?.hash|| DEFAULT_GLOBAL_HERO_HASH);
+const curDom= resolveActiveHeroDomainKey(ctx,null);
+if (curDom) UI._skipDomainHeroForTurn= curDom;
+} else if (task.kind=== 'domain'){
+persistDomainHeroSeen(UI,stores,task.packId,task.domainKey,task.hero?.hash);
+}
+UI._activeHeroTask= null;
+UI.codexHeroStage= -1;
+codexHeroClearOverlays(codexModal,'');
+return true;
+}
+function renderLargeHeroModal(codexModal,ctx,task,activePack,stores){
 const UI= ctx.UI;
-const old= codexModal.querySelector('[data-aw-codex-hero]');
-if (replay){
-UI._codexHeroDeferred= false;
-UI.codexHeroStage= 0;
-} else if (UI._codexHeroDeferred){
-old?.remove();
-return;
-}
-if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage= codexHeroSeen(ctx,codexModal)? -1:0;
-if (UI.codexHeroStage < 0){old?.remove();return;}
 const doc= codexModal.ownerDocument|| UI.doc;
 if (!doc?.createElement) return;
-const stage= UI.codexHeroStage;
-const title= stage=== 0? '项目创作者':'致谢帮助者';
-const detail= stage=== 0
-? '蛋黄鸟派 · 鼠鼠剧终<div class="aw-hero-heart-note">喜欢《阿斯塔利亚 · 世界》的话，记得去帖子和创意工坊点个心哦</div>'
-:'宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
-const hero= old|| doc.createElement('div');
-hero.className= 'aw-codex-hero';
-hero.setAttribute('data-aw-codex-hero',String(stage + 1));
-hero.setAttribute('role','dialog');
-hero.setAttribute('aria-label',title);
-hero.removeAttribute?.('style');
-const previousStage= hero.querySelector('.aw-hero-stage:not(.aw-hero-stage--out)');
-if (stage=== 1&& previousStage){
+codexHeroClearOverlays(codexModal,'large');
+const heroSpec= task.hero;
+const defaultTitle= task.kind=== 'opening'
+?(activePack?.isNative? '项目创作者':(activePack?.label|| '世界序幕'))
+:codexHeroDomainLabel(ctx,task.domainKey);
+const stages= codexHeroBuildStages(heroSpec,defaultTitle);
+const stageIdx= Math.max(0,Math.min(stages.length - 1,Number.isInteger(task.stage)? task.stage:0));
+task.stage= stageIdx;
+UI.codexHeroStage= stageIdx;
+const curStage= stages[stageIdx];
+const isLast= stageIdx >= stages.length - 1;
+const eyebrow= heroSpec?.isDefaultNative
+? '阿斯塔利亚世界'
+:(curStage.subtitle|| heroSpec?.subtitle||(activePack?.isNative? '阿斯塔利亚世界':`阿斯塔利亚 · ${activePack?.label|| '拓展'}`));
+const title= curStage.title|| defaultTitle;
+const detailHtml= codexHeroFormatDetailHtml(curStage.detail,curStage.note,stageIdx=== 0? heroSpec?.highlights:null);
+const btnText= curStage.cta||(isLast? '步入图鉴':'继续');
+const old= codexModal.querySelector('[data-aw-codex-hero]');
+const heroEl= old|| doc.createElement('div');
+heroEl.className= 'aw-codex-hero';
+heroEl.setAttribute('data-aw-codex-hero',String(stageIdx + 1));
+heroEl.setAttribute('data-aw-hero-tier','large');
+heroEl.setAttribute('role','dialog');
+heroEl.setAttribute('aria-label',title);
+heroEl.removeAttribute?.('style');
+const previousStage= heroEl.querySelector?.('.aw-hero-stage:not(.aw-hero-stage--out)');
+if (stageIdx > 0&& previousStage&& old){
 previousStage.classList.add('aw-hero-stage--out');
 previousStage.setAttribute('aria-hidden','true');
-const staleNext= previousStage.querySelector('[data-aw-codex-hero-next]');
+const staleNext= previousStage.querySelector?.('[data-aw-codex-hero-next]');
 staleNext?.removeAttribute?.('data-aw-codex-hero-next');
 if (staleNext){staleNext.disabled= true;staleNext.setAttribute('tabindex','-1');}
 const win= doc.defaultView;
 if (typeof win?.setTimeout=== 'function') win.setTimeout(()=> previousStage.remove?.(),220);
 }
-const stageClass= stage=== 0? 'aw-hero-stage--initial':'aw-hero-stage--in';
+const stageClass= stageIdx=== 0? 'aw-hero-stage--initial':'aw-hero-stage--in';
+const dotsHtml= stages.length > 1
+? `<div class="aw-hero-dots">${stages.map((_,i)=> `<span class="aw-hero-dot ${i=== stageIdx? 'is-active':''}"></span>`).join('')}</div>`
+:'';
+const replayCreditsBtn= task.kind=== 'domain'&& task.isReplay
+? '<button type="button" class="aw-hero-sub-link" data-aw-hero-replay-opening="1">重温开屏致谢</button>'
+:'';
 const stageHtml= `<div class="aw-hero-stage ${stageClass}">
-    <div class="aw-hero-eyebrow">阿斯塔利亚世界</div>
-    <div class="aw-hero-title">${title}</div>
+    <div class="aw-hero-eyebrow">${esc(eyebrow)}</div>
+    <div class="aw-hero-title">${esc(title)}</div>
     <div class="aw-hero-rule"></div>
-    <div class="aw-hero-detail">${detail}</div>
-    <div class="aw-hero-footer"><div class="aw-hero-dots"><span class="aw-hero-dot ${stage=== 0? 'is-active':''}"></span><span class="aw-hero-dot ${stage=== 1? 'is-active':''}"></span></div><button type="button" class="aw-hero-btn" data-aw-codex-hero-next="1">${stage=== 0? '继续':'步入图鉴'}</button></div>
+    <div class="aw-hero-detail">${detailHtml}</div>
+    <div class="aw-hero-footer">${dotsHtml}<button type="button" class="aw-hero-btn" data-aw-codex-hero-next="1">${esc(btnText)}</button>${replayCreditsBtn}</div>
   </div>`;
-if (stage=== 1&& previousStage){
-const previousHtml= previousStage.outerHTML;
-hero.innerHTML= `<div class="aw-hero-stage-wrap">${previousHtml}${stageHtml}</div>`;
+if (stageIdx > 0&& previousStage&& old){
+heroEl.innerHTML= `<div class="aw-hero-stage-wrap">${previousStage.outerHTML}${stageHtml}</div>`;
 } else{
-hero.innerHTML= `<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
+heroEl.innerHTML= `<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
 }
-if (!old) codexModal.appendChild(hero);
-const next= hero.querySelector('[data-aw-codex-hero-next]');
+if (!old) codexModal.appendChild(heroEl);
+const replayOp= heroEl.querySelector?.('[data-aw-hero-replay-opening]');
+if (replayOp){
+replayOp.onclick= ev=>{
+ev?.stopPropagation?.();
+renderCodexHero(codexModal,ctx,'opening');
+};
+}
+const next= heroEl.querySelector?.('[data-aw-codex-hero-next]');
 if (!next) return;
 next.onclick= ev=>{
 ev?.stopPropagation?.();
-if (stage=== 0){UI.codexHeroStage= 1;renderCodexHero(codexModal,ctx);return;}
-persistCodexHeroSeen(ctx,doc);
+if (!isLast){
+task.stage= stageIdx + 1;
+UI.codexHeroStage= task.stage;
+renderCodexHero(codexModal,ctx);
+return;
+}
+if (task.kind=== 'opening'){
+persistLegacyOpeningSeen(ctx,stores,task.packId,heroSpec?.hash|| DEFAULT_GLOBAL_HERO_HASH);
+const curDom= resolveActiveHeroDomainKey(ctx,activePack);
+if (curDom) UI._skipDomainHeroForTurn= curDom;
+} else{
+persistDomainHeroSeen(UI,stores,task.packId,task.domainKey,heroSpec?.hash);
+}
+UI._activeHeroTask= null;
+UI.codexHeroStage= -1;
 const win= doc.defaultView;
-const canAnimate= typeof win?.matchMedia=== 'function'&& !win.matchMedia('(prefers-reduced-motion: reduce)').matches&& typeof win.setTimeout=== 'function';
-const exitGhost= canAnimate&& typeof hero.cloneNode=== 'function'? hero.cloneNode(true):null;
+const canAnimate= typeof win?.matchMedia=== 'function'
+&& !win.matchMedia('(prefers-reduced-motion: reduce)').matches
+&& typeof win.setTimeout=== 'function';
+const exitGhost= canAnimate&& typeof heroEl.cloneNode=== 'function'? heroEl.cloneNode(true):null;
 if (exitGhost){
 exitGhost.removeAttribute?.('data-aw-codex-hero');
 exitGhost.setAttribute('data-aw-codex-hero-exit','1');
 exitGhost.setAttribute('aria-hidden','true');
 exitGhost.classList.add('aw-codex-hero--exit');
 }
-hero.remove();
+heroEl.remove();
 ctx.renderCodexModal?.(true);
 if (exitGhost){
 codexModal.appendChild(exitGhost);
@@ -33417,6 +35209,252 @@ win.setTimeout(()=> exitGhost.remove?.(),320);
 }
 };
 }
+function renderMediumHeroCard(codexModal,ctx,task,activePack,stores){
+const UI= ctx.UI;
+const doc= codexModal.ownerDocument|| UI.doc;
+if (!doc?.createElement) return;
+codexHeroClearOverlays(codexModal,'medium');
+const hostSpread= codexModal.querySelector?.('.aw-book-spread')|| codexModal;
+const heroSpec= task.hero;
+const defaultTitle= task.kind=== 'opening'
+?(activePack?.label|| '卷首导读')
+:codexHeroDomainLabel(ctx,task.domainKey);
+const stages= codexHeroBuildStages(heroSpec,defaultTitle);
+const stageIdx= Math.max(0,Math.min(stages.length - 1,Number.isInteger(task.stage)? task.stage:0));
+task.stage= stageIdx;
+const curStage= stages[stageIdx];
+const isLast= stageIdx >= stages.length - 1;
+const subtitle= curStage.subtitle|| heroSpec?.subtitle||(activePack?.isNative? '阿斯塔利亚 · 卷笺':`阿斯塔利亚 · ${activePack?.label|| ''}`);
+const title= curStage.title|| defaultTitle;
+const btnText= curStage.cta||(isLast? '知悉':'继续');
+const sig= `${task.packId}:${task.domainKey|| 'opening'}:${heroSpec?.hash}:${stageIdx}:${task.isReplay? 1:0}`;
+let wrap= hostSpread.querySelector?.('[data-aw-codex-hero-medium]');
+if (wrap&& wrap.getAttribute('data-aw-hero-sig')=== sig) return;
+if (!wrap){
+wrap= doc.createElement('div');
+wrap.className= 'aw-codex-hero-medium';
+wrap.setAttribute('data-aw-codex-hero-medium','1');
+wrap.setAttribute('data-aw-hero-tier','medium');
+wrap.setAttribute('role','dialog');
+hostSpread.appendChild(wrap);
+}
+wrap.setAttribute('aria-label',title);
+wrap.setAttribute('data-aw-hero-sig',sig);
+const replayCreditsBtn= task.kind=== 'domain'&& task.isReplay
+? '<button type="button" class="aw-hero-sub-link" data-aw-hero-replay-opening="1">重温开屏致谢</button>'
+:'';
+wrap.innerHTML= `<div class="aw-hero-medium-card">
+    <button type="button" class="aw-hero-medium-close" data-aw-hero-medium-close="1" aria-label="关闭扉页">${renderUiIcon('close_x',13)}</button>
+    <div class="aw-hero-medium-crest">${renderUiIcon('stk_scroll',16)}</div>
+    ${subtitle? `<div class="aw-hero-medium-sub">${esc(subtitle)}</div>`:''}
+    <div class="aw-hero-medium-title">${esc(title)}</div>
+    <div class="aw-hero-rule"></div>
+    <div class="aw-hero-medium-body">${codexHeroFormatDetailHtml(curStage.detail,curStage.note,heroSpec?.highlights)}</div>
+    <button type="button" class="aw-hero-btn" data-aw-hero-medium-ack="1">${esc(btnText)}</button>
+    ${replayCreditsBtn}
+  </div>`;
+const finish=()=>{
+if (task.kind=== 'opening'){
+persistLegacyOpeningSeen(ctx,stores,task.packId,heroSpec?.hash|| DEFAULT_GLOBAL_HERO_HASH);
+const curDom= resolveActiveHeroDomainKey(ctx,activePack);
+if (curDom) UI._skipDomainHeroForTurn= curDom;
+} else{
+persistDomainHeroSeen(UI,stores,task.packId,task.domainKey,heroSpec?.hash);
+}
+UI._activeHeroTask= null;
+UI.codexHeroStage= -1;
+wrap.remove?.();
+};
+wrap.onclick= ev=>{
+if (ev?.target=== wrap){
+ev.stopPropagation?.();
+finish();
+}
+};
+const closeBtn= wrap.querySelector?.('[data-aw-hero-medium-close]');
+if (closeBtn) closeBtn.onclick= ev=>{ev?.stopPropagation?.();finish();};
+const ackBtn= wrap.querySelector?.('[data-aw-hero-medium-ack]');
+if (ackBtn){
+ackBtn.onclick= ev=>{
+ev?.stopPropagation?.();
+if (!isLast){
+task.stage= stageIdx + 1;
+renderCodexHero(codexModal,ctx);
+return;
+}
+finish();
+};
+}
+const replayOp= wrap.querySelector?.('[data-aw-hero-replay-opening]');
+if (replayOp){
+replayOp.onclick= ev=>{
+ev?.stopPropagation?.();
+renderCodexHero(codexModal,ctx,'opening');
+};
+}
+}
+function renderSmallHeroBanner(codexModal,ctx,task,activePack,stores){
+const UI= ctx.UI;
+const doc= codexModal.ownerDocument|| UI.doc;
+if (!doc?.createElement) return;
+codexHeroClearOverlays(codexModal,'small');
+const reader= codexModal._awShell?.detailDiv|| codexModal.querySelector?.('.aw-codex-reader');
+if (!reader) return;
+const heroSpec= task.hero;
+const title= heroSpec?.title|| heroSpec?.subtitle|| codexHeroDomainLabel(ctx,task.domainKey);
+const text= heroSpec?.detail|| heroSpec?.note|| '';
+const sig= `${task.packId}:${task.domainKey|| 'domain'}:${heroSpec?.hash}`;
+let bar= reader.querySelector?.('[data-aw-codex-hero-small]');
+if (bar&& bar.getAttribute('data-aw-hero-sig')=== sig&& reader.firstElementChild=== bar) return;
+if (!bar){
+bar= doc.createElement('div');
+bar.className= 'aw-codex-hero-small';
+bar.setAttribute('data-aw-codex-hero-small','1');
+bar.setAttribute('data-aw-hero-tier','small');
+bar.setAttribute('role','region');
+}
+bar.setAttribute('aria-label',`${title}导读`);
+bar.setAttribute('data-aw-hero-sig',sig);
+bar.innerHTML= `<div class="aw-hero-small-main"><span class="aw-hero-small-icon">${renderUiIcon('stk_quill',13)}</span><span class="aw-hero-small-title">${esc(title)}</span><span class="aw-hero-small-text">${esc(text)}</span></div><button type="button" class="aw-hero-small-close" data-aw-hero-small-close="1" aria-label="收起导读"><span>收起</span>${renderUiIcon('close_x',11)}</button>`;
+if (reader.firstElementChild !== bar){
+if (typeof reader.prepend=== 'function') reader.prepend(bar);
+else if (reader.firstChild) reader.insertBefore?.(bar,reader.firstChild);
+else reader.appendChild?.(bar);
+}
+if (task.isReplay&& typeof reader.scrollTo=== 'function'){
+try{reader.scrollTo({top:0});} catch{reader.scrollTop= 0;}
+}
+const closeBtn= bar.querySelector?.('[data-aw-hero-small-close]');
+if (closeBtn){
+closeBtn.onclick= ev=>{
+ev?.stopPropagation?.();
+persistDomainHeroSeen(UI,stores,task.packId,task.domainKey,heroSpec?.hash);
+UI._activeHeroTask= null;
+bar.style.opacity= '0';
+const win= doc.defaultView;
+if (typeof win?.setTimeout=== 'function') win.setTimeout(()=> bar.remove?.(),160);
+else bar.remove?.();
+};
+}
+}
+function renderCodexHero(codexModal,ctx,replay){
+if (!codexModal|| !ctx?.UI) return;
+const UI= ctx.UI;
+const stores= codexHeroCollectStores(ctx,codexModal);
+const reg= getWorldPackRegistry(ctx);
+const navPacks= getNavigableWorldPacks(ctx,reg);
+const activePack= navPacks.find(p=> p.id===(UI.activePackId|| 'world'))
+|| reg.packs?.find(p=> p.isNative)
+|| reg.packs?.[0];
+const domainKey= resolveActiveHeroDomainKey(ctx,activePack);
+if (replay){
+UI._codexHeroDeferred= false;
+UI._skipDomainHeroForTurn= '';
+const domainHero= replay=== 'domain_or_opening'&& domainKey
+?(activePack?.heroes?.[domainKey]||(domainKey=== 'creature:plant'? null:null))
+:null;
+if (domainHero){
+UI._activeHeroTask={
+kind:'domain',
+packId:activePack.id,
+domainKey,
+hero:domainHero,
+stage:0,
+isReplay:true
+};
+UI.codexHeroStage= 0;
+} else{
+const openingHero= activePack?.heroes?.opening|| DEFAULT_NATIVE_OPENING_HERO;
+UI._activeHeroTask={
+kind:'opening',
+packId:activePack?.id|| 'world',
+hero:openingHero,
+stage:0,
+isReplay:true
+};
+UI.codexHeroStage= 0;
+}
+} else if (UI._codexHeroDeferred){
+UI._activeHeroTask= null;
+codexHeroClearOverlays(codexModal,'');
+return;
+}
+if (!replay&& UI._skipDomainHeroForTurn&& domainKey&& domainKey !== UI._skipDomainHeroForTurn){
+UI._skipDomainHeroForTurn= '';
+}
+if (!replay&& UI._activeHeroTask){
+const t= UI._activeHeroTask;
+if (t.packId !==(activePack?.id|| 'world')||(t.kind=== 'domain'&& t.domainKey !== domainKey)){
+if (t.kind=== 'domain'&& t.hero?.tier=== 'medium'){
+persistDomainHeroSeen(UI,stores,t.packId,t.domainKey,t.hero.hash);
+}
+UI._activeHeroTask= null;
+UI.codexHeroStage= -1;
+}
+}
+if (!UI._activeHeroTask){
+const packSeenMap= codexHeroReadJsonMap(stores,CODEX_PACK_HERO_SEEN_KEY);
+const domainSeenMap={
+...codexHeroReadJsonMap(stores,CODEX_DOMAIN_HERO_SEEN_KEY),
+...(UI._domainHeroSeenMem||{})
+};
+if (activePack?.isNative){
+const opHero= activePack.heroes?.opening|| DEFAULT_NATIVE_OPENING_HERO;
+const explicitStage= Number.isInteger(UI.codexHeroStage)&& UI.codexHeroStage >= 0;
+const seenByHash= packSeenMap.world=== opHero.hash;
+const seenByLegacy= opHero.hash=== DEFAULT_GLOBAL_HERO_HASH&& codexLegacyHeroSeen(ctx,stores);
+if (explicitStage||(!seenByHash&& !seenByLegacy&& UI.codexHeroStage !== -1)){
+UI._activeHeroTask={
+kind:'opening',
+packId:'world',
+hero:opHero,
+stage:explicitStage? UI.codexHeroStage:0
+};
+} else if (!Number.isInteger(UI.codexHeroStage)){
+UI.codexHeroStage= -1;
+}
+}
+if (!UI._activeHeroTask&& activePack&& !activePack.isNative&& UI._pendingPackSwitchOpening=== activePack.id){
+UI._pendingPackSwitchOpening= '';
+if (activePack.hasExplicitOpening&& activePack.heroes?.opening&& !packSeenMap[activePack.id]){
+persistLegacyOpeningSeen(ctx,stores,activePack.id,activePack.heroes.opening.hash);
+UI._activeHeroTask={
+kind:'opening',
+packId:activePack.id,
+hero:activePack.heroes.opening,
+stage:0
+};
+}
+}
+if (!UI._activeHeroTask&& activePack&& domainKey&& UI._skipDomainHeroForTurn !== domainKey){
+const dHero= activePack.heroes?.[domainKey];
+const compoundKey= `${activePack.id}:${domainKey}`;
+if (dHero&& domainSeenMap[compoundKey] !== dHero.hash){
+UI._activeHeroTask={
+kind:'domain',
+packId:activePack.id,
+domainKey,
+hero:dHero,
+stage:0
+};
+}
+}
+}
+if (!UI._activeHeroTask){
+codexHeroClearOverlays(codexModal,'');
+return;
+}
+const activeTask= UI._activeHeroTask;
+const tier= activeTask.hero?.tier||(activeTask.kind=== 'opening'? 'large':'small');
+if (tier=== 'large'){
+renderLargeHeroModal(codexModal,ctx,activeTask,activePack,stores);
+} else if (tier=== 'medium'){
+renderMediumHeroCard(codexModal,ctx,activeTask,activePack,stores);
+} else{
+renderSmallHeroBanner(codexModal,ctx,activeTask,activePack,stores);
+}
+}
+// ---- ui/units/splitShellUnit.js ----
 function splitShellDefaultPages(ctx){
 const showCreature= ctx&& ctx.showDomainTabs != null
 ? Boolean(ctx.showDomainTabs)
@@ -33497,16 +35535,47 @@ const activeDomain=(activeCtx.activeDomain)
 ||(pages[0]&& pages[0].id)
 || 'weather';
 const locked= splitShellIsConfirmLocked(activeCtx);
-if (tabsOnly) return splitShellSyncDomainTabs(shell,activeCtx,pages,activeDomain,locked);
+if (tabsOnly){
+splitShellSyncDomainTabs(shell,activeCtx,pages,activeDomain,locked);
+if (codexModal) renderCodexHero(codexModal,activeCtx);
+return;
+}
 if (shell.domain&& shell.domain !== activeDomain) activeCtx.pageRegistry?.clearSubviews?.();
 const inXsm= activeCtx.pageRegistry?.getActiveSubview?.()=== 'xsm';
 const activePage= pages.find(p=> p.id=== activeDomain);
 if (codexModal){
 activeCtx.pageRegistry?.syncPageStyles?.(codexModal.ownerDocument);
-syncThemeVariablesTo(codexModal,activeCtx.UI&& activeCtx.UI.doc,activeCtx.host,activePage|| null);
+const skin= resolveActiveCodexSkin(activeCtx,activePage|| null);
+const skinSig= `${skin.skinKey}|${skin.skinHash}|${activeCtx.UI?.codexTheme|| 'journal'}|${codexModal._awHostSyncEpoch|| 0}`;
+syncThemeVariablesTo(codexModal,activeCtx.UI&& activeCtx.UI.doc,activeCtx.host,skin.presentation,skinSig);
 const rawScale= Number(activeCtx.UI&& activeCtx.UI.fontScale);
 const fontScale= Number.isFinite(rawScale)&& rawScale > 0? Math.max(0.85,Math.min(1.25,rawScale)):1;
-if (!activePage?.themeTokens?.['--aw-font-scale']) codexModal.style?.setProperty?.('--aw-font-scale',String(fontScale));
+if (!skin.presentation?.themeTokens?.['--aw-font-scale']) codexModal.style?.setProperty?.('--aw-font-scale',String(fontScale));
+if (shell.bookSpread){
+const showWm= Boolean(skin.watermarkSrc&& !inXsm&& activeDomain !== 'master');
+if (showWm){
+const doc= codexModal.ownerDocument|| activeCtx.UI?.doc;
+if (!shell.watermarkImg&& doc?.createElement){
+const wm= doc.createElement('img');
+wm.setAttribute('class','aw-book-watermark');
+wm.setAttribute('data-aw-book-watermark','1');
+wm.setAttribute('alt','');
+wm.setAttribute('aria-hidden','true');
+wm.setAttribute('referrerpolicy','no-referrer');
+wm.onerror=()=>{wm.style.display= 'none';};
+shell.bookSpread.appendChild(wm);
+shell.watermarkImg= wm;
+}
+if (shell.watermarkImg){
+if (shell.watermarkImg.getAttribute('src') !== skin.watermarkSrc){
+shell.watermarkImg.setAttribute('src',skin.watermarkSrc);
+}
+shell.watermarkImg.style.display= '';
+}
+} else if (shell.watermarkImg){
+shell.watermarkImg.style.display= 'none';
+}
+}
 }
 if (codexModal&& typeof codexModal.setAttribute=== 'function'){
 codexModal.setAttribute('data-aw-codex-domain',activeDomain);
@@ -33673,6 +35742,23 @@ const liveCtx= shell._ctx||{};
 const UI= liveCtx.UI||{};
 const lightbox= doc.getElementById?.('__aw_lightbox__')|| doc.getElementById?.('__aw_img_lightbox__');
 if (lightbox&& lightbox.style&& lightbox.style.display !== 'none') return false;
+if (UI.codexPackMenuOpen|| UI.codexStyleMenuOpen){
+ev.preventDefault?.();
+ev.stopPropagation?.();
+ev.stopImmediatePropagation?.();
+UI.codexPackMenuOpen= false;
+UI.codexStyleMenuOpen= false;
+liveCtx.renderCodexModal?.(true);
+return true;
+}
+const activeBlockingHero= codexModal.querySelector?.('[data-aw-codex-hero], [data-aw-codex-hero-medium]');
+if (activeBlockingHero&& dismissActiveCodexHero(codexModal,liveCtx)){
+ev.preventDefault?.();
+ev.stopPropagation?.();
+ev.stopImmediatePropagation?.();
+liveCtx.renderCodexModal?.(true);
+return true;
+}
 if (UI.codexMobileDrawerOpen){
 if (ev.preventDefault) ev.preventDefault();
 if (ev.stopPropagation) ev.stopPropagation();
@@ -33810,16 +35896,21 @@ if (typeof codexModal.addEventListener=== 'function'){
 const onModalPointerDown= ev=>{
 const liveCtx= shell._ctx||{};
 const UI= liveCtx.UI||{};
-if (!UI.codexStyleMenuOpen) return;
+if (!UI.codexStyleMenuOpen&& !UI.codexPackMenuOpen) return;
 let cur= ev&& ev.target;
+let inStyle= false;
+let inPack= false;
 while (cur&& cur !== codexModal){
-if (cur.getAttribute&&(cur.getAttribute('data-aw-cx')=== 'toggle-style-menu'|| cur.getAttribute('data-aw-cx-style-menu')=== '1')){
-return;
+if (cur.getAttribute){
+if (cur.getAttribute('data-aw-cx')=== 'toggle-style-menu'|| cur.getAttribute('data-aw-cx-style-menu')=== '1') inStyle= true;
+if (cur.getAttribute('data-aw-pack-switch-btn')=== '1'|| cur.getAttribute('data-aw-pack-popover')=== '1') inPack= true;
 }
 cur= cur.parentElement|| cur.parentNode;
 }
-UI.codexStyleMenuOpen= false;
-refreshHeaderAfterResize();
+let changed= false;
+if (UI.codexStyleMenuOpen&& !inStyle){UI.codexStyleMenuOpen= false;changed= true;}
+if (UI.codexPackMenuOpen&& !inPack){UI.codexPackMenuOpen= false;changed= true;}
+if (changed) refreshHeaderAfterResize();
 };
 codexModal.addEventListener('pointerdown',onModalPointerDown,true);
 shell._awCleanupStyleDismiss=()=> codexModal.removeEventListener?.('pointerdown',onModalPointerDown,true);
@@ -33887,6 +35978,18 @@ searchInp.type= 'text';
 searchInp.setAttribute('class','aw-codex-search');
 searchInp.setAttribute('placeholder','搜天象/关键词…');
 searchInp.setAttribute('data-aw-cx-search','1');
+const mergePacksBtn= doc.createElement('button');
+mergePacksBtn.type= 'button';
+mergePacksBtn.setAttribute('class','aw-chip aw-cx-merge-pill');
+mergePacksBtn.setAttribute('data-aw-cx-merge-packs','1');
+mergePacksBtn.setAttribute('aria-pressed','false');
+mergePacksBtn.setAttribute('title','合并显示已装载世界拓展包中的同域词条');
+mergePacksBtn.style.display= 'none';
+mergePacksBtn.textContent= '含拓展';
+const searchRowDiv= doc.createElement('div');
+searchRowDiv.setAttribute('class','aw-codex-search-row');
+searchRowDiv.appendChild(searchInp);
+searchRowDiv.appendChild(mergePacksBtn);
 const bodyDiv= doc.createElement('div');
 bodyDiv.setAttribute('class','aw-codex-body');
 bodyDiv.setAttribute('data-aw-codex-body','1');
@@ -33935,6 +36038,8 @@ tokenBarDiv,
 filtersDiv,
 filterBtnsSpan,
 searchInp,
+searchRowDiv,
+mergePacksBtn,
 bodyDiv,
 bookCase,
 bookSpread,
@@ -33985,8 +36090,16 @@ searchInp.addEventListener?.(evt,ev=>{
 if (ev&& ev.stopPropagation) ev.stopPropagation();
 });
 });
+mergePacksBtn.onclick= ev=>{
+ev?.stopPropagation?.();
+const curCtx= shell._ctx||{};
+if (splitShellIsConfirmLocked(curCtx)|| !curCtx.UI) return;
+curCtx.UI.codexMergePacks= !curCtx.UI.codexMergePacks;
+curCtx.savePrefs?.();
+curCtx.renderCodexModal?.(true);
+};
 filtersDiv.appendChild(filterBtnsSpan);
-filtersDiv.appendChild(searchInp);
+filtersDiv.appendChild(searchRowDiv);
 bookCase.appendChild(headDiv);
 bookCase.appendChild(tokenBarDiv);
 bookCase.appendChild(mobileBar);
@@ -34104,9 +36217,10 @@ const hereToggleCfg= headerCfg.hereToggle=== false
 ? null
 :(headerCfg.hereToggle||(headerCfg.browseToggle?{pressed:Boolean(UI.codexHereOnly)}:null));
 const herePressedState= Boolean(hereToggleCfg&&(hereToggleCfg.pressed !== undefined? hereToggleCfg.pressed:UI.codexHereOnly));
+const navPackIdsSig= getNavigableWorldPacks(c).map(p=> `${p.id}:${p.label}`).join(',');
 const effectiveKey= headerCfg.headKey != null
 ?(useShared
-? `${headerCfg.headKey}|shared:${UI.codexTheme|| 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inXsm}|browse:${Boolean(browseToggle?.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW|| 0}x${UI.codexH|| 0}|fs:${UI.fontScale|| 1}`
+? `${headerCfg.headKey}|shared:${UI.codexTheme|| 'journal'}|skin:${UI.codexSkinPref|| 'follow_pack'}|pack:${UI.activePackId|| 'world'}|pks:${navPackIdsSig}|pm:${Boolean(UI.codexPackMenuOpen)}|${Boolean(UI.codexStyleMenuOpen)}|${inXsm}|browse:${Boolean(browseToggle?.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW|| 0}x${UI.codexH|| 0}|fs:${UI.fontScale|| 1}`
 :String(headerCfg.headKey))
 :null;
 if (effectiveKey != null&& !headerCfg.force&& headDiv._awKey=== effectiveKey){
@@ -34137,14 +36251,23 @@ const curFs= Number.isFinite(UI.fontScale)? UI.fontScale:1;
 const fscaleChips= CODEX_FONT_SCALE_PRESETS.map(([sc,lbl])=>
 `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFs,sc)? 'aw-chip--on':''}" data-aw-cx="fscale-${sc}">${lbl}</button>`
 ).join('');
+const curSkinPref= UI.codexSkinPref|| 'follow_pack';
+const skinChips= listAvailableCodexSkinChoices(c).map(ch=>{
+const swatch= ch.paper&& ch.accent
+? `<span class="aw-skin-swatch-dot" style="background:linear-gradient(135deg, ${esc(ch.paper)} 50%, ${esc(ch.accent)} 50%)"></span>`
+:'';
+return `<button type="button" class="aw-chip ${curSkinPref=== ch.id? 'aw-chip--on':''}" data-aw-cx-skin="${esc(ch.id)}">${swatch}${esc(ch.label)}</button>`;
+}).join('');
 const styleMenuBtnHtml= showStyleMenu
-? `<div class="aw-codex-pop-wrap"><button type="button" class="aw-chip ${UI.codexStyleMenuOpen? 'aw-chip--on':''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版、窗口尺寸与阅读字号">样式 ▾</button></div>`
+? `<div class="aw-codex-pop-wrap"><button type="button" class="aw-chip ${UI.codexStyleMenuOpen? 'aw-chip--on':''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版、配色美化、窗口尺寸与阅读字号">样式 ▾</button></div>`
 :'';
 const styleMenuPopHtml= showStyleMenu&& UI.codexStyleMenuOpen
 ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">
           <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">排版</span><span class="aw-codex-pop-btns">${themeChips}</span></div>
+          <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">配色</span><span class="aw-codex-pop-btns">${skinChips}</span></div>
           <div class="aw-codex-pop-row aw-codex-pop-row--desktop"><span class="aw-codex-pop-lbl">窗体</span><span class="aw-codex-pop-btns">${sizeChips}</span></div>
           <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">字号</span><span class="aw-codex-pop-btns">${fscaleChips}</span></div>
+          <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">扉页</span><span class="aw-codex-pop-btns"><button type="button" class="aw-chip" data-aw-cx="replay-opening-credits">重温开屏致谢</button></span></div>
         </div>`
 :'';
 const browseToggleHtml= browseToggle
@@ -34168,7 +36291,51 @@ headDiv.innerHTML= `${headerCfg.titleHtml|| ''}<div${wrapCls} style="display:fle
 headDiv.innerHTML= `${headerCfg.titleHtml|| ''}${headerCfg.actionsHtml|| ''}`;
 }
 const replayHero= headDiv.querySelector('[data-aw-cx="replay-hero"]');
-if (replayHero&& UI.codexModal) replayHero.onclick= ev=>{ev?.stopPropagation?.();renderCodexHero(UI.codexModal,c,true);};
+if (replayHero&& UI.codexModal) replayHero.onclick= ev=>{ev?.stopPropagation?.();renderCodexHero(UI.codexModal,c,'domain_or_opening');};
+const replayCredits= headDiv.querySelector('[data-aw-cx="replay-opening-credits"]');
+if (replayCredits&& UI.codexModal) replayCredits.onclick= ev=>{
+ev?.stopPropagation?.();
+UI.codexStyleMenuOpen= false;
+renderCodexHero(UI.codexModal,c,'opening');
+};
+const packSwitchBtn= headDiv.querySelector('[data-aw-pack-switch-btn="1"]');
+if (packSwitchBtn){
+packSwitchBtn.onclick= ev=>{
+ev?.stopPropagation?.();
+if (isLocked()) return;
+UI.codexPackMenuOpen= !UI.codexPackMenuOpen;
+UI.codexStyleMenuOpen= false;
+triggerRender(true);
+};
+}
+if (headDiv.querySelectorAll){
+headDiv.querySelectorAll('[data-aw-pack-pick]').forEach(pb=>{
+pb.onclick= ev=>{
+ev?.stopPropagation?.();
+if (isLocked()) return;
+const nextPackId= pb.getAttribute('data-aw-pack-pick');
+if (nextPackId) switchActiveWorldPack(c,nextPackId,{fromTopSwitcher:true});
+};
+});
+headDiv.querySelectorAll('[data-aw-cx-skin]').forEach(skb=>{
+skb.onclick= ev=>{
+ev?.stopPropagation?.();
+if (isLocked()) return;
+const skinId= skb.getAttribute('data-aw-cx-skin');
+if (skinId){
+UI.codexSkinPref= skinId;
+UI.codexStyleMenuOpen= false;
+c.savePrefs?.();
+if (typeof opts.onModulePrefsChanged=== 'function'){
+opts.onModulePrefsChanged({codexSkinPref:skinId});
+} else if (api?.store?.patchPrefs){
+api.store.patchPrefs({codexSkinPref:skinId});
+}
+triggerRender(true);
+}
+};
+});
+}
 const closeSel= headerCfg.closeSelector|| '[data-aw-cx="close"], [data-aw-cx-act="close"]';
 const closeBtn= headDiv.querySelector? headDiv.querySelector(closeSel):null;
 if (closeBtn){
@@ -36264,6 +38431,136 @@ onSortChange:s.sort&& typeof s.sort.onChange=== 'function'? s.sort.onChange:unde
 syncMobileFiltersHeight();
 return true;
 }
+// ---- ui/units/codexTriggerGuideUnit.js ----
+function codexTriggerGuideBuildSpec(domain,entry,presentation){
+const pres= presentation||{};
+const adm= pres.admission|| entry?.admission||{};
+const isPlant= domain=== 'plant'|| entry?.subkind=== 'plant';
+const channel= adm.channel|| '';
+if (isPlant){
+let status= '可点名引入';
+let liveLine= '当前现场：等待世界时间与地点确立后自动判定本地野外池；随时可直接点名引入。';
+if (adm.poolEligible=== false|| channel=== 'codex_only'){
+status= '按需唤醒';
+liveLine= '当前现场：本条不进入日常野外随机池，可在对话中提及名称/别名或经伴生事件唤醒。';
+} else if (pres.randomPoolEligible|| pres.activeHere){
+status= '本地可偶遇';
+const mult= pres.terrainAffinity?.multiplier;
+const affNote= Number.isFinite(mult)&& mult !== 1? `（当前地貌亲和 ×${mult}）`:'';
+liveLine= `当前现场：所在地与当月时令均已满足，已进入本地野外随机池${affNote}。`;
+} else{
+const reason= String(pres.probabilityReason|| '');
+if (/indoor|town|sanctuary|outdoor|gate/i.test(reason)){
+status= '室内/城镇可点名';
+liveLine= '当前现场：当前处于城镇、结界或室内环境，不触发荒野盲刷，但可直接作为花房盆栽、药圃或库存点名引入。';
+} else if (reason&& reason !== 'standby'){
+status= '跨区可栽培/点名';
+liveLine= '当前现场：当前所在地或月份不在野生自然分布区，但仍可通过花房温室人工栽培、随身库存或对话点名自然引入。';
+}
+}
+return{
+status,
+lines:[
+{head:'野外偶遇',body:'户外荒野每轮按基础率随景远现（出现地貌仅影响 ×0.75~×1.5 亲和权重，并非死限制；靠近观察或点远景卡解盲）。'},
+{head:'人工栽培与随时引入',body:'不受荒野与产地限制！在城镇花房、工坊、温室或室内直接提及真名/别名，或点右上「告诉正文」，均可作为人工养殖、药材库存或见闻顺畅引入。'},
+{head:'本轮门控诊断',body:liveLine.replace(/^当前现场：/,'')}
+]
+};
+}
+if (domain=== 'material'){
+const status= pres.guaranteedHere? '天象伴生必现':(pres.activeHere? '本地可采集':'可点名/交易引入');
+const liveLine= pres.guaranteedHere
+? '受当前活跃天象或现象伴生影响，本轮在当地直接进入必现候选。'
+:pres.activeHere
+? '所在地与时令匹配，在行动中写出采集/勘探意图或直接点名即可登场。'
+:'当前不在本地自然产区，仍可作为随身库存、商铺交易、炼金配方或谈资点名唤醒。';
+return{
+status,
+lines:[
+{head:'不随走路盲刷',body:'材料默认不随日常赶路随机塞入正文，避免无关矿草刷屏。'},
+{head:'三条登场途径',body:'① 对应天象或现象触发伴生影响；② 玩家行动写出「采集 / 采摘 / 勘探 / 寻找材料」且产地时令匹配；③ 对话直接提及名称/别名（或点右上「告诉正文」）按需唤醒，或经城镇委托传闻获知。'},
+{head:'本轮门控诊断',body:liveLine}
+]
+};
+}
+if (domain=== 'creature'){
+const poolSource= pres.poolSource||(channel=== 'codex_only'? 'codex_only':channel=== 'companion'? 'companion':'wild');
+let status= '可点名引述';
+let liveLine= '当前所在地、空间尺度或时段未满足自然出没门槛（可展开上方三维/地理栏核对，或直接提及名称作为传闻谈资引入）。';
+if (poolSource=== 'codex_only'){
+status= '纯档案设定';
+liveLine= '本条为纯图鉴设定档案，不参与野外随机抽选，可点右上「告诉正文」或在对话中提及名称引入。';
+} else if (poolSource=== 'companion'){
+status= pres.companionEligible? '伴生可出没':'伴生待机';
+liveLine= pres.companionEligible
+? '当前环境满足伴生生灵随行条件，可按伴生轨道自然现身。'
+:'当前环境暂未激活该伴生生灵的随行出没条件，可直接点名互动。';
+} else if (pres.activeHere){
+status= '本地可遭遇';
+liveLine= '所在地、体型空间、活动时段与水域冷暖四道门槛均已通过，处于本地自然遭遇候选池。';
+}
+return{
+status,
+lines:[
+{head:'野外四道硬门',body:'需同时满足所在地、体型空间（室内/窄巷不刷巨兽）、活动时段与水域冷暖；荒野基础率最高、城镇极低、结界内不刷野怪，同一场景抽签后驻留 5 轮。'},
+{head:'远景解盲与点名',body:'远景掠影不会直接揭开真名与原彩立绘，写出靠近观察/交锋或点远景卡「近前查看」即可解盲；对话点名唤醒后被动冷却 2 轮（主动点「告诉正文」不吃冷却）。'},
+{head:'本轮门控诊断',body:liveLine}
+]
+};
+}
+if (domain=== 'weather'|| domain=== 'phenology'){
+const status= pres.activeHere? '本轮候选池内':'可追逐/引导';
+const liveLine= pres.activeHere
+? '当前大区/子区季节与三维环境轴已命中，处于本轮自然演化候选池。'
+:'当前区域季节或环境轴暂未进入本轮候选池，可通过剧情追逐观测或点右上「告诉正文」引导风向。';
+return{
+status,
+lines:[
+{head:'环境轴自然推演',body:'由当前大区与子区的温度、湿度、魔力及安全度按节律推演；随口提及天象名称不会触发被动蓝灯，防止闲聊意外篡改天气。'},
+{head:'主动追逐与引入',body:'在行动中描述追逐、观测该奇景，或点击右上「告诉正文」，即可在后续回合加权引导或作为见闻引入。'},
+{head:'本轮门控诊断',body:liveLine}
+]
+};
+}
+if (domain=== 'book'){
+const tier= String(entry?.infoTier|| '').trim();
+const isLost= tier=== '失传';
+const status= isLost? '失传 · 需直呼书名':'书肆流通 / 话题可唤';
+const liveLine= isLost
+? '分级为「失传」孤本：不会出现在寻常书肆货架，且禁用泛关联词触发，必须在对话中直呼书名/外号或经遗迹剧情发掘。'
+:`分级为「${tier|| '常规流通'}」：可在对应产地城镇书肆/图书馆刷出并点击「去买书 / 拾阅」，在当地聊及关联话题或跨区直呼书名均可唤醒。`;
+return{
+status,
+lines:[
+{head:'书肆上架与拾阅',body:'身处城镇书店、学府或图书馆时自动刷新当期书架（期刊报纸仅在城镇与结界流通），可点「去买书 / 拾阅」在下一轮自然入手。'},
+{head:'话题与书名唤醒',body:'普通书籍在产地聊到关联词即可唤醒；直呼书名可跨区引述；「失传」禁书孤本仅限直呼书名/外号唤醒。'},
+{head:'本条流通诊断',body:liveLine}
+]
+};
+}
+if (domain&& domain.startsWith('custom_')){
+if (channel=== 'codex_only'|| entry?.admission?.poolEligible=== false) return null;
+const status= pres.activeHere? '当前条件命中':'按规则抽选';
+return{
+status,
+lines:[
+{head:'拓展域抽选',body:'当本条目的环境与地域条件满足时自动参与每轮加权抽选，命中后向正文投递简报。'},
+{head:'本轮状态',body:pres.activeHere? '当前环境信号已满足本条入池规则。':'当前环境信号暂未命中本条入池规则。'}
+]
+};
+}
+return null;
+}
+function renderCodexTriggerGuideHtml(opts={}){
+const{domain,entry,presentation}= opts;
+if (!domain|| !entry) return '';
+const spec= codexTriggerGuideBuildSpec(domain,entry,presentation);
+if (!spec|| !Array.isArray(spec.lines)|| !spec.lines.length) return '';
+const rowsHtml= spec.lines.map(row=>
+`<div class="aw-trigger-guide-line"><strong>${esc(row.head)}：</strong><span>${esc(row.body)}</span></div>`
+).join('');
+return `<details class="aw-trigger-guide-details" data-aw-trigger-guide="${esc(domain)}"><summary><span class="aw-trigger-guide-summary-left">${renderUiIcon('compass',12)}<span>登场与唤醒途径</span></span><span class="aw-trigger-guide-status">${esc(spec.status)}</span></summary><div class="aw-trigger-guide-body">${rowsHtml}</div></details>`;
+}
 // ---- ui/units/loreDomainCacheUnit.js ----
 let awLoreActiveCodexCache= null;
 const awLoreCodexCacheBuckets= new WeakMap();
@@ -36455,13 +38752,20 @@ const url= new URL(raw);
 return url.hostname&& !url.username&& !url.password&& /^https?:$/.test(url.protocol)? url.href:'';
 } catch (_){return '';}
 }
+function awLoreManifestFieldLocked(entry,fd,open){
+if (open) return false;
+if (entry?.defaultMasked=== true) return true;
+if (Array.isArray(entry?.lockedFields)&& entry.lockedFields.includes(fd.key)) return true;
+return fd.visibility=== 'locked';
+}
 function awLoreManifestView(layout,entry,unlocked,browseAll,peek={}){
 const open= Boolean(unlocked|| browseAll|| peek.full);
-const named= !layout.hideWhenLocked|| open|| Boolean(peek.title);
+const titleMasked= Boolean(layout.hideWhenLocked|| entry?.defaultMasked=== true);
+const named= !titleMasked|| open|| Boolean(peek.title);
 const fields= Object.create(null);
 const source= entry?.fields||{};
 for (const fd of layout.fields){
-if (fd.slot=== 'prompt-only'|| fd.slot=== 'illustration'||(!open&& fd.visibility=== 'locked')) continue;
+if (fd.slot=== 'prompt-only'|| fd.slot=== 'illustration'|| awLoreManifestFieldLocked(entry,fd,open)) continue;
 if (Object.hasOwn(source,fd.key)) fields[fd.key]= String(source[fd.key]?? '').trim();
 }
 return{open,named,fields,peek};
@@ -36483,9 +38787,14 @@ const source= entry?.fields||{};
 for (const fd of layout.fields){
 if (fd.slot=== 'prompt-only'|| !Object.hasOwn(source,fd.key)) continue;
 const image= fd.slot=== 'illustration';
-const value= image? awLoreManifestImageUrl(source[fd.key]):String(source[fd.key]?? '').trim();
+const validImgs= image&& Array.isArray(entry?.imageMap?.[fd.key])
+? entry.imageMap[fd.key]
+.map(item=>(item&& typeof item=== 'object'?{...item,url:awLoreManifestImageUrl(item.url)}:null))
+.filter(item=> item&& item.url)
+:[];
+const value= image?(validImgs[0]?.url|| awLoreManifestImageUrl(source[fd.key])):String(source[fd.key]?? '').trim();
 if (!value) continue;
-const locked= !view.open&& fd.visibility=== 'locked';
+const locked= awLoreManifestFieldLocked(entry,fd,view.open);
 const peeked= Boolean(locked&& view.peek.fields?.has(fd.peekKey));
 const field= `data-aw-cd-field="${esc(fd.key)}"`;
 const label= esc(fd.label);
@@ -36496,7 +38805,9 @@ const maskSlot= slot=== 'pill'? 'section':slot;
 target.push(`<div class="aw-lore-sec" data-aw-cd-slot="${maskSlot}" ${field}><div class="aw-lore-lbl">${label}</div>${awLoreManifestMask(fd,value,peeked)}</div>`);
 } else if (image){
 illustrations.push(renderCodexIllustrationHtml({
-imageUrl:value,title:view.named? entry.name:fd.label,
+imageUrl:value,
+images:validImgs.length? validImgs:undefined,
+title:view.named? entry.name:fd.label,
 concealed:locked,isPeekedImage:peeked,nameRevealed:view.named,
 maskedTitle:'未知词条 · 临时偷看原图',
 boxAttrs:`data-aw-cd-image="${esc(fd.peekKey)}"`,
@@ -38672,6 +40983,8 @@ label:initTitle,iconKey:initMeta.iconKey,
 title:initTitle,
 order:Number.isFinite(initMeta.order)? Math.max(60,Math.min(98,initMeta.order)):70,
 ...codexManifestPresentation(initMeta.presentation),
+...(codexManifestWatermarkSrc(initMeta.presentation)?{watermarkSrc:codexManifestWatermarkSrc(initMeta.presentation)}:{}),
+...(initMeta.packId?{packId:initMeta.packId}:{}),
 initialState:()=>({search:'',selectedId:'',filterValues:{},collapsedGroups:[],browseAll:false,_ephemeralBrowseAll:true}),
 onOpenTerm(name,st){
 resetManifestView(st);
@@ -38704,10 +41017,17 @@ const it= d.sel;
 const view= d.views.get(it);
 const maskedTitle= `??? · 未知${d.title}`;
 const title= view.named? it.name:maskedTitle;
-const titleLocked= d.layout.hideWhenLocked&& !view.open;
+const titleLocked=(d.layout.hideWhenLocked|| it.defaultMasked=== true)&& !view.open;
 const parts= awLoreManifestArticleParts(d.layout,it,view);
-const canRecord= !view.unlocked&&(d.layout.hideWhenLocked|| d.layout.fields.some(fd=>
-fd.visibility=== 'locked'&& fd.slot !== 'prompt-only'&& it.fields?.[fd.key]));
+const triggerGuideHtml= !d.codexOnly
+? renderCodexTriggerGuideHtml({
+domain:domainId,
+entry:it,
+presentation:api?.codex?.getEntryPresentation?.({domain:domainId,entryId:it.id})
+})
+:'';
+const canRecord= !view.unlocked&&(d.layout.hideWhenLocked|| it.defaultMasked=== true|| d.layout.fields.some(fd=>
+(fd.visibility=== 'locked'||(Array.isArray(it.lockedFields)&& it.lockedFields.includes(fd.key)))&& fd.slot !== 'prompt-only'&& it.fields?.[fd.key]));
 const canRevoke= view.manual&& !d.picked.has(it.id);
 const hookSpec= canRecord&& api?.codex?.manualRecord?{
 mode:'explore',title:'收录提示',manualBtnLabel:'手动补录图鉴',
@@ -38725,19 +41045,32 @@ else fields.add(key);
 st.peek.entryId= fields.size? it.id:'';
 };
 return{
-...parts,title,maskedTitle,locked:titleLocked,masked:titleLocked,
+...parts,
+html:`${triggerGuideHtml}${parts.html|| ''}`,
+title,maskedTitle,locked:titleLocked,masked:titleLocked,
 titleHtml:titleLocked? `<button type="button" class="aw-card-title" data-aw-codex-title-mask="1" aria-pressed="${view.named}" aria-label="${view.named? '盖回名称':'临时查看名称'}">${esc(title)}</button>`:undefined,
 entry:d.codexOnly|| !view.named? null:it,entryId:it.id,fragments:[],hookSpec,
 ...(d.codexOnly?{cueBtnHtml:'',maskActionsHtml:'',entryCue:{active:false}}:{}),
 onTitleMask:()=> flip('__title__'),
 onFragment:btn=> flip(btn.getAttribute('data-aw-codex-fragment')),
-illustrationSpec:box=>({
-images:[],
+illustrationSpec:box=>{
+const peekKey= box?.getAttribute?.('data-aw-cd-image')|| '';
+const fd= d.layout.fields.find(f=> f.slot=== 'illustration'&&(!peekKey|| f.peekKey=== peekKey));
+const isLocked= fd? awLoreManifestFieldLocked(it,fd,view.open):true;
+const isPeeked= Boolean(isLocked&& fd&& view.peek.fields?.has(fd.peekKey));
+const validImgs= fd&&(!isLocked|| isPeeked)&& Array.isArray(it.imageMap?.[fd.key])
+? it.imageMap[fd.key]
+.map(item=>(item&& typeof item=== 'object'?{...item,url:awLoreManifestImageUrl(item.url)}:null))
+.filter(item=> item&& item.url)
+:[];
+return{
+images:validImgs,
 onToggleImagePeek:()=>{
-flip(box.getAttribute('data-aw-cd-image'));
+flip(peekKey);
 (liveCtx.requestRender|| liveCtx.renderCodexModal)?.(true);
 }
-}),
+};
+},
 onManualRecord:()=>{
 resetManifestView(st);
 if (canRevoke) revokeCodexManualEntries(null,opts,domainId,it.id);
@@ -39089,7 +41422,8 @@ return String(a.id).localeCompare(String(b.id));
 });
 }
 function getVisiblePages(checkCtx){
-return getAllPages().filter(p=> isPageVisible(p,checkCtx|| liveCtx));
+const baseVisible= getAllPages().filter(p=> isPageVisible(p,checkCtx|| liveCtx));
+return filterVisiblePagesForActivePack(baseVisible,checkCtx|| liveCtx);
 }
 function getPage(pageId){
 const id= String(pageId|| '');
@@ -39184,13 +41518,20 @@ liveCtx.closeOtherPanels('codex');
 }
 const name= String(termName|| '');
 const rawReqDomain= domain? String(domain):'';
-const reqDomain= rawReqDomain=== 'books'? 'book':(rawReqDomain=== 'phenomena'? 'phenology':rawReqDomain);
+let reqDomain= rawReqDomain=== 'books'? 'book':(rawReqDomain=== 'phenomena'? 'phenology':rawReqDomain);
+const crossPack= resolvePackForTerm(name,reqDomain,liveCtx);
+if (crossPack&& liveCtx.UI){
+liveCtx.UI.activePackId= crossPack.packId;
+if (!reqDomain) reqDomain= crossPack.domainId;
+}
 let targetDomain= 'weather';
-if (reqDomain&& pages.has(reqDomain)&& isPageVisible(pages.get(reqDomain),liveCtx)){
+const visNow= getVisiblePages(liveCtx);
+if (reqDomain&& pages.has(reqDomain)&& visNow.some(p=> p.id=== reqDomain)){
 targetDomain= reqDomain;
-} else if (!pages.has('weather')|| !isPageVisible(pages.get('weather'),liveCtx)){
-const vis= getVisiblePages(liveCtx);
-if (vis[0]) targetDomain= vis[0].id;
+} else if (reqDomain&& pages.has(reqDomain)&& isPageVisible(pages.get(reqDomain),liveCtx)){
+targetDomain= reqDomain;
+} else if (!pages.has('weather')|| !visNow.some(p=> p.id=== 'weather')){
+if (visNow[0]) targetDomain= visNow[0].id;
 }
 clearSubviews();
 if (liveCtx.UI){
@@ -39282,7 +41623,7 @@ clearPagePeek(crashedState||{});
 }
 if (shell.headDiv){
 shell.headDiv._awKey= null;
-shell.headDiv.innerHTML= `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">${esc(pageName)}</span> <span class="aw-tag-pill">渲染异常</span></div>
+shell.headDiv.innerHTML= `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)} <span class="aw-note-muted">${esc(pageName)}</span> <span class="aw-tag-pill">渲染异常</span></div>
         <button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="关闭图鉴">×</button>`;
 const closeBtn= shell.headDiv.querySelector('[data-aw-cx-act="close"], [data-aw-cx="close"]');
 if (closeBtn){
@@ -39348,7 +41689,7 @@ const actionsHtml= actions.map((act,idx)=>
 `<button type="button" class="aw-chip${act.active? ' aw-chip--on':''}" data-aw-decl-act="${idx}"${act.disabled? ' disabled':''}${act.title? ` title="${esc(act.title)}"`:''}>${esc(act.label|| '')}</button>`
 ).join('');
 if (shell.headDiv){
-const defaultTitleHtml= `<div class="aw-card-title">${esc(title)}${subtitle? ` <span class="aw-note-muted">${esc(subtitle)}</span>`:''}${badgesHtml? ` ${badgesHtml}`:''}</div>`;
+const defaultTitleHtml= `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)} <span class="aw-note-muted">${esc(title)}</span>${subtitle? ` <span class="aw-note-muted">${esc(subtitle)}</span>`:''}${badgesHtml? ` ${badgesHtml}`:''}</div>`;
 updateWorkbenchShellHeader(shell,{
 ctx:liveCtx,
 domainId:page.id,
@@ -39380,6 +41721,7 @@ if (typeof hdr.afterUpdate=== 'function'){
 hdr.afterUpdate(shell,derived,pageState,liveCtx,requestRender);
 }
 }
+syncSearchRowMergeToggle(shell,liveCtx,Boolean(derived&& derived.showMergeToggle));
 const fltSpec= resolveSpec(units.filters);
 if (fltSpec=== false|| fltSpec=== null){
 updateWorkbenchFilterBar(shell,{visible:false});
@@ -39846,9 +42188,10 @@ function renderActivePage(shell,extraOpts){
 if (!shell) return;
 lastShell= shell;
 if (getActiveSubview()=== 'xsm'){
+syncSearchRowMergeToggle(shell,liveCtx,false);
 updateWorkbenchShellHeader(shell,{
 ctx:liveCtx,sharedActions:true,headKey:'xsm',onClose:closeModal,onRender:requestRender,
-titleHtml:'<div class="aw-card-title">阿斯塔利亚 · 世界</div>'
+titleHtml:`<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)}</div>`
 });
 renderXsmInspector(liveCtx,shell);
 return;
@@ -40969,7 +43312,9 @@ const opts= c.opts||{};
 const api= opts.api;
 const snap= UI.snapshot;
 const cat= api?.domains?.getCatalog?.('weather')|| opts.getCatalog?.()|| null;
-const entries= Array.isArray(cat?.enabled)? cat.enabled:[];
+const rawEntries= Array.isArray(cat?.enabled)? cat.enabled:[];
+const packFiltered= filterEntriesByActivePack(rawEntries,'weather',c);
+const entries= packFiltered.entries;
 const codex= awLoreCachedDomainCodex(api,'weather',opts.getCodex?.())||{unlocked:{}};
 const chatRev= String(snap?.chatId|| snap?.sessionKey|| snap?.msgId|| '');
 if (UI._weatherManualChatRev !== undefined&& UI._weatherManualChatRev !== chatRev){
@@ -41025,6 +43370,7 @@ const d={
 c,UI,pageState,opts,api,snap,entries,codex,unlocked,naturalUnlocked,pureChassis,domainEnabled,
 blacklistArr,mutedArr,chasedArr,blacklistSet,mutedSet,chasedSet,curReg,candMap,
 poolPolicy:poolPolicy(c,api),nextTurnCueSig,searchScores,hereOnly,regionInfo,
+showMergeToggle:packFiltered.showMergeToggle,
 sortMode:resolveCodexDomainSortMode(UI,'weather',pageState)
 };
 const filteredRaw= entries.filter(entry=>{
@@ -41414,7 +43760,7 @@ peekBannerHtml:'',
 firstAtHtml:!isFullPeeked&& isUnl? `<div class="aw-note-muted" style="margin-top:4px">首次收录：${escStamp(unlEntry.firstAt|| '本存档')} · ${esc(unlEntry.region|| '阿斯塔利亚')}</div>`:'',
 summaryHtml:`<div data-aw-weather-radar-host="1">${radar}</div>${fullBody
 ? `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}${esc(suffix)}</div>`
-:`<div class="aw-lore-meta"><div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}${esc(suffix)}</span></div></div>`}`,
+:`<div class="aw-lore-meta"><div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}${esc(suffix)}</span></div></div>`}${renderCodexTriggerGuideHtml({domain:'weather',entry:selected,presentation:pres})}`,
 dossierHtml:fullBody
 ? formatLoreSections(selected.content,selected.name,selected.summary,UI.codexTheme,Object.assign({},selected,{browseAll:Boolean(UI.codexBrowseAll)}))
 :formatLoreFragmentSections(selected.content,selected.name,selected.summary,UI.codexTheme,{
@@ -41561,8 +43907,8 @@ st.selectedId= UI.codexSelectedName;
 },
 units:{
 header:d=>({
-headKey:`${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}`,
-titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled=== false? ' <span class="aw-tag-pill">唤醒已关闭</span>':''}</div>`,
+headKey:`${d.unlockedCount}|${d.totalCount}|${d.UI.codexBrowseAll}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.nextTurnCueSig}|${d.domainEnabled}|${d.UI.activePackId|| 'world'}|${Boolean(d.UI.codexMergePacks)}`,
+titleHtml:`<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(d.c)} <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${d.unlockedCount}/${d.totalCount}</span>${d.domainEnabled=== false? ' <span class="aw-tag-pill">唤醒已关闭</span>':''}</div>`,
 actionsWrapClass:'aw-creature-fragment-controls',
 closeAriaLabel:'关闭天象图鉴',
 isLocked:()=> Boolean(d.UI.codexConfirmDialog),
@@ -41822,7 +44168,9 @@ const UI= ctx&& ctx.UI||{};
 const pageState= ensureCanonicalPageState(rawPageState,UI,'phenology');
 const opts= ctx&& ctx.opts||{};
 const result= phenologyCodexAdapterResolveState(ctx,extraOpts)||{};
-const entries= Array.isArray(result.entries)? result.entries:[];
+const rawEntries= Array.isArray(result.entries)? result.entries:[];
+const packFiltered= filterEntriesByActivePack(rawEntries,'phenology',ctx);
+const entries= packFiltered.entries;
 const eligible= Array.isArray(result.eligible)? result.eligible:[];
 const eligibleIds= new Set(eligible.map(phenologyCodexAdapterIdentity).filter(Boolean));
 const probabilities= result.probabilities&& typeof result.probabilities=== 'object'? result.probabilities:{};
@@ -41926,6 +44274,7 @@ const poolFraction= Number.isFinite(emptyProbability)? Math.max(0,1 - emptyProba
 const volumes= Array.from(new Set([...phenologyCodexAdapterVolumes,...rows.map(row=> row.volumeLabel).filter(Boolean)]));
 return{UI,pageState,opts,result,entries,rows,filtered,browseAll,volume,valence,severity,trend,onlyHere,regionInfo,
 volumes,geo,picked,poolFraction,passCount,encounteredCount:rows.filter(row=> row.encountered).length,
+showMergeToggle:packFiltered.showMergeToggle,
 gaugesExpanded:pageState&& pageState.gaugesExpanded !== undefined? Boolean(pageState.gaugesExpanded):Boolean(UI.phenologyGaugesExpanded)};
 }
 function phenologyCodexAdapterGaugeHtml(view,selectedRow){
@@ -42061,9 +44410,10 @@ manual:manualMap,encounter:false,peek:peekView.fields,browseAll:false,
 extraSections:[{key:'trigger_reqs',label:'五槽与触发条件',style:'aw-lore-sec',icon:'◈',text:`${timing|| '随当地环境气机自然演化'} ｜ 地域：${regionHint} ｜ 时令：${row.season}`,html:requirements}]})
 :(content? formatLoreSections(content,entry.name,entry.summary,UI.codexTheme,entry):`<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(entry.summary|| '暂无景象描述。')}</div></div>`);
 const paramsHtml= phenologyCodexAdapterDetailParamsHtml(row,isMasked);
+const triggerGuideHtml= renderCodexTriggerGuideHtml({domain:'phenology',entry,presentation:row.presentation});
 const summaryHtml= isMasked
-? `<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel|| '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span data-aw-pheno-timing="1">${esc(timing|| '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>`
-:`<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>`;
+? `<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel|| '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span data-aw-pheno-timing="1">${esc(timing|| '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>${triggerGuideHtml}`
+:`<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>${triggerGuideHtml}`;
 const hookSpec= isMasked?{mode:'explore',title:'探索提示',text:'前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。',extraHtml:clueHtml,manualBtnLabel:'手动补录图鉴',manualBtnAttrs:'data-aw-pheno-manual-record="1"'}
 :(manual&& !natural?{mode:'manual_recorded',title:'收录提示',text:'本条目为手动补录，未向故事正文投递任何内容。',manualBtnLabel:'撤回手动补录',manualBtnAttrs:'data-aw-pheno-manual-record="1"'}:{mode:'hidden'});
 return{title:entry.name,entry,entryId:row.id,name:entry.name,content,summary:entry.summary|| '',fragments,
@@ -42814,7 +45164,13 @@ legacyZoomAttr:spec.kind=== 'plant'? 'data-aw-creature-image-zoom':undefined,
 wrapAttrs:spec.imageWrapAttrs
 })
 :'';
-const summaryHtml= creatureResourceBuildPublicSummaryHtml(entry,resource,spec.kind=== 'plant',showTrueTitle,idInfo,presentation,api);
+const summaryBaseHtml= creatureResourceBuildPublicSummaryHtml(entry,resource,spec.kind=== 'plant',showTrueTitle,idInfo,presentation,api);
+const triggerGuideHtml= renderCodexTriggerGuideHtml({
+domain:spec.kind=== 'plant'? 'plant':'material',
+entry,
+presentation
+});
+const summaryHtml= `${summaryBaseHtml}${triggerGuideHtml}`;
 const dossierHtml= formatResourceFragmentSections(entry,UI.codexTheme|| 'journal',{
 mode:'peek',
 canReveal:isPlantKind? !browseAll:(!known&& !browseAll),
@@ -43000,9 +45356,11 @@ if (!stateBag.filterValues.category) stateBag.filterValues.category= 'all';
 if (!stateBag.filterValues.grade) stateBag.filterValues.grade= 'all';
 const sortMode= resolveCodexDomainSortMode(UI,'material',stateBag);
 const cat= api&& api.domains&& api.domains.getCatalog? api.domains.getCatalog('material'):null;
-const entries=((cat&&(cat.enabled|| cat.all))|| []).filter(entry=>
+const rawEntries=((cat&&(cat.enabled|| cat.all))|| []).filter(entry=>
 entry&& entry.role !== 'occultMeta'&& entry.role !== 'meta'&& entry.subkind !== 'plant'&& entry.domain !== 'plant'
 );
+const packFiltered= filterEntriesByActivePack(rawEntries,'material',c);
+const entries= packFiltered.entries;
 const codex= awLoreCachedDomainCodex(api,'material',null)||{};
 const naturalSeen= new Set([...(codex.seen|| []),...Object.keys(codex.unlocked||{})]);
 const recordOf= entry=> creatureResourceRecordState(entry,{
@@ -43099,7 +45457,7 @@ const guaranteedMatCount= Array.isArray(state&& state.guaranteedRefs)
 :resources.filter(r=> r&&(r.guaranteedEffective|| r.guaranteed)).length;
 return{
 c,UI,opts,api,stateBag,sortMode,entries,list,resources,resourceMap,
-hereOnly,regionInfo,
+hereOnly,regionInfo,showMergeToggle:packFiltered.showMergeToggle,
 recordOf,isMaterialKnown,q,status,categoryFilter,gradeFilter,categories,grades,
 selected,selectedId,pureChassis,occultEnabled,collectedCount,eligibleMatCount,guaranteedMatCount
 };
@@ -43169,10 +45527,10 @@ d.selectedId= canonicalId;
 },
 units:{
 header:(d,stateBag,liveCtx,extraOpts)=>({
-headKey:`material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.UI.codexTheme|| 'journal'}`,
+headKey:`material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.hereOnly}|${d.regionInfo.regionId}|${d.pureChassis}|${d.UI.codexTheme|| 'journal'}|${d.UI.activePackId|| 'world'}|${Boolean(d.UI.codexMergePacks)}`,
 force:Boolean(extraOpts&& extraOpts.domainChanged),
 closeAriaLabel:'关闭材料图鉴',
-titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
+titleHtml:`<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx|| d.c)} <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
 browseToggle:{
 pressed:Boolean(d.stateBag.browseAll),
 dataAttribute:'data-aw-material-browse="1"',
@@ -43577,13 +45935,18 @@ view.lightbox= null;
 }
 }
 function collectCreatureUnifiedPool(c,state){
-const monsters=(state.entries|| []).filter(entry=> entry&&(entry.subdomain=== 'monster'||(!entry.subdomain&& !entry.subkind&& entry.codexId)));
+const rawMonsters=(state.entries|| []).filter(entry=> entry&&(entry.subdomain=== 'monster'||(!entry.subdomain&& !entry.subkind&& entry.codexId)));
 const plantPool= creatureResourceCollectPlants(c,state);
+const monsterPack= filterEntriesByActivePack(rawMonsters,'creature',c);
+const plantPack= filterEntriesByActivePack(plantPool.plants,'plant',c);
 return{
-monsters,
+monsters:monsterPack.entries,
 ...plantPool,
-monsterCount:monsters.length,
-totalCount:monsters.length + plantPool.plantCount
+plants:plantPack.entries,
+monsterCount:monsterPack.entries.length,
+plantCount:plantPack.entries.length,
+totalCount:monsterPack.entries.length + plantPack.entries.length,
+showMergeToggle:Boolean(monsterPack.showMergeToggle|| plantPack.showMergeToggle)
 };
 }
 function resolveContext(liveCtx,rawPageState,extraOpts){
@@ -43630,7 +45993,7 @@ if (!monsterEnabled&& plantEnabled) activeSubkind= 'plant';
 else if (monsterEnabled&& !plantEnabled) activeSubkind= 'monster';
 view.subkind= activeSubkind;
 const poolData= collectCreatureUnifiedPool(c,state);
-const{monsters,plants,plantResourceRows,plantResourceMap,monsterCount,plantCount,totalCount}= poolData;
+const{monsters,plants,plantResourceRows,plantResourceMap,monsterCount,plantCount,totalCount,showMergeToggle}= poolData;
 const unlocked= state.unlocked||{};
 const materialCodex= awLoreCachedDomainCodex(api,'material',null)||{};
 const plantCodex= awLoreCachedDomainCodex(api,'plant',null)||{};
@@ -43921,12 +46284,12 @@ clearPagePeek(pageState);
 const setupKey= JSON.stringify([
 activeSubkind,monsterEnabled,plantEnabled,view.category,view.level,view.status,curRarityFilter,view.rarityOpen,Boolean(view.batchOpen),
 state.enabled,headerCollected,headerTotal,monsterCount,plantCount,hereMonsterCount,herePlantCount,view.browseAll,hereOnly,regionInfo.regionId,
-pureChassis,chatRevision,Boolean(filteredMonsters.length),sortMode
+pureChassis,chatRevision,Boolean(filteredMonsters.length),sortMode,UI.activePackId|| 'world',Boolean(UI.codexMergePacks)
 ]);
 return{
 c,UI,pageState,opts,api,readCreatureState,state,domainChanged,triggerRender,view,sortMode,
 activeSubkind,monsterEnabled,plantEnabled,poolData,monsters,plants,plantResourceRows,plantResourceMap,monsterCount,plantCount,totalCount,
-hereOnly,regionInfo,hereMonsterCount,herePlantCount,hereTotalCount,
+hereOnly,regionInfo,hereMonsterCount,herePlantCount,hereTotalCount,showMergeToggle,
 unlocked,modes,mutedIds,lights,pureChassis,occultEnabled,chatRevision,plantRecord,isPlantKnown,
 dispatchJournal,canReset,canBatchFeed,updateFragments,rows,categories,hiddenMonster,
 headerCollected,headerTotal,curRarityFilter,unifiedCandidates,filteredMonsters,
@@ -44161,7 +46524,7 @@ containMode:true,
 legacyZoomAttr:'data-aw-creature-image-zoom',
 wrapAttrs:'data-aw-creature-image="1"'
 }),
-summaryHtml:`${monsterSummaryBodyHtml}${concealed? exploration:''}`,
+summaryHtml:`${monsterSummaryBodyHtml}${renderCodexTriggerGuideHtml({domain:'creature',entry:selected,presentation:selectedMonsterPres})}${concealed? exploration:''}`,
 dossierHtml:formatCreatureSections(selected,UI.codexTheme,{
 mode:'peek',
 canReveal,
@@ -44473,7 +46836,7 @@ force:d.domainChanged,
 closeAriaLabel:'关闭生物图鉴',
 actionsWrapClass:'aw-creature-fragment-controls',
 isLocked:()=> Boolean(d.UI.creatureCodex&& d.UI.codexConfirmDialog),
-titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">生物图鉴${subtitleSuffix}</span> <span class="aw-tag-pill">已收录 ${d.headerCollected}/${d.headerTotal}</span>${d.state.enabled|| d.activeSubkind=== 'plant'? '':' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
+titleHtml:`<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(d.c)} <span class="aw-note-muted">生物图鉴${subtitleSuffix}</span> <span class="aw-tag-pill">已收录 ${d.headerCollected}/${d.headerTotal}</span>${d.state.enabled|| d.activeSubkind=== 'plant'? '':' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
 browseToggle:{
 pressed:Boolean(d.view.browseAll),
 dataAttribute:'data-aw-creature-explore="1"',
@@ -44923,13 +47286,13 @@ const row= phenologyCodexSelectRow(view,state);
 if (UI._phenologyLastSelectedId&& UI._phenologyLastSelectedId !==(row&& row.id)) clearPeek(UI,state);
 UI._phenologyLastSelectedId= row? row.id:'';
 if (state.peek.entryId&& state.peek.entryId !==(row&& row.id)) clearPeek(UI,state);
-return{view,row};
+return{view,row,showMergeToggle:view.showMergeToggle};
 },
 units:{
-header:({view})=>({
+header:({view},_ps,liveCtx)=>({
 title:'阿斯塔利亚 · 世界',subtitle:'现象图鉴',badges:[`已收录 ${view.encounteredCount}/${view.entries.length}`],
-titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
-headKey:`phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo&& view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
+titleHtml:`<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx|| context)} <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
+headKey:`phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo&& view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}|${view.UI.activePackId|| 'world'}|${Boolean(view.UI.codexMergePacks)}`,
 closeAriaLabel:'关闭现象图鉴',actionsWrapClass:'aw-creature-fragment-controls',
 isLocked:()=> Boolean(view.UI.codexConfirmDialog),
 browseToggle:{pressed:view.browseAll,dataAttribute:'data-aw-pheno-cx="toggle-mask" data-aw-pheno-explore="1"',
@@ -47147,7 +49510,9 @@ const rawBooks= Array.isArray(codex.books)&& codex.books.length
 :(Array.isArray(catalog?.enabled)&& catalog.enabled.length
 ? catalog.enabled
 :(Array.isArray(catalog?.books)? catalog.books:[]));
-const entries= rawBooks.filter(entry=> entry&& entry.enabled !== false&& !entry.disabled);
+const rawEntries= rawBooks.filter(entry=> entry&& entry.enabled !== false&& !entry.disabled);
+const packFiltered= filterEntriesByActivePack(rawEntries,'book',pageCtx);
+const entries= packFiltered.entries;
 const occultEnabled= bookResolveOccultEnabled(codex,api,opts);
 const domainEnabled= api?.pool?.isDomainEnabled? api.pool.isDomainEnabled('book') !== false:true;
 const sortMode= resolveCodexDomainSortMode(UI,'book',pageState);
@@ -47317,6 +49682,7 @@ periodicalTodayCount,
 revealedCount,
 activeBookShopIntent,
 canUseBookShop,
+showMergeToggle:packFiltered.showMergeToggle,
 searchMatchByKey
 };
 },
@@ -47339,8 +49705,8 @@ if (pageState) pageState.selectedId= key;
 },
 units:{
 header:(d,pageState,liveCtx)=>({
-headKey:`book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState&& pageState.browseAll)}|${d.hereOnly}|${d.regionInfo&& d.regionInfo.regionId}`,
-titleHtml:`<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">已收录 ${d.revealedCount}/${d.entries.length}</span>${d.periodicalTodayCount > 0? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>`:''}${d.domainEnabled? '':' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
+headKey:`book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState&& pageState.browseAll)}|${d.hereOnly}|${d.regionInfo&& d.regionInfo.regionId}|${d.UI&& d.UI.activePackId|| 'world'}|${Boolean(d.UI&& d.UI.codexMergePacks)}`,
+titleHtml:`<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx|| baseCtx)} <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">已收录 ${d.revealedCount}/${d.entries.length}</span>${d.periodicalTodayCount > 0? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>`:''}${d.domainEnabled? '':' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
 closeAriaLabel:'关闭书籍图鉴',
 browseToggle:{
 pressed:Boolean(pageState&& pageState.browseAll),
@@ -47562,7 +49928,7 @@ cueBtnHtml:'',
 peekBannerHtml:'',
 illustrationHtml:parts.illustrationHtml,
 illustrationSpec:parts.illustrationSpec,
-dossierHtml:parts.dossierHtml,
+dossierHtml:`${renderCodexTriggerGuideHtml({domain:'book',entry:d.selectedEntry})}${parts.dossierHtml|| ''}`,
 fragmentSelector:'[data-aw-book-mask]',
 onFragment:btn=>{
 const key= btn&& btn.getAttribute? btn.getAttribute('data-aw-book-mask'):'';
@@ -47940,13 +50306,14 @@ const cdnCfg= opts.api?.cdn?.getConfig
 ? opts.getCdnConfig()
 :{enabled:false,repo:defaultRepo,targetVersion:currentVersion,activeVersion:currentVersion});
 const curVer= String(opts.scriptVersion||(cdnCfg&& cdnCfg.activeVersion)|| currentVersion);
+syncSearchRowMergeToggle(shell,c,false);
 updateWorkbenchShellHeader(shell,{
 ctx:c,
 domainId:'master',
 sharedActions:true,
 force:true,
-headKey:`master|${curVer}`,
-titleHtml:`<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>`
+headKey:`master|${curVer}|${UI.activePackId|| 'world'}`,
+titleHtml:`<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>${renderCodexBrandBreadcrumbHtml(c)} · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>`
 });
 triggerSilentVersionCheck(false);
 if (shell.filtersDiv) shell.filtersDiv.style.display= 'none';
@@ -48040,13 +50407,7 @@ modulesHtml += `<div class="aw-mod-row" data-aw-domain-enable-row="1" style="fle
       </div>
       <div class="aw-mod-desc" data-aw-domain-toggle-hint="1">${esc(domainToggleHint)}</div>
     </div>`;
-if (customPages.length){
-const buttons= customPages.map(page=>{
-const on= !disabledPages.has(page.id);
-return `<button type="button" class="aw-chip ${on? 'aw-chip--on':''}" data-aw-custom-page="${esc(page.id)}" aria-pressed="${on}">${esc(page.label|| page.title|| page.id)}</button>`;
-}).join(' ');
-modulesHtml += `<div class="aw-mod-row"><span class="aw-mod-name">附属扩展页签</span><span>${buttons}</span></div>`;
-}
+modulesHtml += renderMasterWorldPacksHtml(c,customPages,disabledPages);
 rows.forEach(([id,title,desc,on])=>{
 const fsCtrlHtml= id=== 'text'
 ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:calc(11px * var(--aw-font-scale, 1));color:var(--theme-text-secondary,#5c4935)">
@@ -48091,7 +50452,7 @@ const curCodexSizeId= UI.codexMaximized
 ? 'wide'
 :(Math.abs((UI.codexW|| 0) - 1280) <= 6&& Math.abs((UI.codexH|| 0) - 840) <= 6? 'large':'custom')));
 const curFontScale= Number.isFinite(UI.fontScale)? UI.fontScale:1;
-let entryHtml= `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴排版</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label])=> `<button type="button" class="aw-chip ${UI.codexTheme=== id? 'aw-chip--on':''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row aw-master-codex-size-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴窗体</span>${[['default','标准'],['wide','宽屏'],['large','巨幅'],['max','铺满'],['center','居中']].map(([id,label])=> `<button type="button" class="aw-chip ${curCodexSizeId=== id? 'aw-chip--on':''}" data-aw-master-codex-size="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">全局字号</span>${CODEX_FONT_SCALE_PRESETS.map(([sc,label])=> `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFontScale,sc)? 'aw-chip--on':''}" data-aw-master-fscale="${sc}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图标配色</span><button type="button" class="aw-chip ${UI.iconMode !== 'mono'? 'aw-chip--on':''}" data-aw-icon-mode="svg">原版彩线 SVG</button><button type="button" class="aw-chip ${UI.iconMode=== 'mono'? 'aw-chip--on':''}" data-aw-icon-mode="mono">素色墨线 SVG</button></div><div class="aw-mod-row">
+let entryHtml= `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴排版</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label])=> `<button type="button" class="aw-chip ${UI.codexTheme=== id? 'aw-chip--on':''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div>${renderMasterSkinRowHtml(c)}<div class="aw-chip-row aw-master-codex-size-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴窗体</span>${[['default','标准'],['wide','宽屏'],['large','巨幅'],['max','铺满'],['center','居中']].map(([id,label])=> `<button type="button" class="aw-chip ${curCodexSizeId=== id? 'aw-chip--on':''}" data-aw-master-codex-size="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">全局字号</span>${CODEX_FONT_SCALE_PRESETS.map(([sc,label])=> `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFontScale,sc)? 'aw-chip--on':''}" data-aw-master-fscale="${sc}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图标配色</span><button type="button" class="aw-chip ${UI.iconMode !== 'mono'? 'aw-chip--on':''}" data-aw-icon-mode="svg">原版彩线 SVG</button><button type="button" class="aw-chip ${UI.iconMode=== 'mono'? 'aw-chip--on':''}" data-aw-icon-mode="mono">素色墨线 SVG</button></div><div class="aw-mod-row">
       <span class="aw-mod-name">界面布局编辑</span>
       <span class="aw-chip-row">
         <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation=== 'col'? '工具栏:竖排':'工具栏:横排'}</button>
@@ -49076,6 +51437,38 @@ const next= new Set(store.getPrefs?.()?.disabledCustomPages|| []);
 if (!next.delete(id)) next.add(id);
 await patchSharedPrefs({disabledCustomPages:[...next]});
 if (isActiveContinuation()&& !c.storeDrivesMaster) c.pageRegistry.syncActiveShell(true);
+};
+});
+mp.querySelectorAll('[data-aw-world-pack-toggle]').forEach(btn=>{
+btn.onclick= async ev=>{
+ev.stopPropagation();
+const pid= btn.getAttribute('data-aw-world-pack-toggle');
+if (!pid|| pid=== 'world') return;
+const next= new Set(store.getPrefs?.()?.disabledWorldPacks|| UI.disabledWorldPacks|| []);
+if (!next.delete(pid)) next.add(pid);
+const arr= [...next];
+UI.disabledWorldPacks= arr;
+if (next.has(UI.activePackId)) UI.activePackId= 'world';
+await patchSharedPrefs({disabledWorldPacks:arr});
+if (isActiveContinuation()) renderAll(true);
+};
+});
+mp.querySelectorAll('[data-aw-pack-enter]').forEach(btn=>{
+btn.onclick= ev=>{
+ev.stopPropagation();
+const pid= btn.getAttribute('data-aw-pack-enter');
+if (pid) switchActiveWorldPack(c,pid,{fromTopSwitcher:true});
+};
+});
+mp.querySelectorAll('[data-aw-master-skin]').forEach(btn=>{
+btn.onclick= async ev=>{
+ev.stopPropagation();
+const skinId= btn.getAttribute('data-aw-master-skin');
+if (!skinId) return;
+UI.codexSkinPref= skinId;
+if (typeof c.savePrefs=== 'function') c.savePrefs();
+await patchSharedPrefs({codexSkinPref:skinId});
+if (isActiveContinuation()) renderAll(true);
 };
 });
 mp.querySelectorAll('[data-aw-mod]').forEach(btn=>{
@@ -59657,9 +62050,9 @@ UI.msgId= detectMessageId(UI.doc)?? UI.snapshot?.msgId?? host.getLastMessageId?.
 if (UI.msgId != null&& api?.store?.getFloorSnapshot){UI.snapshot= api.store.getFloorSnapshot(UI.msgId,{computeFallback:true})|| api.store.getSnapshot?.()|| null;return;} if (api?.store?.getSnapshot){UI.snapshot= api.store.getSnapshot();UI.msgId= UI.msgId?? UI.snapshot?.msgId?? null;return;}
 UI.snapshot=(UI.msgId != null? opts.computeFallback?.(UI.msgId):null)|| opts.getSnapshot?.()|| opts.computeFallback?.(UI.msgId)|| null;
 };function syncSharedPrefsFromApi(){
-const prefs= opts.api?.store?.getPrefs?.();if (!prefs|| typeof prefs !== 'object') return;for (const k of ['disabledCustomPages','modMapView','modTextFloat','modMemoBook','modMemoAutoCollect','textFloatFontSize','fontScale','iconMode','codexTheme','memoWidthPct','memoHeightPct','realismMode','weatherBracket']) if (prefs[k] !== undefined) UI[k]= prefs[k];
+const prefs= opts.api?.store?.getPrefs?.();if (!prefs|| typeof prefs !== 'object') return;for (const k of ['disabledCustomPages','disabledWorldPacks','codexSkinPref','modMapView','modTextFloat','modMemoBook','modMemoAutoCollect','textFloatFontSize','fontScale','iconMode','codexTheme','memoWidthPct','memoHeightPct','realismMode','weatherBracket']) if (prefs[k] !== undefined) UI[k]= prefs[k];
 }
-const themeSig=()=> ['iconMode','codexTheme','fontScale'].map(k=> String(UI[k])).join('|');
+const themeSig=()=> ['iconMode','codexTheme','codexSkinPref','activePackId','codexMergePacks','fontScale'].map(k=> String(UI[k])).join('|');
 let unsubscribeStore= opts.api?.store?.subscribe? opts.api.store.subscribe(['prefs','frequency','debug','wakeQuota','geo','snapshot','catalog','pool','codex','cues','memo','bookShop','tokenBudget','pendingNear','version','rollback'],changed=>{
 if (UI.destroyed) return;const list= Array.isArray(changed)? changed:[];
 const masterOpen= UI.codexOpen&& UI.codexDomain=== 'master';

@@ -21,6 +21,13 @@ const {
   isCodexFontScalePresetMatch,
   CODEX_FONT_SCALE_PRESETS
 } = require('../units/splitShellUnit');
+const {
+  renderCodexBrandBreadcrumbHtml,
+  switchActiveWorldPack,
+  syncSearchRowMergeToggle,
+  renderMasterSkinRowHtml,
+  renderMasterWorldPacksHtml
+} = require('../units/codexPackSwitcherUnit');
 
 function createMasterControlCodexPage(ctx) {
   const c = ctx || {};
@@ -202,13 +209,14 @@ function createMasterControlCodexPage(ctx) {
         ? opts.getCdnConfig()
         : { enabled: false, repo: defaultRepo, targetVersion: currentVersion, activeVersion: currentVersion });
     const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || currentVersion);
+    syncSearchRowMergeToggle(shell, c, false);
     updateWorkbenchShellHeader(shell, {
       ctx: c,
       domainId: 'master',
       sharedActions: true,
       force: true,
-      headKey: `master|${curVer}`,
-      titleHtml: `<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>阿斯塔利亚 · 世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>`
+      headKey: `master|${curVer}|${UI.activePackId || 'world'}`,
+      titleHtml: `<div class="aw-codex-title" aria-label="阿斯塔利亚世界 · 模块与系统总控"><strong>${renderCodexBrandBreadcrumbHtml(c)} · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>`
     });
     triggerSilentVersionCheck(false);
     if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
@@ -306,13 +314,7 @@ function createMasterControlCodexPage(ctx) {
       </div>
       <div class="aw-mod-desc" data-aw-domain-toggle-hint="1">${esc(domainToggleHint)}</div>
     </div>`;
-    if (customPages.length) {
-      const buttons = customPages.map(page => {
-        const on = !disabledPages.has(page.id);
-        return `<button type="button" class="aw-chip ${on ? 'aw-chip--on' : ''}" data-aw-custom-page="${esc(page.id)}" aria-pressed="${on}">${esc(page.label || page.title || page.id)}</button>`;
-      }).join(' ');
-      modulesHtml += `<div class="aw-mod-row"><span class="aw-mod-name">附属扩展页签</span><span>${buttons}</span></div>`;
-    }
+    modulesHtml += renderMasterWorldPacksHtml(c, customPages, disabledPages);
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
         ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:calc(11px * var(--aw-font-scale, 1));color:var(--theme-text-secondary,#5c4935)">
@@ -360,7 +362,7 @@ function createMasterControlCodexPage(ctx) {
           ? 'wide'
           : (Math.abs((UI.codexW || 0) - 1280) <= 6 && Math.abs((UI.codexH || 0) - 840) <= 6 ? 'large' : 'custom')));
     const curFontScale = Number.isFinite(UI.fontScale) ? UI.fontScale : 1;
-    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴排版</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row aw-master-codex-size-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴窗体</span>${[['default','标准'],['wide','宽屏'],['large','巨幅'],['max','铺满'],['center','居中']].map(([id,label]) => `<button type="button" class="aw-chip ${curCodexSizeId === id ? 'aw-chip--on' : ''}" data-aw-master-codex-size="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">全局字号</span>${CODEX_FONT_SCALE_PRESETS.map(([sc,label]) => `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFontScale, sc) ? 'aw-chip--on' : ''}" data-aw-master-fscale="${sc}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图标配色</span><button type="button" class="aw-chip ${UI.iconMode !== 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="svg">原版彩线 SVG</button><button type="button" class="aw-chip ${UI.iconMode === 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="mono">素色墨线 SVG</button></div><div class="aw-mod-row">
+    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴排版</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div>${renderMasterSkinRowHtml(c)}<div class="aw-chip-row aw-master-codex-size-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴窗体</span>${[['default','标准'],['wide','宽屏'],['large','巨幅'],['max','铺满'],['center','居中']].map(([id,label]) => `<button type="button" class="aw-chip ${curCodexSizeId === id ? 'aw-chip--on' : ''}" data-aw-master-codex-size="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">全局字号</span>${CODEX_FONT_SCALE_PRESETS.map(([sc,label]) => `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFontScale, sc) ? 'aw-chip--on' : ''}" data-aw-master-fscale="${sc}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图标配色</span><button type="button" class="aw-chip ${UI.iconMode !== 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="svg">原版彩线 SVG</button><button type="button" class="aw-chip ${UI.iconMode === 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="mono">素色墨线 SVG</button></div><div class="aw-mod-row">
       <span class="aw-mod-name">界面布局编辑</span>
       <span class="aw-chip-row">
         <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
@@ -1374,6 +1376,38 @@ function createMasterControlCodexPage(ctx) {
         if (!next.delete(id)) next.add(id);
         await patchSharedPrefs({ disabledCustomPages: [...next] });
         if (isActiveContinuation() && !c.storeDrivesMaster) c.pageRegistry.syncActiveShell(true);
+      };
+    });
+    mp.querySelectorAll('[data-aw-world-pack-toggle]').forEach(btn => {
+      btn.onclick = async ev => {
+        ev.stopPropagation();
+        const pid = btn.getAttribute('data-aw-world-pack-toggle');
+        if (!pid || pid === 'world') return;
+        const next = new Set(store.getPrefs?.()?.disabledWorldPacks || UI.disabledWorldPacks || []);
+        if (!next.delete(pid)) next.add(pid);
+        const arr = [...next];
+        UI.disabledWorldPacks = arr;
+        if (next.has(UI.activePackId)) UI.activePackId = 'world';
+        await patchSharedPrefs({ disabledWorldPacks: arr });
+        if (isActiveContinuation()) renderAll(true);
+      };
+    });
+    mp.querySelectorAll('[data-aw-pack-enter]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const pid = btn.getAttribute('data-aw-pack-enter');
+        if (pid) switchActiveWorldPack(c, pid, { fromTopSwitcher: true });
+      };
+    });
+    mp.querySelectorAll('[data-aw-master-skin]').forEach(btn => {
+      btn.onclick = async ev => {
+        ev.stopPropagation();
+        const skinId = btn.getAttribute('data-aw-master-skin');
+        if (!skinId) return;
+        UI.codexSkinPref = skinId;
+        if (typeof c.savePrefs === 'function') c.savePrefs();
+        await patchSharedPrefs({ codexSkinPref: skinId });
+        if (isActiveContinuation()) renderAll(true);
       };
     });
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {

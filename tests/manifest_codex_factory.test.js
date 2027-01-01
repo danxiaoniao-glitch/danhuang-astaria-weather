@@ -204,9 +204,49 @@ test('worldbook colors are paired, hex-only, contrast checked and restored with 
   const low = codexManifestPresentation({ colorScheme: 'light', cssVars: { '--aw-book-page-bg': '#eee', '--aw-book-ink': '#eee' } });
   assert.notEqual(low.themeTokens['--aw-book-page-bg'], low.themeTokens['--aw-book-ink']);
   const original = [['--theme-card-bg', ['#ffe', 'important']], ['color-scheme', ['light', '']]];
-  const props = new Map(original);
-  const el = { style: { setProperty: (k, v, priority = '') => props.set(k, [v, priority]), removeProperty: k => props.delete(k),
-    getPropertyValue: k => props.get(k)?.[0], getPropertyPriority: k => props.get(k)?.[1] } };
+  const el = mockStyleElement(original);
   for (const page of [p, undefined, low, null]) syncCodexPageTheme(el, page, () => {});
-  assert.deepEqual(props, new Map(original));
+  assert.deepEqual(el.props, new Map(original));
+});
+
+function mockStyleElement(initial = []) {
+  const props = new Map(initial);
+  return {
+    props,
+    style: {
+      setProperty: (k, v, priority = '') => props.set(k, [v, priority]),
+      removeProperty: k => props.delete(k),
+      getPropertyValue: k => props.get(k)?.[0],
+      getPropertyPriority: k => props.get(k)?.[1]
+    }
+  };
+}
+
+test('abyss-crimson decouples brass text accent from crimson active capsule and short-circuits unchanged skinSig', () => {
+  const { codexResolvePresetKey, codexManifestWatermarkSrc } = require('../src/ui/host/codexPageTheme');
+  assert.equal(codexResolvePresetKey('暗红深渊'), 'abyss-crimson');
+  assert.equal(codexManifestWatermarkSrc('http://insecure.example/a.png'), '');
+  assert.equal(codexManifestWatermarkSrc('https://cdn.example.com/crest.png'), 'https://cdn.example.com/crest.png');
+
+  const crimson = codexManifestPresentation({
+    themePreset: '暗红深渊',
+    cssVars: { '--aw-book-brass': '#8b3a2b', 'background-image': 'url(https://evil.test/a.png)' }
+  });
+  assert.equal(crimson.colorScheme, 'dark');
+  assert.equal(crimson.themeTokens['--aw-book-page-bg'], '#130a0d');
+  assert.equal(crimson.themeTokens['--aw-book-brass'], '#e85d75');
+  assert.equal(crimson.themeTokens['--aw-book-active-bg'], '#9f1239');
+  assert.equal(crimson.themeTokens['--theme-primary-bg'], '#9f1239');
+  assert.equal(crimson.themeTokens['--theme-primary-text'], '#fff5f7');
+  assert.doesNotMatch(JSON.stringify(crimson), /8b3a2b|url|;|var\(|font-scale|display/i);
+
+  const el = mockStyleElement();
+  let hostCalls = 0;
+  syncCodexPageTheme(el, crimson, () => { hostCalls++; }, 'follow:white_sand|h1|journal|1');
+  assert.equal(hostCalls, 1);
+  syncCodexPageTheme(el, crimson, () => { hostCalls++; }, 'follow:white_sand|h1|journal|1');
+  assert.equal(hostCalls, 1);
+  syncCodexPageTheme(el, undefined, () => { hostCalls++; });
+  assert.equal(hostCalls, 2);
+  assert.equal(el.style.getPropertyValue('--aw-book-active-bg'), '#9f1239');
 });

@@ -1,4 +1,6 @@
 const { esc, formatEncounterPercent } = require('../host/domUtils');
+const { filterEntriesByActivePack } = require('../units/codexPackSwitcherUnit');
+const { renderCodexTriggerGuideHtml } = require('../units/codexTriggerGuideUnit');
 const { renderCodexIllustrationHtml } = require('../host/overlayManager');
 const {
   formatCodexMonthsDisplay,
@@ -275,7 +277,9 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const pageState = ensureCanonicalPageState(rawPageState, UI, 'phenology');
   const opts = ctx && ctx.opts || {};
   const result = phenologyCodexAdapterResolveState(ctx, extraOpts) || {};
-  const entries = Array.isArray(result.entries) ? result.entries : [];
+  const rawEntries = Array.isArray(result.entries) ? result.entries : [];
+  const packFiltered = filterEntriesByActivePack(rawEntries, 'phenology', ctx);
+  const entries = packFiltered.entries;
   const eligible = Array.isArray(result.eligible) ? result.eligible : [];
   const eligibleIds = new Set(eligible.map(phenologyCodexAdapterIdentity).filter(Boolean));
   const probabilities = result.probabilities && typeof result.probabilities === 'object' ? result.probabilities : {};
@@ -379,6 +383,7 @@ function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const volumes = Array.from(new Set([...phenologyCodexAdapterVolumes, ...rows.map(row => row.volumeLabel).filter(Boolean)]));
   return { UI, pageState, opts, result, entries, rows, filtered, browseAll, volume, valence, severity, trend, onlyHere, regionInfo,
     volumes, geo, picked, poolFraction, passCount, encounteredCount: rows.filter(row => row.encountered).length,
+    showMergeToggle: packFiltered.showMergeToggle,
     gaugesExpanded: pageState && pageState.gaugesExpanded !== undefined ? Boolean(pageState.gaugesExpanded) : Boolean(UI.phenologyGaugesExpanded) };
 }
 
@@ -520,9 +525,10 @@ function phenologyCodexAdapterArticle(row, view) {
       extraSections: [{ key: 'trigger_reqs', label: '五槽与触发条件', style: 'aw-lore-sec', icon: '◈', text: `${timing || '随当地环境气机自然演化'} ｜ 地域：${regionHint} ｜ 时令：${row.season}`, html: requirements }] })
     : (content ? formatLoreSections(content, entry.name, entry.summary, UI.codexTheme, entry) : `<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(entry.summary || '暂无景象描述。')}</div></div>`);
   const paramsHtml = phenologyCodexAdapterDetailParamsHtml(row, isMasked);
+  const triggerGuideHtml = renderCodexTriggerGuideHtml({ domain: 'phenology', entry, presentation: row.presentation });
   const summaryHtml = isMasked
-    ? `<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel || '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span data-aw-pheno-timing="1">${esc(timing || '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>`
-    : `<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>`;
+    ? `<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta" data-aw-pheno-mask-hint="1"><div><span class="aw-lore-chip">所属归卷</span><span>${esc(row.volumeLabel || '未分卷')} · ${esc(row.valenceLabel)}</span></div><div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div><div><span class="aw-lore-chip">趋势方向</span><span data-aw-pheno-timing="1">${esc(timing || '随当地环境气机自然演化')}（时令：${esc(row.season)}）</span></div></div>${triggerGuideHtml}`
+    : `<div data-aw-pheno-gauge-host="1">${gauges}</div>${paramsHtml}<div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements}</div>${triggerGuideHtml}`;
   const hookSpec = isMasked ? { mode: 'explore', title: '探索提示', text: '前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。', extraHtml: clueHtml, manualBtnLabel: '手动补录图鉴', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' }
     : (manual && !natural ? { mode: 'manual_recorded', title: '收录提示', text: '本条目为手动补录，未向故事正文投递任何内容。', manualBtnLabel: '撤回手动补录', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' } : { mode: 'hidden' });
   return { title: entry.name, entry, entryId: row.id, name: entry.name, content, summary: entry.summary || '', fragments,

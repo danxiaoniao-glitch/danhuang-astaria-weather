@@ -23,6 +23,7 @@ const {
   renderSegmentedPolicyHtml,
   bindSegmentedPolicyEvents
 } = require('./filterToolbarUnit');
+const { renderCodexTriggerGuideHtml } = require('./codexTriggerGuideUnit');
 const {
   formatCodexEntryIdentity,
   resolveCodexEntryPresentation,
@@ -798,7 +799,13 @@ function creatureResourceRenderDetail(cfg) {
       wrapAttrs: spec.imageWrapAttrs
     })
     : '';
-  const summaryHtml = creatureResourceBuildPublicSummaryHtml(entry, resource, spec.kind === 'plant', showTrueTitle, idInfo, presentation, api);
+  const summaryBaseHtml = creatureResourceBuildPublicSummaryHtml(entry, resource, spec.kind === 'plant', showTrueTitle, idInfo, presentation, api);
+  const triggerGuideHtml = renderCodexTriggerGuideHtml({
+    domain: spec.kind === 'plant' ? 'plant' : 'material',
+    entry,
+    presentation
+  });
+  const summaryHtml = `${summaryBaseHtml}${triggerGuideHtml}`;
   const dossierHtml = formatResourceFragmentSections(entry, UI.codexTheme || 'journal', {
     mode: 'peek',
     canReveal: isPlantKind ? !browseAll : (!known && !browseAll),

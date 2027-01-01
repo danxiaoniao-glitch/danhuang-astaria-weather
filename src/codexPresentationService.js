@@ -22,7 +22,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
   runtimeReads, policyFor, operations, scheduleNearDomainCleanup, resync, triggerNearInspection,
   revokeNearInspection, getPendingNearInspections, isNearInspectionPending, publishApi,
   getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf, resolveFloorBookReadItems,
-  changeCreatureJournal, memoApi }) {
+  getWorldPacks, changeCreatureJournal, memoApi }) {
   const { domains, chatVars, h, STATE, pools } = options;
   const { getLatestMessageId } = options.readers;
   const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
@@ -375,6 +375,7 @@ function createCodexPresentationService(options, { varsNow, journalFloor, invali
     codex: {
       triggerNearInspection, revokeNearInspection, getPendingNearInspections, isNearInspectionPending,
       getBookShopIntent, queueBookShopIntent, clearBookShopIntent, getFloorBookShelf, resolveFloorBookReadItems,
+      getWorldPacks: () => getWorldPacks ? getWorldPacks() : domainFrozenDto({ packs: [], themes: [], worldToPackId: {}, packLabelToId: {}, domainToPackId: {} }),
       normalizeCodexRef,
       manualRecord(ref, meta = {}) {
         const normalized = normalizeCodexRef(ref);

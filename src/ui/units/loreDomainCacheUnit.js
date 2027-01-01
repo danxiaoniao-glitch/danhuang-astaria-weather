@@ -218,15 +218,23 @@ function awLoreManifestImageUrl(raw) {
   } catch (_) { return ''; }
 }
 
+function awLoreManifestFieldLocked(entry, fd, open) {
+  if (open) return false;
+  if (entry?.defaultMasked === true) return true;
+  if (Array.isArray(entry?.lockedFields) && entry.lockedFields.includes(fd.key)) return true;
+  return fd.visibility === 'locked';
+}
+
 // Only this projection may feed filters, group labels, sorting or search. A single
 // fragment peek is reader-local; it never widens the directory's disclosure scope.
 function awLoreManifestView(layout, entry, unlocked, browseAll, peek = {}) {
   const open = Boolean(unlocked || browseAll || peek.full);
-  const named = !layout.hideWhenLocked || open || Boolean(peek.title);
+  const titleMasked = Boolean(layout.hideWhenLocked || entry?.defaultMasked === true);
+  const named = !titleMasked || open || Boolean(peek.title);
   const fields = Object.create(null);
   const source = entry?.fields || {};
   for (const fd of layout.fields) {
-    if (fd.slot === 'prompt-only' || fd.slot === 'illustration' || (!open && fd.visibility === 'locked')) continue;
+    if (fd.slot === 'prompt-only' || fd.slot === 'illustration' || awLoreManifestFieldLocked(entry, fd, open)) continue;
     if (Object.hasOwn(source, fd.key)) fields[fd.key] = String(source[fd.key] ?? '').trim();
   }
   return { open, named, fields, peek };
@@ -251,9 +259,14 @@ function awLoreManifestArticleParts(layout, entry, view) {
   for (const fd of layout.fields) {
     if (fd.slot === 'prompt-only' || !Object.hasOwn(source, fd.key)) continue;
     const image = fd.slot === 'illustration';
-    const value = image ? awLoreManifestImageUrl(source[fd.key]) : String(source[fd.key] ?? '').trim();
+    const validImgs = image && Array.isArray(entry?.imageMap?.[fd.key])
+      ? entry.imageMap[fd.key]
+          .map(item => (item && typeof item === 'object' ? { ...item, url: awLoreManifestImageUrl(item.url) } : null))
+          .filter(item => item && item.url)
+      : [];
+    const value = image ? (validImgs[0]?.url || awLoreManifestImageUrl(source[fd.key])) : String(source[fd.key] ?? '').trim();
     if (!value) continue;
-    const locked = !view.open && fd.visibility === 'locked';
+    const locked = awLoreManifestFieldLocked(entry, fd, view.open);
     const peeked = Boolean(locked && view.peek.fields?.has(fd.peekKey));
     const field = `data-aw-cd-field="${esc(fd.key)}"`;
     const label = esc(fd.label);
@@ -264,7 +277,9 @@ function awLoreManifestArticleParts(layout, entry, view) {
       target.push(`<div class="aw-lore-sec" data-aw-cd-slot="${maskSlot}" ${field}><div class="aw-lore-lbl">${label}</div>${awLoreManifestMask(fd, value, peeked)}</div>`);
     } else if (image) {
       illustrations.push(renderCodexIllustrationHtml({
-        imageUrl: value, title: view.named ? entry.name : fd.label,
+        imageUrl: value,
+        images: validImgs.length ? validImgs : undefined,
+        title: view.named ? entry.name : fd.label,
         concealed: locked, isPeekedImage: peeked, nameRevealed: view.named,
         maskedTitle: '未知词条 · 临时偷看原图',
         boxAttrs: `data-aw-cd-image="${esc(fd.peekKey)}"`,
@@ -300,6 +315,8 @@ function renderCustomDomainArticleHtml(manifest, entry, opts = {}) {
 
 
 module.exports = {
+  awLoreManifestImageUrl,
+  awLoreManifestFieldLocked,
   awLoreManifestView,
   awLoreManifestArticleParts,
   awLoreGetActiveCodexCache,

@@ -48,9 +48,9 @@
 
 ---
 
-## 2. 全量后端模块清单（共 64 个源文件，按构建分层归类）
+## 2. 全量后端模块清单（共 65 个源文件，按构建分层归类）
 
-> `src/` 共 **129** 个 `.js`：后端 **64**（9 个 `src/catalog/` + 55 个非 UI 根模块），前端 **65**（`build.js` 的 `UI_MODULES` 58 个 + 4 个根模块 + 3 个开发版专属套索模块）。`ORDER_PLAYER` 126 个，`ORDER_DEV` 129 个。表中行数按 `wc -l` 统计；`src/storageAdapter.js` 末行无换行符，958 个换行符对应 959 个物理行。
+> `src/` 共 **134** 个 `.js`：后端 **65**（9 个 `src/catalog/` + 56 个非 UI 根模块），前端 **69**（`build.js` 的 `UI_MODULES` 62 个 + 4 个根模块 + 3 个开发版专属套索模块）。`ORDER_PLAYER` 131 个，`ORDER_DEV` 134 个。表中行数按 `wc -l` 统计；`src/storageAdapter.js` 末行无换行符，958 个换行符对应 959 个物理行。
 
 ### 2.1 SSOT 静态目录层（`src/catalog/`，9 文件）
 | 文件路径 | 行数 | 核心职责与导出 |
@@ -63,7 +63,7 @@
 | `src/catalog/xsmLexiconCatalog.js` | 155 | 自然 YAML 词法与规则谓词操作符：`xsmYamlLexicon`、`RULE_PREDICATE_OPERATORS`、`DOMAIN_SIGNAL_PRESETS` |
 | `src/catalog/authoringCatalog.js` | 49 | 静态选项与 `celestial / ecology` 扩展字段槽位：`registerCatalogFieldSlot`、`listCatalogFieldSlots`、`clearCatalogFieldSlots` |
 | `src/catalog/environmentTextCatalog.js` | 86 | 庇护所默认文案（含显式 `regionId` / `subRegionId` 双向绑定）、气候投影矩阵与复合投影规则 `formatEnvironmentText` |
-| `src/catalog/worldbookTitleCatalog.js` | 151 | 世界拓展标题 `parseWorldExpansionTitle`、工坊标题词法、首行总集头、托管关键词与同步槽位识别：`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`、`LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`、`BRIDGE_ENTRY_NAME = '[DLC][天气][前端同步注入]'`、`LEGACY_BRIDGE_ENTRY_NAME`、`isStandaloneBridgeBookName`、`extractBridgeSlotVarKey`、`isBridgeEntry`、`worldbookDlcTitle`、`readWorldbookRowTitle`、`isStructuredWorldbookTitle`、`worldbookHasManagedKey`、`readWorldbookPackFirstLineHeader`；不依赖扫描器或宿主 |
+| `src/catalog/worldbookTitleCatalog.js` | 241 | 二层/三层世界拓展标题 `parseWorldExpansionTitle`、内置双幕扉页静态基线 `DEFAULT_NATIVE_OPENING_HERO` / `DEFAULT_GLOBAL_HERO_HASH` / `worldbookHeroHash`、工坊标题词法、首行总集头、托管关键词与同步槽位识别：`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`、`LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`、`BRIDGE_ENTRY_NAME = '[DLC][天气][前端同步注入]'`、`LEGACY_BRIDGE_ENTRY_NAME`、`isStandaloneBridgeBookName`、`extractBridgeSlotVarKey`、`isBridgeEntry`、`worldbookDlcTitle`、`readWorldbookRowTitle`、`isStructuredWorldbookTitle`、`worldbookHasManagedKey`、`readWorldbookPackFirstLineHeader`；不依赖扫描器或宿主 |
 
 ### 2.2 基础池核、规则、冲击与存储层（16 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
@@ -92,7 +92,7 @@
 | `src/versioning.js` | 758 | 三段语义版本、解耦世界书基线、同步槽位多态区分（`bridgeState`：`pending` 未进卡待机 / `merged_ready` 合并槽位就绪且静默自动解绑后零提示 / `merged_slots_disabled` 合并槽位未开启 / `legacy_standalone` 与 `missing_merged_slots` 旧版单条更新提示 `legacyUpgradeHint` / `unbind_failed` 自动解绑失败时才输出 `duplicateBridgeWarning`）及 `AbortController` 5s 超时熔断探测：`SCRIPT_VERSION`（唯一手工版本信源）、`WORLDBOOK_VERSION = '2.2.6'`、`MIN_WORLDBOOK_VERSION = '2.0.0'`、`isBridgeEntry`、`inspectWorldbookCompatibility`、`compareSemVer`、`resolveRemoteVersionsFromTags`、`fetchRemoteVersionTags`、`evaluateUpdateState`（统一收敛非阻断 `worldbookUpdateHint`） |
 | `src/envKernel.js` | 1009 | 标准环境核：`ENVIRONMENT_WEATHER_SEVERITY`（`:20`，`disaster: 100`）、`stepSiteSafety`（`:129`）、`projectSiteSafety`（`:144`，正交拆分 `axes.safety` 与 `ecology.habitatSafety`）、`buildBlackboardBase`（`:333`）、`buildStandardEnvironment`（`:238`，透传 `ambiguousLocation` 与 `geoScopeSubRegionId`）、`dateFromTotalSlots` / `pickBaseWeather` / `buildRegionSchedule`（跨午夜连续时槽零重抽与今日四时段对齐）、`createEnvironmentExtensionRegistry` |
 | `src/domainSignals.js` | 223 | 领域信号注册与自定义规则求值：`DOMAIN_SIGNAL_REGISTRY`、`readSignalValue`、`evaluateCustomDomainRule` |
-| `src/weatherRuleEngine.js` | 207 | 天象规则编译与匹配：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
+| `src/weatherRuleEngine.js` | 228 | 天象与受限规则块解析编译（`readAstariaRuleBlock` 支持 JSON、缩进映射/列表与 `- key: val` 多行块序列映射）：`readAstariaRuleBlock`、`mergeAstariaRules`、`parseWeatherEffectFields`、`matchWeatherRule` |
 | `src/loreScanner.js` | 1348 | 全量世界书扫描、编译事实关联 `rememberLoreCompilation / getLoreCompilation`、通用声明式私有规则字段 `转区必现: 进入、离开` 编译（`rule.pool.transitionGuarantee = { enter, leave }`，剥离不进公开正文）、有界内容签名 `loreW3DossierCache`（LRU 2,048 条）、完整 `_wbPackRoundtrip` 侧车指纹校验、四段式 `[DLC][扩展/拓展][子包名][条目名]` W3 兜底与未托管告警、地理补丁提取及菲欧娜实时星历只读评估：`parseLoreEntries`、`classifyWorldbookEntry`、`isAstariaExtensionSubpackTitle`、`getW3DossierCacheStats`、`extractGeoPatchesFromLorebooks`、`loreScannerEvaluateEphemeris`、`findBracketedLoreTerms` |
 | `src/domainRegistry.js` | 284 | 领域插件注册中心与深度冻结工具（`ingest` 已冻结数组直传 `parse` 消除二次深拷贝）：`createDomainRegistry`（`:65`）、`domainFrozenDto`（`:6`）、`createDescriptorPersistence` |
 | `src/creatures.js` | 863 | 魔物四门控、生态契合与双线披露协议：`evaluateGates`（`:594`）、`evaluateEcologicalFit`（`:677`）、`evaluateCreature`（`:728`）、`WORLD_APPEAR_RULE_TEXT`、`BOOKS_INFO_RULE_TEXT`、`BOOKS_INFO_LOCKED_TITLES_MARKER`、`disclosureFragmentTitle`、`hasDisclosureLockedSections`、`parseWorldAppearAndBooksInfoTags` |
@@ -102,7 +102,7 @@
 | `src/engine.js` | 1336 | 气候与天象主引擎：`computeWorldWeather`（含 `previousLocation` 与 `recentWeatherFloors` 驱动的零硬编码通用 `geoScope` `transitionGuarantee` 转区必现与 `uniqueWindowFloors` 窗口去重）、`buildRegionSpecialPlan`（实抽与候选公示单轨同源）、`executeWeatherPlan`、`evaluateRegionSpecial`、灾厄 `L1/L2/L3` fallback delta、`createWeatherDomain` |
 | `src/injectionRegistry.js` | 514 | 提示词注入槽位注册中心：`createInjectionRegistry`、`BRIDGE_BOOK_NAME = '阿斯塔利亚同步'`（兼容 `LEGACY_BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步'`）、`ensureBridgeWorldbookSlots`（未进卡/无激活阿斯塔利亚主书/空 `scannedRows` 时直接返回 `mode: 'pending'` 零建书零挂全局；检测到新版主世界书内置 6 条 EJS 合并槽位时在进卡/冷启动/刷新检测中直接静默自动解绑全局旧同步书并返回 `mode: 'merged'` 零改写主书，仅在解绑抛错、缺失 API 或非全局槽位残留时记录 `lingeringBridgeBooks + unbindError`；旧版世界书默认不动，返回 `missing_merged_slots` 或 `legacy_standalone`）、编程接口 `bindStandaloneBridgeBook` 与手动重试解绑 `unbindLegacyBridgeBooks`、`registerSummarySlot`、`renderAll` |
 
-### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（26 文件）
+### 2.4 桥接、生态池、虚拟唤醒、热更新与编排层（27 文件）
 | 文件路径 | 行数 | 核心职责与关键符号 |
 |---|---:|---|
 | `src/entryDiagnostics.js` | 58 | `entryCatalogDiagnostics` 按域扫描当前目录的重号、失效引用；植物含环境底色 |
@@ -112,7 +112,8 @@
 | `src/poolCodexService.js` | 191 | 池策略与图鉴服务的统一适配桥：`createPoolCodexService`、`createLegacyPoolAdapters` |
 | `src/creaturePool.js` | 1393 | 魔物抽样池、场所门控、任务助手协议桥接与去重提示构建：场所率（`sanctuary: 0 / city: 0.04 / wild: 0.34`）、`COOLDOWN_TURNS = 5`、`computeCreaturePool`、`isQuestAssistantProtocolEntry`、`computeQuestAssistantCommissionState` / `resolveQuestAssistantLastConsumedSig` / `detectQuestAssistantCommissionTurn`、`computeRegionalRumorPool` / `buildRegionalRumorPrompt`；`buildCompanionPrompt`（环境静默单行、玩家直呼伴生名时按需透出未解锁小标题）、`buildNearCreaturePrompt`、`buildCreatureBluePrompt`、`buildWorldAppearPrompt`、`evaluateCreatureTurn`（含背包魔物本体 `op: 'acquire'` 与掉落材料 `op: 'on'` 解锁）、`createCreatureDomain` |
 | `src/domainPersistence.js` | 30 | 运行时持久化档位校验 `authoringPersistenceProfile` 与资源账本工厂 `createW3ResourcePersistence`，见 §3.4 |
-| `src/authoringRegistry.js` | 280 | 运行时元数据、档案正文、扩展信号与世界书声明式图鉴：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain`（静态与抽样，见 §4.2） |
+| `src/authoringRegistry.js` | 380 | 运行时元数据、档案正文、扩展信号与世界书声明式图鉴：`createAuthoringRegistry`、`readDomainManifests`、`createManifestDomain`（支持三层包前缀、多图 `imageMap` 与零代码纯展示域虚拟展开，见 §4.2、§9） |
+| `src/worldPackConfig.js` | 748 | 世界拓展包只读注册表、双态三档扉页/主题解析与零代码纯展示域合成：`parseWorldPackHeroMap`、`readWorldPackRegistry`（见 §9） |
 | `src/floraMaterialPool.js` | 856 | `createMaterialDomain`、`parseW3ResourceEntries`、`buildRegionalResources`、`computeRegionalPlantRumorPool`、`computeRegionalMaterialCommissionPool`（非当轮必现时过滤 `仅在…期间/显现之夜/发生时`、`唯有在…异变后`、`在…降下…雨时皆可收集/都可收集` 与 `在…天象下` 等奇观限定材料）。通过 `poolAdmission` 共用有效地理、月份与时段门控；支持远景植物免按钮自由靠近/采摘桥接、`<item_info>` 物品卡与背包归一解锁（`op: 'acquire'` 点亮 `appearance + growth` 解盲），静态材料仅 `guaranteedEffective` 入池 |
 | `src/bookCatalog.js` | 312 | 书籍档案、内容四分类、刊期与版本：`parseBookEntries`、`bookCatalogContentMode`（`codex_only / lost_tome / improvisable / fixed_canon`，先判 `isPeriodical` 再判章节）、`bookCatalogHasReadingGain`、`parseBookPublishSchedule`（支持可选 `HH:MM`）、`isBookPublishedToday`、`getBookIssueStatus`、`bookCatalogIsPurchasable`、`bookCatalogEliteLocation`、`selectBookBinding` |
 | `src/bookPromptBuilder.js` | 554 | 书籍提示词拼装、极简书架 `<world_book_shop>`（仅书名+装帧品质+刊期状态，0 `publicSummary`）、`<world_book_read>` 随文标签解析与双态楼层账本持久化：`bookPoolRenderWake`、`bookPoolWrapPassive`、`bookPoolRenderShopCatalog`、`bookPoolComposeShopIntentResult`、`bookPoolParseReadTags`、`bookPoolHasDirectTermMention`、`createBookJournalPersistence`（`acquired` + `readApplied` / `op: 'read_gain'`）、`bookPoolResolveFloorState` |
@@ -415,3 +416,16 @@ node tests/creature-fragment-prompts.js
 - **`store.getFloorSnapshot(id)` 当前楼层短路**：新增 `STATE.lastSnapshotFloor`（`turn.floor` / `turn.standbyFloor`）。当 `id` 等于该楼层且快照非 `awaitingWorldTime` 时直接返回 `STATE.lastSnapshot`，**不再触发 `computeForMessage → computeWorldWeather` 全大陆重算**；`awaitingWorldTime` 待命态与未知楼层行为不变。
 - **`thinVersion: 2` 历史回放记忆化**：`AW_THIN_REPLAY_CACHE`（`WeakMap<thin, Map<replayKey, dto>>`），键含楼层、seed、时间、`getMageBias()`、`getEternalOverride()` 与 `loadPoolPolicy(h)` 签名，命中即返回已冻结 DTO。
 - **`environment.getRegionDetailView()` 记忆化**：`AW_REGION_DETAIL_VIEW_CACHE`（`WeakMap<snapshot, Map<'region|sub', dto>>`），返回值为 `domainFrozenDto` 冻结对象；`renderDetailCard` / `renderSubRegionPop` 的重复读取走零拷贝快路径。
+
+## 9. 世界拓展包只读注册表与三层标题协议（`worldPackConfig.js`）
+
+- **三层 `-` 拓展标题识别（`src/catalog/worldbookTitleCatalog.js` `parseWorldExpansionTitle`）**：
+  - 兼容二层标题 `[世界拓展-<类型>][<名称>]`（`packLabel: null`，归属原生 `'world'` 包）与三层标题 `[世界拓展-<包名>-<类型>][<名称>]`（拆解出 `packLabel` 与 `label`，`<包名>` 不含 `-`）。
+  - 识别元数据条目：`扉页 -> metaKind: 'hero'`、`主题 -> metaKind: 'theme'`；若 `<包名>` 存在且 `<类型>` 非内置五域、非内置总集且无显式 `astaria-domain-manifest:v1` 接管，则标记 `isDisplayOnly: true`。
+  - `src/versioning.js` `versionIsReferenceRow` 显式豁免 `hero`、`theme` 与 `isDisplayOnly` 只读条目，防止灰灯/托管拓展元数据误入 `loreEntries` 触发主世界书版本冲突告警。
+- **双态扉页/主题扫描与零代码纯展示域合成（`src/worldPackConfig.js`）**：
+  - `parseWorldPackHeroMap` 原生剥离 `<%# ... %>` 注释壳并支持灰灯（`disable: true`）零 Token 泄漏读取，兼容「同行主文案 + 缩进属性子键（`扉页样式 / 副标题 / 小字 / 亮点`）」以及 `开屏:` 多幕文本（含全角冒号致谢行）。
+  - `readWorldPackRegistry` 按 `manifest.packId` → `关联世界书` 前缀归并 → 三层 `packLabel` → 原生 `'world'` 构建世界包注册表，并为无 Manifest 的三层纯展示类（如地理、势力画册）自动合成 `mode: 'codex_only'` 虚拟 Manifest 描述符（默认全公开免解锁，支持条目级或字段级 `默认遮罩: 是` 及 `暗层:` 可选遮罩）。
+  - `src/authoringRegistry.js` 校验三层 `entryPrefix` 的 `packLabel` 一致性，透传经过净化的 `packId / packLabel / packSummary / packAuthor / packCover`，并为所有 `slot === 'illustration'` 字段保留完整 `imageMap` 多图与图注数组。
+- **只读冻结查询出口**：
+  - `src/turnExtensionService.js` `syncManifests` 合并显式 Manifest 与虚拟只读展示域，并通过 `astariaApi.codex.getWorldPacks()` 暴露深度冻结的只读世界包、三档扉页 FNV-1a 哈希与主题白名单声明（零触碰推演抽选内核与存档账本）。

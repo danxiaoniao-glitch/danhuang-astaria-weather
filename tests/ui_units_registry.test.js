@@ -5160,7 +5160,7 @@ runTest('W3 frontend :: two-step theme-colored hero is persisted and replayable'
 runTest('W3 step-5b :: hero motion contract is complete and red-theme variables are absent', 'six keyframes, staggered stages, reduced-motion fallback, soft theme tokens', () => {
   const fs = require('fs');
   const path = require('path');
-  const css = fs.readFileSync(path.join(__dirname, '../src/ui/styles/codexStyles.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../src/ui/styles/codexPackHeroStyles.js'), 'utf8');
   const heroCss = css.slice(css.indexOf('@keyframes awHeroBackdropIn'));
   for (const name of ['awHeroBackdropIn', 'awHeroItemRise', 'awHeroRuleDraw', 'awHeroStageOut', 'awHeroStageIn', 'awHeroCurtainExit']) {
     assert.ok(heroCss.includes(`@keyframes ${name}`), `missing ${name}`);
@@ -6442,7 +6442,8 @@ runTest('W3 R3.5 sort unit :: five domains and custom pages share the sort contr
       sort: { domainId, value: UI.codexSortByDomain[domainId], onChange: nextMode => { UI.codexSortByDomain[domainId] = nextMode; } }
     });
     assert.ok(shell.filterBtnsSpan._awKey.endsWith('|sort:name_asc'), `${domainId} filter cache key includes sort`);
-    assert.strictEqual(shell.filtersDiv.children[shell.filtersDiv.children.length - 1], shell.searchInp, `${domainId} search remains final row`);
+    assert.strictEqual(shell.filtersDiv.children[shell.filtersDiv.children.length - 1], shell.searchRowDiv, `${domainId} search row remains final row`);
+    assert.strictEqual(shell.searchRowDiv.children[0], shell.searchInp, `${domainId} search input leads final row`);
   }
 
   let reg;

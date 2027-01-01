@@ -158,7 +158,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
   const pendingNearDomainCleanup = new Set();
 
   const { authoring, clearCreatureProjection, registerExtension, unregisterExtension, flushExtensions,
-    getExtensionStatus, attachRuntime: attachExtensions, releaseExtensions, syncManifests } = createTurnExtensionService(options, { policyFor, scheduleNearDomainCleanup });
+    getExtensionStatus, attachRuntime: attachExtensions, releaseExtensions, syncManifests, getWorldPacks } = createTurnExtensionService(options, { policyFor, scheduleNearDomainCleanup });
   const environment = createTurnEnvironmentService(options, { syncManifests, journalFloor, getChatRevision: () => chatRevision, enqueueTurn,
     hasInvalidFloor: () => firstInvalidFloor != null, runSyncLatest, varsNow,
     publishApi: topics => publishApi(topics), effectiveMaxFloor, getMeteorDays: () => currentMeteorDays,
@@ -177,6 +177,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
     clearBookShopIntent: clearBookShopIntentRuntime,
     getFloorBookShelf: getFloorBookShelfRuntime,
     resolveFloorBookReadItems: resolveFloorBookReadItemsRuntime,
+    getWorldPacks,
     changeCreatureJournal, memoApi });
   const { publicCatalog, disclosureIndex, findDisclosureRow } = presentation;
   function attachRuntime() {

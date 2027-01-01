@@ -85,7 +85,9 @@ const UI_ICON_PATHS = {
   resize_se: '<path d="M7 7l10 10M17 11v6h-6"/>',
   resize_sw: '<path d="M17 7L7 17M7 11v6h6"/>',
   resize_ne: '<path d="M7 17L17 7M11 7h6v6"/>',
-  move_cross: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'
+  move_cross: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
+  chevron_down: '<path d="m6 9 6 6 6-6"/>',
+  close_x: '<path d="M18 6 6 18M6 6l12 12"/>'
 };
 
 const ICON_COLORS = {

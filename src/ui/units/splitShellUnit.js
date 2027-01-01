@@ -1,14 +1,23 @@
-const { esc, getUiStorage } = require('../host/domUtils');
+const { esc } = require('../host/domUtils');
 const { syncThemeVariablesTo } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
 const { UI_ICON_PATHS, SVG_PATHS, renderUiIcon } = require('../../icons');
+const {
+  getNavigableWorldPacks,
+  switchActiveWorldPack,
+  resolveActiveCodexSkin,
+  listAvailableCodexSkinChoices
+} = require('./codexPackSwitcherUnit');
+const {
+  dismissActiveCodexHero,
+  renderCodexHero
+} = require('./codexHeroUnit');
 
 const {
   CODEX_THEMES,
   CODEX_SIZE_PRESETS,
   CODEX_FONT_SCALE_PRESETS,
   CODEX_RESIZE_EDGES,
-  CODEX_HERO_SEEN_KEY,
   CODEX_NARROW_MAX_WIDTH,
   CODEX_NARROW_INLINE_VARS,
   codexViewportMetrics,
@@ -29,137 +38,6 @@ const {
   applyCodexModalTransform,
   applyCodexViewportPosition
 } = require('./codexViewportUnit');
-function codexHeroSeen(ctx, codexModal) {
-  if (ctx?.UI?.codexHeroSeen) return true;
-  const stores = [];
-  try {
-    const uiSt = getUiStorage(ctx?.host);
-    if (uiSt) stores.push(uiSt);
-  } catch (e) { /* ignore */ }
-  try {
-    const modalWin = codexModal?.ownerDocument?.defaultView || ctx?.UI?.codexModal?.ownerDocument?.defaultView;
-    if (modalWin?.localStorage) stores.push(modalWin.localStorage);
-  } catch (e) { /* ignore */ }
-  try {
-    const docWin = ctx?.UI?.doc?.defaultView;
-    if (docWin?.localStorage) stores.push(docWin.localStorage);
-  } catch (e) { /* ignore */ }
-  try {
-    if (typeof localStorage !== 'undefined' && localStorage) stores.push(localStorage);
-  } catch (e) { /* ignore */ }
-  for (const st of stores) {
-    try {
-      if (st && typeof st.getItem === 'function' && st.getItem(CODEX_HERO_SEEN_KEY) === '1') {
-        if (ctx?.UI) ctx.UI.codexHeroSeen = true;
-        return true;
-      }
-    } catch (e) { /* ignore */ }
-  }
-  return Boolean(ctx?.UI?.codexHeroSeen);
-}
-
-function persistCodexHeroSeen(ctx, doc) {
-  const UI = ctx?.UI;
-  if (UI) {
-    UI.codexHeroStage = -1;
-    UI.codexHeroSeen = true;
-  }
-  const stores = [];
-  try {
-    const uiSt = getUiStorage(ctx?.host);
-    if (uiSt) stores.push(uiSt);
-  } catch (e) { /* ignore */ }
-  try {
-    if (doc?.defaultView?.localStorage) stores.push(doc.defaultView.localStorage);
-  } catch (e) { /* ignore */ }
-  try {
-    if (UI?.doc?.defaultView?.localStorage) stores.push(UI.doc.defaultView.localStorage);
-  } catch (e) { /* ignore */ }
-  try {
-    if (typeof localStorage !== 'undefined' && localStorage) stores.push(localStorage);
-  } catch (e) { /* ignore */ }
-  for (const st of stores) {
-    try {
-      if (st && typeof st.setItem === 'function') st.setItem(CODEX_HERO_SEEN_KEY, '1');
-    } catch (e) { /* ignore */ }
-  }
-  try { ctx?.savePrefs?.(); } catch (e) { /* ignore */ }
-}
-
-function renderCodexHero(codexModal, ctx, replay) {
-  if (!codexModal || !ctx?.UI) return;
-  const UI = ctx.UI;
-  const old = codexModal.querySelector('[data-aw-codex-hero]');
-  if (replay) {
-    UI._codexHeroDeferred = false;
-    UI.codexHeroStage = 0;
-  } else if (UI._codexHeroDeferred) {
-    old?.remove();
-    return;
-  }
-  if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx, codexModal) ? -1 : 0;
-  if (UI.codexHeroStage < 0) { old?.remove(); return; }
-  const doc = codexModal.ownerDocument || UI.doc;
-  if (!doc?.createElement) return;
-  const stage = UI.codexHeroStage;
-  const title = stage === 0 ? '项目创作者' : '致谢帮助者';
-  const detail = stage === 0
-    ? '蛋黄鸟派 · 鼠鼠剧终<div class="aw-hero-heart-note">喜欢《阿斯塔利亚 · 世界》的话，记得去帖子和创意工坊点个心哦</div>'
-    : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
-  const hero = old || doc.createElement('div');
-  hero.className = 'aw-codex-hero';
-  hero.setAttribute('data-aw-codex-hero', String(stage + 1));
-  hero.setAttribute('role', 'dialog');
-  hero.setAttribute('aria-label', title);
-  hero.removeAttribute?.('style');
-  const previousStage = hero.querySelector('.aw-hero-stage:not(.aw-hero-stage--out)');
-  if (stage === 1 && previousStage) {
-    previousStage.classList.add('aw-hero-stage--out');
-    previousStage.setAttribute('aria-hidden', 'true');
-    const staleNext = previousStage.querySelector('[data-aw-codex-hero-next]');
-    staleNext?.removeAttribute?.('data-aw-codex-hero-next');
-    if (staleNext) { staleNext.disabled = true; staleNext.setAttribute('tabindex', '-1'); }
-    const win = doc.defaultView;
-    if (typeof win?.setTimeout === 'function') win.setTimeout(() => previousStage.remove?.(), 220);
-  }
-  const stageClass = stage === 0 ? 'aw-hero-stage--initial' : 'aw-hero-stage--in';
-  const stageHtml = `<div class="aw-hero-stage ${stageClass}">
-    <div class="aw-hero-eyebrow">阿斯塔利亚世界</div>
-    <div class="aw-hero-title">${title}</div>
-    <div class="aw-hero-rule"></div>
-    <div class="aw-hero-detail">${detail}</div>
-    <div class="aw-hero-footer"><div class="aw-hero-dots"><span class="aw-hero-dot ${stage === 0 ? 'is-active' : ''}"></span><span class="aw-hero-dot ${stage === 1 ? 'is-active' : ''}"></span></div><button type="button" class="aw-hero-btn" data-aw-codex-hero-next="1">${stage === 0 ? '继续' : '步入图鉴'}</button></div>
-  </div>`;
-  if (stage === 1 && previousStage) {
-    const previousHtml = previousStage.outerHTML;
-    hero.innerHTML = `<div class="aw-hero-stage-wrap">${previousHtml}${stageHtml}</div>`;
-  } else {
-    hero.innerHTML = `<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
-  }
-  if (!old) codexModal.appendChild(hero);
-  const next = hero.querySelector('[data-aw-codex-hero-next]');
-  if (!next) return;
-  next.onclick = ev => {
-    ev?.stopPropagation?.();
-    if (stage === 0) { UI.codexHeroStage = 1; renderCodexHero(codexModal, ctx); return; }
-    persistCodexHeroSeen(ctx, doc);
-    const win = doc.defaultView;
-    const canAnimate = typeof win?.matchMedia === 'function' && !win.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof win.setTimeout === 'function';
-    const exitGhost = canAnimate && typeof hero.cloneNode === 'function' ? hero.cloneNode(true) : null;
-    if (exitGhost) {
-      exitGhost.removeAttribute?.('data-aw-codex-hero');
-      exitGhost.setAttribute('data-aw-codex-hero-exit', '1');
-      exitGhost.setAttribute('aria-hidden', 'true');
-      exitGhost.classList.add('aw-codex-hero--exit');
-    }
-    hero.remove();
-    ctx.renderCodexModal?.(true);
-    if (exitGhost) {
-      codexModal.appendChild(exitGhost);
-      win.setTimeout(() => exitGhost.remove?.(), 320);
-    }
-  };
-}
 
 function splitShellDefaultPages(ctx) {
   const showCreature = ctx && ctx.showDomainTabs != null
@@ -248,17 +126,48 @@ function splitShellSync(codexModal, shell, ctx, tabsOnly = false) {
     || (pages[0] && pages[0].id)
     || 'weather';
   const locked = splitShellIsConfirmLocked(activeCtx);
-  if (tabsOnly) return splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked);
+  if (tabsOnly) {
+    splitShellSyncDomainTabs(shell, activeCtx, pages, activeDomain, locked);
+    if (codexModal) renderCodexHero(codexModal, activeCtx);
+    return;
+  }
   // HUD links and visibility fallbacks can switch domains without clicking an ear tab.
   if (shell.domain && shell.domain !== activeDomain) activeCtx.pageRegistry?.clearSubviews?.();
   const inXsm = activeCtx.pageRegistry?.getActiveSubview?.() === 'xsm';
   const activePage = pages.find(p => p.id === activeDomain);
   if (codexModal) {
     activeCtx.pageRegistry?.syncPageStyles?.(codexModal.ownerDocument);
-    syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host, activePage || null);
+    const skin = resolveActiveCodexSkin(activeCtx, activePage || null);
+    const skinSig = `${skin.skinKey}|${skin.skinHash}|${activeCtx.UI?.codexTheme || 'journal'}|${codexModal._awHostSyncEpoch || 0}`;
+    syncThemeVariablesTo(codexModal, activeCtx.UI && activeCtx.UI.doc, activeCtx.host, skin.presentation, skinSig);
     const rawScale = Number(activeCtx.UI && activeCtx.UI.fontScale);
     const fontScale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.85, Math.min(1.25, rawScale)) : 1;
-    if (!activePage?.themeTokens?.['--aw-font-scale']) codexModal.style?.setProperty?.('--aw-font-scale', String(fontScale));
+    if (!skin.presentation?.themeTokens?.['--aw-font-scale']) codexModal.style?.setProperty?.('--aw-font-scale', String(fontScale));
+    if (shell.bookSpread) {
+      const showWm = Boolean(skin.watermarkSrc && !inXsm && activeDomain !== 'master');
+      if (showWm) {
+        const doc = codexModal.ownerDocument || activeCtx.UI?.doc;
+        if (!shell.watermarkImg && doc?.createElement) {
+          const wm = doc.createElement('img');
+          wm.setAttribute('class', 'aw-book-watermark');
+          wm.setAttribute('data-aw-book-watermark', '1');
+          wm.setAttribute('alt', '');
+          wm.setAttribute('aria-hidden', 'true');
+          wm.setAttribute('referrerpolicy', 'no-referrer');
+          wm.onerror = () => { wm.style.display = 'none'; };
+          shell.bookSpread.appendChild(wm);
+          shell.watermarkImg = wm;
+        }
+        if (shell.watermarkImg) {
+          if (shell.watermarkImg.getAttribute('src') !== skin.watermarkSrc) {
+            shell.watermarkImg.setAttribute('src', skin.watermarkSrc);
+          }
+          shell.watermarkImg.style.display = '';
+        }
+      } else if (shell.watermarkImg) {
+        shell.watermarkImg.style.display = 'none';
+      }
+    }
   }
 
   if (codexModal && typeof codexModal.setAttribute === 'function') {
@@ -433,6 +342,23 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     const UI = liveCtx.UI || {};
     const lightbox = doc.getElementById?.('__aw_lightbox__') || doc.getElementById?.('__aw_img_lightbox__');
     if (lightbox && lightbox.style && lightbox.style.display !== 'none') return false;
+    if (UI.codexPackMenuOpen || UI.codexStyleMenuOpen) {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      ev.stopImmediatePropagation?.();
+      UI.codexPackMenuOpen = false;
+      UI.codexStyleMenuOpen = false;
+      liveCtx.renderCodexModal?.(true);
+      return true;
+    }
+    const activeBlockingHero = codexModal.querySelector?.('[data-aw-codex-hero], [data-aw-codex-hero-medium]');
+    if (activeBlockingHero && dismissActiveCodexHero(codexModal, liveCtx)) {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      ev.stopImmediatePropagation?.();
+      liveCtx.renderCodexModal?.(true);
+      return true;
+    }
     if (UI.codexMobileDrawerOpen) {
       if (ev.preventDefault) ev.preventDefault();
       if (ev.stopPropagation) ev.stopPropagation();
@@ -575,16 +501,21 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     const onModalPointerDown = ev => {
       const liveCtx = shell._ctx || {};
       const UI = liveCtx.UI || {};
-      if (!UI.codexStyleMenuOpen) return;
+      if (!UI.codexStyleMenuOpen && !UI.codexPackMenuOpen) return;
       let cur = ev && ev.target;
+      let inStyle = false;
+      let inPack = false;
       while (cur && cur !== codexModal) {
-        if (cur.getAttribute && (cur.getAttribute('data-aw-cx') === 'toggle-style-menu' || cur.getAttribute('data-aw-cx-style-menu') === '1')) {
-          return;
+        if (cur.getAttribute) {
+          if (cur.getAttribute('data-aw-cx') === 'toggle-style-menu' || cur.getAttribute('data-aw-cx-style-menu') === '1') inStyle = true;
+          if (cur.getAttribute('data-aw-pack-switch-btn') === '1' || cur.getAttribute('data-aw-pack-popover') === '1') inPack = true;
         }
         cur = cur.parentElement || cur.parentNode;
       }
-      UI.codexStyleMenuOpen = false;
-      refreshHeaderAfterResize();
+      let changed = false;
+      if (UI.codexStyleMenuOpen && !inStyle) { UI.codexStyleMenuOpen = false; changed = true; }
+      if (UI.codexPackMenuOpen && !inPack) { UI.codexPackMenuOpen = false; changed = true; }
+      if (changed) refreshHeaderAfterResize();
     };
     codexModal.addEventListener('pointerdown', onModalPointerDown, true);
     shell._awCleanupStyleDismiss = () => codexModal.removeEventListener?.('pointerdown', onModalPointerDown, true);
@@ -664,6 +595,20 @@ function ensureWorkbenchShell(codexModal, ctx) {
   searchInp.setAttribute('placeholder', '搜天象/关键词…');
   searchInp.setAttribute('data-aw-cx-search', '1');
 
+  const mergePacksBtn = doc.createElement('button');
+  mergePacksBtn.type = 'button';
+  mergePacksBtn.setAttribute('class', 'aw-chip aw-cx-merge-pill');
+  mergePacksBtn.setAttribute('data-aw-cx-merge-packs', '1');
+  mergePacksBtn.setAttribute('aria-pressed', 'false');
+  mergePacksBtn.setAttribute('title', '合并显示已装载世界拓展包中的同域词条');
+  mergePacksBtn.style.display = 'none';
+  mergePacksBtn.textContent = '含拓展';
+
+  const searchRowDiv = doc.createElement('div');
+  searchRowDiv.setAttribute('class', 'aw-codex-search-row');
+  searchRowDiv.appendChild(searchInp);
+  searchRowDiv.appendChild(mergePacksBtn);
+
   const bodyDiv = doc.createElement('div');
   bodyDiv.setAttribute('class', 'aw-codex-body');
   bodyDiv.setAttribute('data-aw-codex-body', '1');
@@ -721,6 +666,8 @@ function ensureWorkbenchShell(codexModal, ctx) {
     filtersDiv,
     filterBtnsSpan,
     searchInp,
+    searchRowDiv,
+    mergePacksBtn,
     bodyDiv,
     bookCase,
     bookSpread,
@@ -774,8 +721,17 @@ function ensureWorkbenchShell(codexModal, ctx) {
     });
   });
 
+  mergePacksBtn.onclick = ev => {
+    ev?.stopPropagation?.();
+    const curCtx = shell._ctx || {};
+    if (splitShellIsConfirmLocked(curCtx) || !curCtx.UI) return;
+    curCtx.UI.codexMergePacks = !curCtx.UI.codexMergePacks;
+    curCtx.savePrefs?.();
+    curCtx.renderCodexModal?.(true);
+  };
+
   filtersDiv.appendChild(filterBtnsSpan);
-  filtersDiv.appendChild(searchInp);
+  filtersDiv.appendChild(searchRowDiv);
 
   bookCase.appendChild(headDiv);
   bookCase.appendChild(tokenBarDiv);
@@ -902,9 +858,10 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     ? null
     : (headerCfg.hereToggle || (headerCfg.browseToggle ? { pressed: Boolean(UI.codexHereOnly) } : null));
   const herePressedState = Boolean(hereToggleCfg && (hereToggleCfg.pressed !== undefined ? hereToggleCfg.pressed : UI.codexHereOnly));
+  const navPackIdsSig = getNavigableWorldPacks(c).map(p => `${p.id}:${p.label}`).join(',');
   const effectiveKey = headerCfg.headKey != null
     ? (useShared
-      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inXsm}|browse:${Boolean(browseToggle?.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|skin:${UI.codexSkinPref || 'follow_pack'}|pack:${UI.activePackId || 'world'}|pks:${navPackIdsSig}|pm:${Boolean(UI.codexPackMenuOpen)}|${Boolean(UI.codexStyleMenuOpen)}|${inXsm}|browse:${Boolean(browseToggle?.pressed)}|here:${herePressedState}|max:${Boolean(UI.codexMaximized)}|sz:${UI.codexW || 0}x${UI.codexH || 0}|fs:${UI.fontScale || 1}`
       : String(headerCfg.headKey))
     : null;
 
@@ -938,14 +895,23 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     const fscaleChips = CODEX_FONT_SCALE_PRESETS.map(([sc, lbl]) =>
       `<button type="button" class="aw-chip ${isCodexFontScalePresetMatch(curFs, sc) ? 'aw-chip--on' : ''}" data-aw-cx="fscale-${sc}">${lbl}</button>`
     ).join('');
+    const curSkinPref = UI.codexSkinPref || 'follow_pack';
+    const skinChips = listAvailableCodexSkinChoices(c).map(ch => {
+      const swatch = ch.paper && ch.accent
+        ? `<span class="aw-skin-swatch-dot" style="background:linear-gradient(135deg, ${esc(ch.paper)} 50%, ${esc(ch.accent)} 50%)"></span>`
+        : '';
+      return `<button type="button" class="aw-chip ${curSkinPref === ch.id ? 'aw-chip--on' : ''}" data-aw-cx-skin="${esc(ch.id)}">${swatch}${esc(ch.label)}</button>`;
+    }).join('');
     const styleMenuBtnHtml = showStyleMenu
-      ? `<div class="aw-codex-pop-wrap"><button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版、窗口尺寸与阅读字号">样式 ▾</button></div>`
+      ? `<div class="aw-codex-pop-wrap"><button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版、配色美化、窗口尺寸与阅读字号">样式 ▾</button></div>`
       : '';
     const styleMenuPopHtml = showStyleMenu && UI.codexStyleMenuOpen
       ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">
           <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">排版</span><span class="aw-codex-pop-btns">${themeChips}</span></div>
+          <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">配色</span><span class="aw-codex-pop-btns">${skinChips}</span></div>
           <div class="aw-codex-pop-row aw-codex-pop-row--desktop"><span class="aw-codex-pop-lbl">窗体</span><span class="aw-codex-pop-btns">${sizeChips}</span></div>
           <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">字号</span><span class="aw-codex-pop-btns">${fscaleChips}</span></div>
+          <div class="aw-codex-pop-row"><span class="aw-codex-pop-lbl">扉页</span><span class="aw-codex-pop-btns"><button type="button" class="aw-chip" data-aw-cx="replay-opening-credits">重温开屏致谢</button></span></div>
         </div>`
       : '';
     const browseToggleHtml = browseToggle
@@ -970,7 +936,51 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
   }
 
   const replayHero = headDiv.querySelector('[data-aw-cx="replay-hero"]');
-  if (replayHero && UI.codexModal) replayHero.onclick = ev => { ev?.stopPropagation?.(); renderCodexHero(UI.codexModal, c, true); };
+  if (replayHero && UI.codexModal) replayHero.onclick = ev => { ev?.stopPropagation?.(); renderCodexHero(UI.codexModal, c, 'domain_or_opening'); };
+  const replayCredits = headDiv.querySelector('[data-aw-cx="replay-opening-credits"]');
+  if (replayCredits && UI.codexModal) replayCredits.onclick = ev => {
+    ev?.stopPropagation?.();
+    UI.codexStyleMenuOpen = false;
+    renderCodexHero(UI.codexModal, c, 'opening');
+  };
+  const packSwitchBtn = headDiv.querySelector('[data-aw-pack-switch-btn="1"]');
+  if (packSwitchBtn) {
+    packSwitchBtn.onclick = ev => {
+      ev?.stopPropagation?.();
+      if (isLocked()) return;
+      UI.codexPackMenuOpen = !UI.codexPackMenuOpen;
+      UI.codexStyleMenuOpen = false;
+      triggerRender(true);
+    };
+  }
+  if (headDiv.querySelectorAll) {
+    headDiv.querySelectorAll('[data-aw-pack-pick]').forEach(pb => {
+      pb.onclick = ev => {
+        ev?.stopPropagation?.();
+        if (isLocked()) return;
+        const nextPackId = pb.getAttribute('data-aw-pack-pick');
+        if (nextPackId) switchActiveWorldPack(c, nextPackId, { fromTopSwitcher: true });
+      };
+    });
+    headDiv.querySelectorAll('[data-aw-cx-skin]').forEach(skb => {
+      skb.onclick = ev => {
+        ev?.stopPropagation?.();
+        if (isLocked()) return;
+        const skinId = skb.getAttribute('data-aw-cx-skin');
+        if (skinId) {
+          UI.codexSkinPref = skinId;
+          UI.codexStyleMenuOpen = false;
+          c.savePrefs?.();
+          if (typeof opts.onModulePrefsChanged === 'function') {
+            opts.onModulePrefsChanged({ codexSkinPref: skinId });
+          } else if (api?.store?.patchPrefs) {
+            api.store.patchPrefs({ codexSkinPref: skinId });
+          }
+          triggerRender(true);
+        }
+      };
+    });
+  }
 
   const closeSel = headerCfg.closeSelector || '[data-aw-cx="close"], [data-aw-cx-act="close"]';
   const closeBtn = headDiv.querySelector ? headDiv.querySelector(closeSel) : null;

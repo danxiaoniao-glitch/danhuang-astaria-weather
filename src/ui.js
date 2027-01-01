@@ -100,9 +100,9 @@ const IMG_W = 4864, IMG_H = 2774; function createMapUiController(host, options) 
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; } if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null ? opts.computeFallback?.(UI.msgId) : null) || opts.getSnapshot?.() || opts.computeFallback?.(UI.msgId) || null;
   }; function syncSharedPrefsFromApi() {
-    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['disabledCustomPages', 'modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
+    const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return; for (const k of ['disabledCustomPages', 'disabledWorldPacks', 'codexSkinPref', 'modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'fontScale', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
   }
-  const themeSig = () => ['iconMode', 'codexTheme', 'fontScale'].map(k => String(UI[k])).join('|');
+  const themeSig = () => ['iconMode', 'codexTheme', 'codexSkinPref', 'activePackId', 'codexMergePacks', 'fontScale'].map(k => String(UI[k])).join('|');
   let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'frequency', 'debug', 'wakeQuota', 'geo', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'memo', 'bookShop', 'tokenBudget', 'pendingNear', 'version', 'rollback'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
     const masterOpen = UI.codexOpen && UI.codexDomain === 'master';

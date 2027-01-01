@@ -578,10 +578,13 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   }}):null;
   if(compiled?.hasErrors)admission=xsmFailClosedAdmission(admission);
   const geoScope = role==='entry' ? compiled.geoScope ?? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
+  const rowTitle = readWorldbookRowTitle(raw);
+  const expPackLabel = parseWorldExpansionTitle(rowTitle)?.packLabel || null;
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,
-    ...entryIdentity(subkind === 'plant' ? 'plant' : domain, raw, name, w3Id),title:readWorldbookRowTitle(raw)||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
+    ...entryIdentity(subkind === 'plant' ? 'plant' : domain, raw, name, w3Id),title:rowTitle||name,admission,geoScope,aliases:loreScannerAliases(raw,name,fields),
     ecologyFamily: (() => { const value = String(fields['生态族'] || '').trim(); return value && !['无', '暂无'].includes(value) ? value : null; })(),
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
+    ...(expPackLabel ? { packLabel: expPackLabel } : {}),
     ...(compiled?{xsm:compiled,geoDenied:compiled.geoDenied,diagnostics:compiled.diagnostics}:{}),
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
     impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
@@ -1166,6 +1169,7 @@ function parseLoreEntries(rawEntries, opts) {
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
       content: loreScannerStripPrivateDossierFields(body), fields: sceneFields, aliases, travelerNote, travelerNoteLabel,
       sourceWorld: raw.world || raw._world || '',
+      ...((w3Entity?.packLabel || parseWorldExpansionTitle(title)?.packLabel) ? { packLabel: w3Entity?.packLabel || parseWorldExpansionTitle(title)?.packLabel } : {}),
       ...(!w3Entity && fields['影响'] ? { impactText: fields['影响'] } : {}),
       ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceUid:w3Entity.sourceUid,sourceWorld:w3Entity.sourceWorld||raw.world||raw._world||'',travelerNote:w3Entity.travelerNote||travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel||travelerNoteLabel,impactText:w3Entity.impactText||''}: {})
     };

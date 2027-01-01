@@ -1,4 +1,3 @@
-const { CREATURE_IMAGE_FIELDS } = require('./catalog/creatureEcologyCatalog');
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { stripXsmRuleSectionsForProse } = require('./xsmYamlCompiler');
 const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule, readSignalValue } = require('./domainSignals');
@@ -30,6 +29,37 @@ function authoringManifestPersistence(manifest) {
     }
   };
 }
+function authoringCleanPackText(value, maxLen = 80) {
+  if (typeof value !== 'string') return undefined;
+  const clean = value.replace(/[\x00-\x1f\x7f]/g, '').trim();
+  return clean ? clean.slice(0, maxLen) : undefined;
+}
+function authoringCleanPackCoverUrl(value) {
+  if (typeof value !== 'string' || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value.trim())
+      || /[\s\p{Cc}\p{Cf}\\<>"']|%(?:0[\da-f]|1[\da-f]|20|7f)/iu.test(value.trim())) return undefined;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.hostname && !parsed.username && !parsed.password && parsed.protocol === 'https:' ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function authoringSanitizePackMeta(m) {
+  if (!m || typeof m !== 'object') return {};
+  const packId = typeof m.packId === 'string' && /^[a-z0-9_-]{1,48}$/i.test(m.packId.trim())
+    && !['__proto__', 'constructor', 'prototype'].includes(m.packId.trim()) ? m.packId.trim() : undefined;
+  const packLabel = authoringCleanPackText(m.packLabel, 48);
+  const packSummary = authoringCleanPackText(m.packSummary, 160);
+  const packAuthor = authoringCleanPackText(m.packAuthor, 64);
+  const packCover = authoringCleanPackCoverUrl(m.packCover);
+  return {
+    ...(packId ? { packId } : {}),
+    ...(packLabel ? { packLabel } : {}),
+    ...(packSummary ? { packSummary } : {}),
+    ...(packAuthor ? { packAuthor } : {}),
+    ...(packCover ? { packCover } : {})
+  };
+}
 function authoringManifestSpec(m) {
   const enabledSignals = Array.isArray(m.enabledSignals) ? [...new Set(m.enabledSignals.filter(id=>typeof id==='string'))] : [...authoringDefaultSignals];
   const dependencies = id => {
@@ -42,8 +72,14 @@ function authoringManifestSpec(m) {
   };
   const dependsOnDomains = [...new Set(Array.isArray(m.dependsOnDomains) ? m.dependsOnDomains.filter(id=>typeof id==='string').map(id=>id==='phenomena'?'phenology':id)
     : enabledSignals.flatMap(dependencies))];
-  const { layout, ...rest } = m;
-  return { ...rest, enabledSignals, dependsOnDomains, ...(layout && typeof layout==='object' && !Array.isArray(layout) ? {layout} : {}) };
+  const { layout, packId, packLabel, packSummary, packAuthor, packCover, ...rest } = m;
+  return {
+    ...rest,
+    ...authoringSanitizePackMeta({ packId, packLabel, packSummary, packAuthor, packCover }),
+    enabledSignals,
+    dependsOnDomains,
+    ...(layout && typeof layout==='object' && !Array.isArray(layout) ? {layout} : {})
+  };
 }
 function authoringReadCustomRule(content) {
   return mergeAstariaRules(readAstariaRuleBlock(content,'rules'),readAstariaRuleBlock(content,'custom-rules'));
@@ -84,11 +120,15 @@ function authoringManifestPrefix(prefix) {
   if (typeof prefix !== 'string') return null;
   const parts = authoringTitleSegments(prefix, true)?.dlc;
   if (parts && !parts.some(part => authoringDefinitionTags.has(part))) {
-    return { parts, dedicated: !parts.some(part => authoringReservedTags.has(part) || authoringWorkshopTags.has(part)) };
+    return { parts, packLabel: null, dedicated: !parts.some(part => authoringReservedTags.has(part) || authoringWorkshopTags.has(part)) };
   }
   const expansion = parseWorldExpansionTitle(prefix);
-  if (!expansion?.label || expansion.domain || expansion.isPack || expansion.prefix !== prefix) return null;
-  return { label: expansion.label, dedicated: !authoringReservedTags.has(expansion.label) && !authoringWorkshopTags.has(expansion.label) };
+  if (!expansion?.label || expansion.domain || expansion.metaKind || expansion.isPack || expansion.prefix !== prefix) return null;
+  return {
+    packLabel: expansion.packLabel || null,
+    label: expansion.label,
+    dedicated: Boolean(expansion.packLabel) || (!authoringReservedTags.has(expansion.label) && !authoringWorkshopTags.has(expansion.label))
+  };
 }
 
 // null = no match. A custom world expansion may omit its name and use the dossier instead.
@@ -97,8 +137,9 @@ function authoringTitleName(title, prefix) {
   if (!prefix || !tokens || tokens.parts.some(part => authoringDefinitionTags.has(part))) return null;
   const expansion = parseWorldExpansionTitle(title);
   if (expansion) {
-    const label = prefix.label || (prefix.parts.length === 1 && prefix.parts[0]);
-    if (expansion.domain || expansion.isPack || expansion.label !== label) return null;
+    const label = prefix.label || (prefix.parts?.length === 1 && prefix.parts[0]);
+    if (expansion.domain || expansion.metaKind || expansion.isPack || expansion.label !== label) return null;
+    if ((prefix.packLabel || null) !== (expansion.packLabel || null)) return null;
     const index = tokens.parts.indexOf(expansion.prefix.slice(1, -1));
     if (index < 0 || tokens.parts.slice(0, index).some(part => authoringReservedTags.has(part))) return null;
     return expansion.name;
@@ -146,29 +187,141 @@ function readDomainManifests(rows, warnings = []) {
   }
   return defs;
 }
+const authoringDisplayCommentUnwrapRe = /<%#(?!\s*astaria-(?:domain-manifest|custom-rules|rules|geo-patch|plugin|injection)\b)([\s\S]*?)%>/gu;
+const authoringDisplayPackBlockRe = /^===[ \t]*(\[[^\r\n]+?)[ \t]*===[ \t]*(?=\r?\n|\r|$)/gmu;
+function authoringUnwrapDisplayContent(text) {
+  return String(text || '').replace(authoringDisplayCommentUnwrapRe, '$1');
+}
+function authoringExpandVirtualDisplayRows(rows) {
+  const list = Array.isArray(rows) ? rows : Object.values(rows || {});
+  const out = [];
+  for (const row of list) {
+    if (!row || isBridgeEntry(row)) continue;
+    if (row._isPackedBlock) {
+      out.push({ ...row, content: authoringUnwrapDisplayContent(row.content) });
+      continue;
+    }
+    const unwrapped = authoringUnwrapDisplayContent(row.content);
+    const blocks = unwrapped.includes('===')
+      ? [...unwrapped.matchAll(authoringDisplayPackBlockRe)].filter(b => parseWorldExpansionTitle(b[1])?.isDisplayOnly)
+      : [];
+    if (!blocks.length) {
+      out.push({ ...row, content: unwrapped });
+      continue;
+    }
+    const containerUid = row.uid ?? readWorldbookRowTitle(row);
+    for (const [idx, block] of blocks.entries()) {
+      const comment = block[1];
+      const next = blocks[idx + 1]?.index ?? unwrapped.length;
+      const delimiterEnd = block.index + block[0].length;
+      const headerEnd = delimiterEnd + (/^(?:\r\n|\n|\r)/u.exec(unwrapped.slice(delimiterEnd))?.[0].length || 0);
+      const blockBody = unwrapped.slice(headerEnd, next);
+      out.push({
+        ...row,
+        comment,
+        content: blockBody,
+        disable: false,
+        enabled: true,
+        uid: `${containerUid}::${idx}`,
+        _isPackedBlock: true
+      });
+    }
+  }
+  return out;
+}
+function authoringExtractDisplayMaskFlags(content, entryName) {
+  const lines = String(content || '').split(/\r?\n/);
+  const kept = [];
+  const lockedFields = [];
+  let defaultMasked = false;
+  let parentIndent = -1;
+  let currentFieldKey = '';
+  let currentFieldIndent = -1;
+  const truthyRe = /^(?:是|开启|锁定|加锁|true|yes|1)$/iu;
+  for (const line of lines) {
+    const kv = /^([ \t]*)([^:：]+?)\s*[:：]\s*(.*?)\s*$/u.exec(line);
+    if (!kv) {
+      kept.push(line);
+      continue;
+    }
+    const indent = kv[1].replace(/\t/g, '  ').length;
+    const key = kv[2].trim();
+    const val = kv[3].trim();
+    if (entryName && key === entryName && !val && parentIndent < 0) {
+      parentIndent = indent;
+      kept.push(line);
+      continue;
+    }
+    if (key === '默认遮罩') {
+      const isMaskedVal = truthyRe.test(val);
+      if (currentFieldKey && indent > currentFieldIndent) {
+        if (isMaskedVal && !lockedFields.includes(currentFieldKey)) lockedFields.push(currentFieldKey);
+      } else if (isMaskedVal) {
+        defaultMasked = true;
+      }
+      continue;
+    }
+    if (currentFieldIndent < 0 || indent <= currentFieldIndent) {
+      currentFieldKey = key;
+      currentFieldIndent = indent;
+    }
+    kept.push(line);
+  }
+  return { content: kept.join('\n'), defaultMasked, lockedFields };
+}
+
 function createManifestDomain(manifest) {
   const m=authoringManifestSpec(manifest);
   const prefix = authoringManifestPrefix(m.entryPrefix);
+  const isVirtualDisplay = m.isVirtualDisplayPack === true;
   const parseEntries = rows => {
     const entries = new Map();
-    for (const r of expandWorldbookPackRows(rows)) {
-      const local = (r._world || r.world || r.book || '') === (m.book || '');
-      if ((!local && !m.allowCrossBookEntries) || r.disable || r.enabled === false || isBridgeEntry(r)) continue;
-      const titleName = authoringTitleName(readWorldbookRowTitle(r), prefix);
+    const candidateRows = isVirtualDisplay ? authoringExpandVirtualDisplayRows(rows) : expandWorldbookPackRows(rows);
+    for (const r of candidateRows) {
+      const sourceWorld = String(r._world || r.world || r.book || '');
+      const local = sourceWorld === (m.book || '');
+      if ((!local && !m.allowCrossBookEntries) || (!isVirtualDisplay && (r.disable || r.enabled === false)) || isBridgeEntry(r)) continue;
+      const rowTitle = readWorldbookRowTitle(r);
+      const titleName = authoringTitleName(rowTitle, prefix);
       if (titleName == null) continue;
-      const dossier = w3ReadDossier(r);
-      const name = dossier.parent || dossier.fields['真名'] || dossier.fields['名称'] || titleName;
-      if (!name || ['__proto__','constructor','prototype'].includes(name) || (!local && entries.has(name))) continue;
-      const body = stripWorkshopMeta(stripXsmRuleSectionsForProse(r.content || '', m.id));
+      const preDossier = w3ReadDossier(r);
+      const name = preDossier.parent || preDossier.fields['真名'] || preDossier.fields['名称'] || titleName;
+      if (!name || ['__proto__','constructor','prototype'].includes(name) || (!local && !isVirtualDisplay && entries.has(name))) continue;
+      const maskInfo = isVirtualDisplay
+        ? authoringExtractDisplayMaskFlags(r.content || '', name)
+        : { content: r.content || '', defaultMasked: false, lockedFields: [] };
+      const sourceContent = maskInfo.content;
+      const body = stripWorkshopMeta(stripXsmRuleSectionsForProse(sourceContent, m.id));
       const prose = readLoreDossier(body, m.id, name);
-      if (/^(?:停用|禁用|关闭|false|disabled)$/i.test(prose.fields['状态'] || '')) continue;
-      const fields = Object.fromEntries(m.fields.map(f => [f.key, f.slot === 'illustration' && CREATURE_IMAGE_FIELDS.includes(f.key)
-        ? extractImageItems(r.content,[f.key])[0]?.url || '' : prose.fields[f.key] || (f.key === prose.travelerNoteLabel ? prose.travelerNote : '')]));
-      const rules = normalizeCustomRule(authoringReadCustomRule(r.content));
+      if (/^(?:停用|禁用|关闭|false|disabled)$/i.test(prose.fields['状态'] || preDossier.fields['状态'] || '')) continue;
+      const imageMap = {};
+      const pureProseFallback = isVirtualDisplay && !prose.travelerNote && Object.keys(prose.fields).length === 0
+        ? String(prose.publicBody || '').trim()
+        : '';
+      const fields = Object.fromEntries(m.fields.map(f => {
+        if (f.slot === 'illustration') {
+          const imgs = extractImageItems(sourceContent, [f.key]);
+          if (imgs.length) imageMap[f.key] = imgs;
+          return [f.key, imgs[0]?.url || prose.fields[f.key] || ''];
+        }
+        return [f.key, prose.fields[f.key] || (f.key === prose.travelerNoteLabel ? prose.travelerNote : '') || (f.key === '概述' ? pureProseFallback : '')];
+      }));
+      const rules = normalizeCustomRule(authoringReadCustomRule(sourceContent));
       const summary = m.fields.find(f => f.visibility === 'public' && ['quote','section'].includes(f.slot) && fields[f.key]);
       const admission = poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'});
-      entries.set(name,{ id:name, name, fields, rules, aliases:loreScannerAliases(r,name,fields), summary:summary ? fields[summary.key] : '',
-        admission:m.mode === 'codex_only' ? {...admission, channel:'codex_only', poolEligible:false, scheduleKind:'none'} : admission });
+      const expPackLabel = parseWorldExpansionTitle(rowTitle)?.packLabel || null;
+      entries.set(name,{
+        id:name, name, fields,
+        ...(Object.keys(imageMap).length ? { imageMap } : {}),
+        rules, aliases:loreScannerAliases({ ...r, content: sourceContent },name,fields),
+        summary:summary ? fields[summary.key] : '',
+        ...(sourceWorld ? { sourceWorld } : {}),
+        ...(m.packId ? { packId: m.packId } : {}),
+        ...(expPackLabel ? { packLabel: expPackLabel } : {}),
+        ...(maskInfo.defaultMasked ? { defaultMasked: true } : {}),
+        ...(maskInfo.lockedFields.length ? { lockedFields: maskInfo.lockedFields } : {}),
+        admission:m.mode === 'codex_only' ? {...admission, channel:'codex_only', poolEligible:false, scheduleKind:'none'} : admission
+      });
     }
     return [...entries.values()];
   };

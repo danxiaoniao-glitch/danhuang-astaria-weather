@@ -1,4 +1,5 @@
 const { LORE_IMAGE_BLOCK_RE } = require('./catalog/creatureEcologyCatalog');
+const { parseWorldExpansionTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { entryIdentity, entryLooksLikeId, entryReferenceToken } = require('./entryIdentity');
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
@@ -421,13 +422,15 @@ function parsePhenomenaEntries(source, { catalogIdentity = false } = {}) {
       : isGuaranteedMode ? poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},{id:'phenology',hasPoolPrerequisites:()=>true}) : null;
     if(natural.hasErrors||w3Entity?.xsm?.hasErrors||w3Entity?.geoDenied||(parsedAppearTime&&!parsedAppearTime.valid))admission=xsmFailClosedAdmission(admission);
     const combinedDiagnostics=[...(authored?.diagnostics||[]),...scheduleDiagnostics];
+    const phenoExpPackLabel = parseWorldExpansionTitle(readWorldbookRowTitle(raw))?.packLabel || null;
+    const fallbackSourceWorld = !w3Entity ? String(raw._world ?? raw.world ?? raw.book ?? '') : '';
     rememberLoreCompilation(raw, 'phenology', w3Entity?.xsm, legacy, natural, authored?.diagnostics);
     return [phenoAttachIdentity({
       ...(admission?{admission,scheduleKind:admission.scheduleKind,...(admission.uniqueWindowFloors>0?{uniqueWindowFloors:admission.uniqueWindowFloors}:{}),v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:(guaranteedMode?.uniqueWindowFloors>0?{uniqueWindowFloors:guaranteedMode.uniqueWindowFloors}:{})), id:w3Entity?.w3Id||'phenology:'+name,name,category,categoryLabel,
       ...(w3Entity || aliases.length ? { aliases } : {}),...(phenologyGroup ? { phenologyGroup } : {}),...bannerFields,
       severityLabel,summary:field('景象','现象表现','场景表现'),
       ...(!w3Entity && field('影响') ? { impactText: field('影响') } : {}),
-      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,...readLoreImages(natural.split.narrativeBody),...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw,catalogIdentity)];
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:rule.volume,aftermath,crossTickEffects,...readLoreImages(natural.split.narrativeBody),...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:(fallbackSourceWorld?{sourceWorld:fallbackSourceWorld}:{})),...(phenoExpPackLabel?{packLabel:phenoExpPackLabel}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored||combinedDiagnostics.length?{diagnostics:combinedDiagnostics}:{}),...(natural.hasErrors?{xsmRuleError:true}:{}),disabled:raw.disable===true||raw.enabled===false },raw,catalogIdentity)];
   });
 }
 

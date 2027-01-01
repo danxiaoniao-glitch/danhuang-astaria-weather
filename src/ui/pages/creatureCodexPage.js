@@ -1,5 +1,10 @@
 const { esc, formatEncounterPercent } = require('../host/domUtils');
 const {
+  filterEntriesByActivePack,
+  renderCodexBrandBreadcrumbHtml
+} = require('../units/codexPackSwitcherUnit');
+const { renderCodexTriggerGuideHtml } = require('../units/codexTriggerGuideUnit');
+const {
   closeAwImageLightbox, renderCodexIllustrationHtml, readPureChassisGuard,
   isCodexCueActive, toggleCodexCue, askCodexInStory, resetCodexManualEntry,
   openCodexConfirmDialog, dismissCodexConfirmDialog, renderEntryMaskDualActionsHtml
@@ -303,13 +308,18 @@ function createCreatureCodexPage(ctx) {
     }
   }
   function collectCreatureUnifiedPool(c, state) {
-    const monsters = (state.entries || []).filter(entry => entry && (entry.subdomain === 'monster' || (!entry.subdomain && !entry.subkind && entry.codexId)));
+    const rawMonsters = (state.entries || []).filter(entry => entry && (entry.subdomain === 'monster' || (!entry.subdomain && !entry.subkind && entry.codexId)));
     const plantPool = creatureResourceCollectPlants(c, state);
+    const monsterPack = filterEntriesByActivePack(rawMonsters, 'creature', c);
+    const plantPack = filterEntriesByActivePack(plantPool.plants, 'plant', c);
     return {
-      monsters,
+      monsters: monsterPack.entries,
       ...plantPool,
-      monsterCount: monsters.length,
-      totalCount: monsters.length + plantPool.plantCount
+      plants: plantPack.entries,
+      monsterCount: monsterPack.entries.length,
+      plantCount: plantPack.entries.length,
+      totalCount: monsterPack.entries.length + plantPack.entries.length,
+      showMergeToggle: Boolean(monsterPack.showMergeToggle || plantPack.showMergeToggle)
     };
   }
 
@@ -358,7 +368,7 @@ function createCreatureCodexPage(ctx) {
     else if (monsterEnabled && !plantEnabled) activeSubkind = 'monster';
     view.subkind = activeSubkind;
     const poolData = collectCreatureUnifiedPool(c, state);
-    const { monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount } = poolData;
+    const { monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount, showMergeToggle } = poolData;
     const unlocked = state.unlocked || {};
     const materialCodex = awLoreCachedDomainCodex(api, 'material', null) || {};
     const plantCodex = awLoreCachedDomainCodex(api, 'plant', null) || {};
@@ -652,13 +662,13 @@ function createCreatureCodexPage(ctx) {
     const setupKey = JSON.stringify([
       activeSubkind, monsterEnabled, plantEnabled, view.category, view.level, view.status, curRarityFilter, view.rarityOpen, Boolean(view.batchOpen),
       state.enabled, headerCollected, headerTotal, monsterCount, plantCount, hereMonsterCount, herePlantCount, view.browseAll, hereOnly, regionInfo.regionId,
-      pureChassis, chatRevision, Boolean(filteredMonsters.length), sortMode
+      pureChassis, chatRevision, Boolean(filteredMonsters.length), sortMode, UI.activePackId || 'world', Boolean(UI.codexMergePacks)
     ]);
 
     return {
       c, UI, pageState, opts, api, readCreatureState, state, domainChanged, triggerRender, view, sortMode,
       activeSubkind, monsterEnabled, plantEnabled, poolData, monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount,
-      hereOnly, regionInfo, hereMonsterCount, herePlantCount, hereTotalCount,
+      hereOnly, regionInfo, hereMonsterCount, herePlantCount, hereTotalCount, showMergeToggle,
       unlocked, modes, mutedIds, lights, pureChassis, occultEnabled, chatRevision, plantRecord, isPlantKnown,
       dispatchJournal, canReset, canBatchFeed, updateFragments, rows, categories, hiddenMonster,
       headerCollected, headerTotal, curRarityFilter, unifiedCandidates, filteredMonsters,
@@ -901,7 +911,7 @@ function createCreatureCodexPage(ctx) {
           legacyZoomAttr: 'data-aw-creature-image-zoom',
           wrapAttrs: 'data-aw-creature-image="1"'
         }),
-        summaryHtml: `${monsterSummaryBodyHtml}${concealed ? exploration : ''}`,
+        summaryHtml: `${monsterSummaryBodyHtml}${renderCodexTriggerGuideHtml({ domain: 'creature', entry: selected, presentation: selectedMonsterPres })}${concealed ? exploration : ''}`,
         dossierHtml: formatCreatureSections(selected, UI.codexTheme, {
           mode: 'peek',
           canReveal,
@@ -1218,7 +1228,7 @@ function createCreatureCodexPage(ctx) {
           closeAriaLabel: '关闭生物图鉴',
           actionsWrapClass: 'aw-creature-fragment-controls',
           isLocked: () => Boolean(d.UI.creatureCodex && d.UI.codexConfirmDialog),
-          titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">生物图鉴${subtitleSuffix}</span> <span class="aw-tag-pill">已收录 ${d.headerCollected}/${d.headerTotal}</span>${d.state.enabled || d.activeSubkind === 'plant' ? '' : ' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
+          titleHtml: `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(d.c)} <span class="aw-note-muted">生物图鉴${subtitleSuffix}</span> <span class="aw-tag-pill">已收录 ${d.headerCollected}/${d.headerTotal}</span>${d.state.enabled || d.activeSubkind === 'plant' ? '' : ' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
           browseToggle: {
             pressed: Boolean(d.view.browseAll),
             dataAttribute: 'data-aw-creature-explore="1"',

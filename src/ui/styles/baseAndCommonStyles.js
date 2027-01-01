@@ -71,9 +71,9 @@ function getAwBaseAndCommonCss() {
       }
       .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
       .aw-btn--active {
-        background: var(--aw-book-brass, #b8924a);
+        background: var(--aw-book-active-bg, var(--aw-book-brass, #b8924a));
         color: var(--theme-primary-text, #fffaf0);
-        border-color: var(--aw-book-brass, #b8924a);
+        border-color: var(--aw-book-active-border, var(--aw-book-brass, #b8924a));
       }
       .aw-btn--mini { padding: 4px 8px; font-size: calc(11px * var(--aw-font-scale, 1)); font-weight: 500; }
       .aw-btn--master {
@@ -110,9 +110,9 @@ function getAwBaseAndCommonCss() {
         color: var(--theme-text-primary, #2b2015);
       }
       .aw-chip--on {
-        background: var(--aw-book-brass, #b8924a);
+        background: var(--aw-book-active-bg, var(--aw-book-brass, #b8924a));
         color: var(--theme-primary-text, #fffaf0);
-        border-color: var(--aw-book-brass, #b8924a);
+        border-color: var(--aw-book-active-border, var(--aw-book-brass, #b8924a));
       }
       .aw-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
       .aw-card-title { font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { renderCodexBrandBreadcrumbHtml } = require('../units/codexPackSwitcherUnit');
 const { codexRunStoryCueWithConfirm } = require('../units/codexActionConfirmUnit');
 const {
   readPureChassisGuard, isCodexCueActive,
@@ -225,13 +226,13 @@ function createPhenologyCodexPage(ctx) {
         if (UI._phenologyLastSelectedId && UI._phenologyLastSelectedId !== (row && row.id)) clearPeek(UI, state);
         UI._phenologyLastSelectedId = row ? row.id : '';
         if (state.peek.entryId && state.peek.entryId !== (row && row.id)) clearPeek(UI, state);
-        return { view, row };
+        return { view, row, showMergeToggle: view.showMergeToggle };
       },
       units: {
-        header: ({ view }) => ({
+        header: ({ view }, _ps, liveCtx) => ({
           title: '阿斯塔利亚 · 世界', subtitle: '现象图鉴', badges: [`已收录 ${view.encounteredCount}/${view.entries.length}`],
-          titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
-          headKey: `phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo && view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}`,
+          titleHtml: `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx || context)} <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${view.encounteredCount}/${view.entries.length}</span>${phenologyCodexHeaderMeta(view.UI)}</div>`,
+          headKey: `phenology|${view.browseAll}|${view.onlyHere}|${view.regionInfo && view.regionInfo.regionId}|${view.encounteredCount}|${view.entries.length}|${view.passCount}|${view.UI.activePackId || 'world'}|${Boolean(view.UI.codexMergePacks)}`,
           closeAriaLabel: '关闭现象图鉴', actionsWrapClass: 'aw-creature-fragment-controls',
           isLocked: () => Boolean(view.UI.codexConfirmDialog),
           browseToggle: { pressed: view.browseAll, dataAttribute: 'data-aw-pheno-cx="toggle-mask" data-aw-pheno-explore="1"',

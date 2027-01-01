@@ -1,4 +1,9 @@
 const { esc, uiResolveOccultSystemEnabled } = require('../host/domUtils');
+const {
+  filterEntriesByActivePack,
+  renderCodexBrandBreadcrumbHtml
+} = require('../units/codexPackSwitcherUnit');
+const { renderCodexTriggerGuideHtml } = require('../units/codexTriggerGuideUnit');
 const { renderCodexIllustrationHtml } = require('../host/overlayManager');
 const { renderUiIcon } = require('../../icons');
 const { bookShopSyncToast } = require('../units/bookShopToastUnit');
@@ -776,7 +781,9 @@ function createBookCodexPage(_ctx) {
         : (Array.isArray(catalog?.enabled) && catalog.enabled.length
           ? catalog.enabled
           : (Array.isArray(catalog?.books) ? catalog.books : []));
-      const entries = rawBooks.filter(entry => entry && entry.enabled !== false && !entry.disabled);
+      const rawEntries = rawBooks.filter(entry => entry && entry.enabled !== false && !entry.disabled);
+      const packFiltered = filterEntriesByActivePack(rawEntries, 'book', pageCtx);
+      const entries = packFiltered.entries;
 
       const occultEnabled = bookResolveOccultEnabled(codex, api, opts);
       const domainEnabled = api?.pool?.isDomainEnabled ? api.pool.isDomainEnabled('book') !== false : true;
@@ -961,6 +968,7 @@ function createBookCodexPage(_ctx) {
         revealedCount,
         activeBookShopIntent,
         canUseBookShop,
+        showMergeToggle: packFiltered.showMergeToggle,
         searchMatchByKey
       };
     },
@@ -983,8 +991,8 @@ function createBookCodexPage(_ctx) {
     },
     units: {
       header: (d, pageState, liveCtx) => ({
-        headKey: `book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState && pageState.browseAll)}|${d.hereOnly}|${d.regionInfo && d.regionInfo.regionId}`,
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">已收录 ${d.revealedCount}/${d.entries.length}</span>${d.periodicalTodayCount > 0 ? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>` : ''}${d.domainEnabled ? '' : ' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
+        headKey: `book|${d.revealedCount}|${d.entries.length}|${d.periodicalTodayCount}|${d.domainEnabled}|${Boolean(pageState && pageState.browseAll)}|${d.hereOnly}|${d.regionInfo && d.regionInfo.regionId}|${d.UI && d.UI.activePackId || 'world'}|${Boolean(d.UI && d.UI.codexMergePacks)}`,
+        titleHtml: `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx || baseCtx)} <span class="aw-note-muted">书籍图鉴</span> <span class="aw-tag-pill">已收录 ${d.revealedCount}/${d.entries.length}</span>${d.periodicalTodayCount > 0 ? ` <span class="aw-tag-pill aw-book-today-pill" data-aw-book-fresh="1" data-aw-book-today-count="1">今日新刊 ${d.periodicalTodayCount}</span>` : ''}${d.domainEnabled ? '' : ' <span class="aw-tag-pill">唤醒已关闭</span>'}</div>`,
         closeAriaLabel: '关闭书籍图鉴',
         browseToggle: {
           pressed: Boolean(pageState && pageState.browseAll),
@@ -1214,7 +1222,7 @@ function createBookCodexPage(_ctx) {
           peekBannerHtml: '',
           illustrationHtml: parts.illustrationHtml,
           illustrationSpec: parts.illustrationSpec,
-          dossierHtml: parts.dossierHtml,
+          dossierHtml: `${renderCodexTriggerGuideHtml({ domain: 'book', entry: d.selectedEntry })}${parts.dossierHtml || ''}`,
           fragmentSelector: '[data-aw-book-mask]',
           onFragment: btn => {
             const key = btn && btn.getAttribute ? btn.getAttribute('data-aw-book-mask') : '';

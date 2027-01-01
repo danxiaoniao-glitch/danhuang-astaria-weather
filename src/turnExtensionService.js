@@ -1,4 +1,5 @@
 const { createAuthoringRegistry, readDomainManifests, createManifestDomain } = require('./authoringRegistry');
+const { readWorldPackRegistry } = require('./worldPackConfig');
 const { domainFrozenDto } = require('./domainRegistry');
 const { readRecentSignalChat } = require('./dossierParser');
 
@@ -22,6 +23,8 @@ function createTurnExtensionService(options, { policyFor, scheduleNearDomainClea
   });
   const registrations = new Map(), manifestIds = new Map();
   let manifestCount = 0, removeSummarySlot;
+  let worldPacksRegistry = readWorldPackRegistry([], new Map()).registry;
+  const getWorldPacks = () => worldPacksRegistry;
   function clearCreatureProjection({ clearCatalog = false } = {}) {
     Object.assign(STATE.creature, { enabled: false, ...(clearCatalog && { entries: [] }), rows: [], companion: null,
       candidates: [], pickedId: null, revealedId: null, revealedIds: [], encountered: new Set(), unlocked: {},
@@ -156,7 +159,13 @@ function createTurnExtensionService(options, { policyFor, scheduleNearDomainClea
     // The implicit location resolver should not query variables or rebuild polygons in helper hot paths.
   }
   function syncManifests(raw,options){
-    const defs=readDomainManifests(raw,options?.manifestWarnings);
+    const explicitDefs=readDomainManifests(raw,options?.manifestWarnings);
+    const { registry, virtualManifests } = readWorldPackRegistry(raw, explicitDefs);
+    worldPacksRegistry = registry;
+    const defs = new Map(explicitDefs);
+    for (const vm of virtualManifests) {
+      if (!defs.has(vm.id)) defs.set(vm.id, vm);
+    }
     const remove=[...manifestIds.keys()].filter(id=>!defs.has(id));
     const upsert=[];
     for(const [id,m] of defs) {
@@ -172,7 +181,7 @@ function createTurnExtensionService(options, { policyFor, scheduleNearDomainClea
     extensionReadyUnsubscribe = null;
   }
   return { authoring, clearCreatureProjection, registerExtension, unregisterExtension, flushExtensions,
-    getExtensionStatus, attachRuntime, releaseExtensions, syncManifests };
+    getExtensionStatus, attachRuntime, releaseExtensions, syncManifests, getWorldPacks };
 }
 
 module.exports = { createTurnExtensionService };

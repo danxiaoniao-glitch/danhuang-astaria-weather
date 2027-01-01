@@ -533,6 +533,7 @@ function parseCreatureEntries(entries) {
       trophicRole,
       sociality,
       sourceWorld: raw.world || raw._world || '',
+      ...(expansion?.packLabel ? { packLabel: expansion.packLabel } : {}),
       lifeLevel,
       lifeLevels,
       encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),

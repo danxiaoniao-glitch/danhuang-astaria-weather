@@ -571,4 +571,4 @@ function getActiveCustomLandmarks(vault,maxMsgId){return effGeoActiveLandmarks(v
 
 module.exports={normalizeGeoPatchPayload,applyEffectiveGeoPatches,getEffectiveGeo,getGeoRevision,locateNormalizedPoint,getSubRegionShape,
   effGeoHasOverlay,effGeoRegionForSite,effGeoDisasterScope,effGeoResolveScope,effGeoMatchesScope,effGeoScopeParents,effGeoLegacyIds,effGeoLegacySubIds,effGeoLandmarkRecord,effGeoLandmarkBinding,setGeoLandmarkProvider,
-  getActiveCustomLandmarks,effGeoCleanLandmark,effGeoCanonical,effGeoError,effGeoName,EFF_GEO_KINDS,CUSTOM_LANDMARK_KEY};
+  getActiveCustomLandmarks,effGeoCleanLandmark,effGeoCanonical,effGeoHash,effGeoError,effGeoName,EFF_GEO_KINDS,CUSTOM_LANDMARK_KEY};

@@ -1,6 +1,6 @@
 const { entryIdentity } = require('./entryIdentity');
 const { expandWorldbookPackRows } = require('./lorePack');
-const { readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
+const { parseWorldExpansionTitle, readWorldbookRowTitle } = require('./catalog/worldbookTitleCatalog');
 const { classifyWorldbookEntry, w3ReadDossier, rememberLoreAuthorSource, readLoreImages } = require('./loreScanner');
 const { poolAdmParseGeo, poolAdmResolve, poolAdmResourceWeight } = require('./poolAdmission');
 const { getEffectiveGeo } = require('./effectiveGeo');
@@ -98,9 +98,12 @@ function parseBookEntries(rows) {
       })
       .filter(Boolean);
     const illustrations = readLoreImages([...headerImageLines, raw.content || ''].join('\n'));
+    const rowTitle = readWorldbookRowTitle(raw);
+    const bookExpPackLabel = parseWorldExpansionTitle(rowTitle)?.packLabel || null;
     entries.push(rememberLoreAuthorSource({
       ...identity, id, codexId: `book:${JSON.stringify([sourceWorld, id, name])}`,
-      domain: 'book', subkind: 'book', name, title: readWorldbookRowTitle(raw),
+      domain: 'book', subkind: 'book', name, title: rowTitle,
+      ...(bookExpPackLabel ? { packLabel: bookExpPackLabel } : {}),
       aliases: bookCatalogTerms(meta('外号')).filter(alias => alias !== name),
       relatedTerms: bookCatalogTerms(fields['关联词']), enabled: !disabled, disabled,
       backstory: meta('背后的故事') || note?.text || '',
