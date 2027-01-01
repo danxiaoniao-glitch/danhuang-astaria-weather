@@ -2,7 +2,7 @@ const { DEFAULT_NATIVE_OPENING_HERO, DEFAULT_GLOBAL_HERO_HASH } = require('../..
 const { renderUiIcon } = require('../../icons');
 const { esc, getUiStorage } = require('../host/domUtils');
 const { CODEX_HERO_SEEN_KEY } = require('./codexViewportUnit');
-const { getWorldPackRegistry, getNavigableWorldPacks } = require('./codexPackSwitcherUnit');
+const { formatCodexSectionTitle, getWorldPackRegistry, getNavigableWorldPacks } = require('./codexPackSwitcherUnit');
 
 const CODEX_PACK_HERO_SEEN_KEY = 'aw_codex_pack_hero_seen_v1';
 const CODEX_DOMAIN_HERO_SEEN_KEY = 'aw_codex_domain_hero_seen_v1';
@@ -102,7 +102,14 @@ function resolveActiveHeroDomainKey(ctx, activePack) {
 
 function codexHeroClearOverlays(codexModal, keepTier) {
   if (!codexModal?.querySelector) return;
-  if (keepTier !== 'large') codexModal.querySelector('[data-aw-codex-hero]')?.remove?.();
+  if (keepTier !== 'large') {
+    const oldLarge = codexModal.querySelector('[data-aw-codex-hero]');
+    if (oldLarge) {
+      try { oldLarge._awCleanupEsc?.(); } catch { /* ignore */ }
+      oldLarge._awCleanupEsc = null;
+      oldLarge.remove?.();
+    }
+  }
   if (keepTier !== 'medium') codexModal.querySelector('[data-aw-codex-hero-medium]')?.remove?.();
   if (keepTier !== 'small') codexModal.querySelector('[data-aw-codex-hero-small]')?.remove?.();
 }
@@ -131,9 +138,9 @@ function codexHeroBuildStages(hero, defaultTitle) {
 function codexHeroDomainLabel(ctx, domainKey) {
   if (domainKey === 'creature:plant') return '植物图鉴';
   const page = ctx?.pageRegistry?.getPage?.(domainKey);
-  if (page?.label) return `${page.label}${page.label.endsWith('图鉴') ? '' : '图鉴'}`;
+  if (page?.label) return formatCodexSectionTitle(page.label);
   const map = { weather: '天象图鉴', creature: '生物图鉴', phenology: '现象图鉴', material: '材料图鉴', book: '书籍图鉴' };
-  return map[domainKey] || domainKey;
+  return map[domainKey] || formatCodexSectionTitle(domainKey);
 }
 
 function dismissActiveCodexHero(codexModal, ctx) {
@@ -176,9 +183,16 @@ function renderLargeHeroModal(codexModal, ctx, task, activePack, stores) {
   const title = curStage.title || defaultTitle;
   const detailHtml = codexHeroFormatDetailHtml(curStage.detail, curStage.note, stageIdx === 0 ? heroSpec?.highlights : null);
   const btnText = curStage.cta || (isLast ? '步入图鉴' : '继续');
+  const isSkipAction = !isLast && stages.length > 1;
+  const closeLabel = isSkipAction ? '跳过 ×' : '关闭 ×';
+  const closeAria = isSkipAction ? '跳过扉页' : '关闭扉页';
 
   const old = codexModal.querySelector('[data-aw-codex-hero]');
   const heroEl = old || doc.createElement('div');
+  if (typeof heroEl._awCleanupEsc === 'function') {
+    heroEl._awCleanupEsc();
+    heroEl._awCleanupEsc = null;
+  }
   heroEl.className = 'aw-codex-hero';
   heroEl.setAttribute('data-aw-codex-hero', String(stageIdx + 1));
   heroEl.setAttribute('data-aw-hero-tier', 'large');
@@ -201,23 +215,86 @@ function renderLargeHeroModal(codexModal, ctx, task, activePack, stores) {
   const dotsHtml = stages.length > 1
     ? `<div class="aw-hero-dots">${stages.map((_, i) => `<span class="aw-hero-dot ${i === stageIdx ? 'is-active' : ''}"></span>`).join('')}</div>`
     : '';
-  const replayCreditsBtn = task.kind === 'domain' && task.isReplay
+  const replayOpeningBtn = task.kind === 'domain' && task.isReplay
     ? '<button type="button" class="aw-hero-sub-link" data-aw-hero-replay-opening="1">重温开屏致谢</button>'
     : '';
+  const closeBtnHtml = `<button type="button" class="aw-hero-close-btn" data-aw-codex-hero-close="1" aria-label="${closeAria}">${closeLabel}</button>`;
   const stageHtml = `<div class="aw-hero-stage ${stageClass}">
     <div class="aw-hero-eyebrow">${esc(eyebrow)}</div>
     <div class="aw-hero-title">${esc(title)}</div>
     <div class="aw-hero-rule"></div>
     <div class="aw-hero-detail">${detailHtml}</div>
-    <div class="aw-hero-footer">${dotsHtml}<button type="button" class="aw-hero-btn" data-aw-codex-hero-next="1">${esc(btnText)}</button>${replayCreditsBtn}</div>
+    <div class="aw-hero-footer">${dotsHtml}<button type="button" class="aw-hero-btn" data-aw-codex-hero-next="1">${esc(btnText)}</button>${replayOpeningBtn}</div>
   </div>`;
 
   if (stageIdx > 0 && previousStage && old) {
-    heroEl.innerHTML = `<div class="aw-hero-stage-wrap">${previousStage.outerHTML}${stageHtml}</div>`;
+    heroEl.innerHTML = `${closeBtnHtml}<div class="aw-hero-stage-wrap">${previousStage.outerHTML}${stageHtml}</div>`;
   } else {
-    heroEl.innerHTML = `<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
+    heroEl.innerHTML = `${closeBtnHtml}<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
   }
   if (!old) codexModal.appendChild(heroEl);
+
+  const finishHero = animateExit => {
+    if (typeof heroEl._awCleanupEsc === 'function') {
+      heroEl._awCleanupEsc();
+      heroEl._awCleanupEsc = null;
+    }
+    if (task.kind === 'opening') {
+      persistLegacyOpeningSeen(ctx, stores, task.packId, heroSpec?.hash || DEFAULT_GLOBAL_HERO_HASH);
+      const curDom = resolveActiveHeroDomainKey(ctx, activePack);
+      if (curDom) UI._skipDomainHeroForTurn = curDom;
+    } else {
+      persistDomainHeroSeen(UI, stores, task.packId, task.domainKey, heroSpec?.hash);
+    }
+    UI._activeHeroTask = null;
+    UI.codexHeroStage = -1;
+    const win = doc.defaultView;
+    const canAnimate = Boolean(animateExit)
+      && typeof win?.matchMedia === 'function'
+      && !win.matchMedia('(prefers-reduced-motion: reduce)').matches
+      && typeof win.setTimeout === 'function';
+    const exitGhost = canAnimate && typeof heroEl.cloneNode === 'function' ? heroEl.cloneNode(true) : null;
+    if (exitGhost) {
+      exitGhost.removeAttribute?.('data-aw-codex-hero');
+      exitGhost.setAttribute('data-aw-codex-hero-exit', '1');
+      exitGhost.setAttribute('aria-hidden', 'true');
+      exitGhost.classList.add('aw-codex-hero--exit');
+    }
+    heroEl.remove();
+    ctx.renderCodexModal?.(true);
+    if (exitGhost) {
+      codexModal.appendChild(exitGhost);
+      win.setTimeout(() => exitGhost.remove?.(), 320);
+    }
+  };
+
+  heroEl.onclick = ev => {
+    if (ev?.target === heroEl) {
+      ev.stopPropagation?.();
+      finishHero(false);
+    }
+  };
+
+  const closeBtn = heroEl.querySelector?.('[data-aw-codex-hero-close]');
+  if (closeBtn) {
+    closeBtn.onclick = ev => {
+      ev?.stopPropagation?.();
+      finishHero(false);
+    };
+  }
+
+  if (!codexModal._awCleanupBookKeydown && typeof doc.addEventListener === 'function') {
+    const onStandaloneEsc = ev => {
+      if (!ev || ev.key !== 'Escape' || UI._activeHeroTask !== task) return;
+      const lb = doc.getElementById?.('__aw_lightbox__');
+      if (lb && lb.style?.display !== 'none') return;
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      finishHero(false);
+    };
+    doc.addEventListener('keydown', onStandaloneEsc, true);
+    heroEl._awCleanupEsc = () => doc.removeEventListener?.('keydown', onStandaloneEsc, true);
+  }
 
   const replayOp = heroEl.querySelector?.('[data-aw-hero-replay-opening]');
   if (replayOp) {
@@ -237,32 +314,7 @@ function renderLargeHeroModal(codexModal, ctx, task, activePack, stores) {
       renderCodexHero(codexModal, ctx);
       return;
     }
-    if (task.kind === 'opening') {
-      persistLegacyOpeningSeen(ctx, stores, task.packId, heroSpec?.hash || DEFAULT_GLOBAL_HERO_HASH);
-      const curDom = resolveActiveHeroDomainKey(ctx, activePack);
-      if (curDom) UI._skipDomainHeroForTurn = curDom;
-    } else {
-      persistDomainHeroSeen(UI, stores, task.packId, task.domainKey, heroSpec?.hash);
-    }
-    UI._activeHeroTask = null;
-    UI.codexHeroStage = -1;
-    const win = doc.defaultView;
-    const canAnimate = typeof win?.matchMedia === 'function'
-      && !win.matchMedia('(prefers-reduced-motion: reduce)').matches
-      && typeof win.setTimeout === 'function';
-    const exitGhost = canAnimate && typeof heroEl.cloneNode === 'function' ? heroEl.cloneNode(true) : null;
-    if (exitGhost) {
-      exitGhost.removeAttribute?.('data-aw-codex-hero');
-      exitGhost.setAttribute('data-aw-codex-hero-exit', '1');
-      exitGhost.setAttribute('aria-hidden', 'true');
-      exitGhost.classList.add('aw-codex-hero--exit');
-    }
-    heroEl.remove();
-    ctx.renderCodexModal?.(true);
-    if (exitGhost) {
-      codexModal.appendChild(exitGhost);
-      win.setTimeout(() => exitGhost.remove?.(), 320);
-    }
+    finishHero(true);
   };
 }
 
@@ -453,7 +505,7 @@ function renderCodexHero(codexModal, ctx, replay) {
   if (!replay && UI._activeHeroTask) {
     const t = UI._activeHeroTask;
     if (t.packId !== (activePack?.id || 'world') || (t.kind === 'domain' && t.domainKey !== domainKey)) {
-      if (t.kind === 'domain' && t.hero?.tier === 'medium') {
+      if (t.kind === 'domain' && (t.hero?.tier === 'medium' || t.hero?.tier === 'large')) {
         persistDomainHeroSeen(UI, stores, t.packId, t.domainKey, t.hero.hash);
       }
       UI._activeHeroTask = null;

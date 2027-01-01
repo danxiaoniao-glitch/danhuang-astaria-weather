@@ -11,6 +11,7 @@ const { formatWeatherLoreForPrompt } = require('../src/bridge');
 const { projectW3Narrative, runVirtualGreenLightTurn } = require('../src/virtualGreenLight');
 const { formatLoreJournalHtml, formatLoreSections, extractLoreFragmentList } = require('../src/ui/units/loreArticleUnit');
 const {
+  mountAwFramelessLightbox,
   openAwImageLightbox,
   closeAwImageLightbox,
   renderCodexIllustrationHtml,
@@ -357,4 +358,18 @@ test('gallery: inline prev/next pager preserves selection across refresh and ope
   assert.match(silLb.innerHTML, /\?\?\? · 未知典籍[\s\S]*文学民俗 · 公开/);
   assert.doesNotMatch(silLb.innerHTML, /绝密真名|藏图|晨雾散尽|two\.test|three\.test|four\.test|共 4 幅|1 \/ 4|aw-lb-grid/);
   closeAwImageLightbox(doc);
+
+  // Shared frameless shell mountAwFramelessLightbox coexists cleanly on the same #__aw_lightbox__ singleton
+  let customClosed = 0;
+  const customLb = mountAwFramelessLightbox(doc, {
+    attrs: { 'data-aw-pack-lightbox': '1', 'data-aw-lb-mode': 'packs' },
+    bodyHtml: '<div class="aw-lb-pack-grid">pack-cards</div>',
+    onClose: () => { customClosed++; }
+  });
+  assert.equal(customLb, silLb, 'reuses the exact #__aw_lightbox__ singleton');
+  assert.equal(customLb.getAttribute('data-aw-pack-lightbox'), '1');
+  assert.equal(customLb.getAttribute('data-aw-lightbox-silhouette'), null);
+  doc.dispatchKey('Escape');
+  assert.equal(customLb.style.display, 'none');
+  assert.equal(customClosed, 1);
 });

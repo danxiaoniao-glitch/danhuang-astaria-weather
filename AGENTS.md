@@ -6,10 +6,10 @@
 - **当前基线**：脚本版本以 `src/versioning.js` 的 `SCRIPT_VERSION` 为唯一手工信源，`package.json` 由正式构建自动同步；配套世界书 `2.2.6`、最低兼容世界书 `2.0.0`
 - **工作分支**：直接在当前工作分支（含 `main` 或指定特性分支）上开发与提交；未经明确指令严禁擅自切到无关旧分支或执行 `git push` / 强制推送 / 动 `git tag`。
 - **核心目录地图**：
-  - `src/`（135 个 `.js` 源文件 = **66 个后端模块** + **69 个前端模块**）：
+  - `src/`（136 个 `.js` 源文件 = **66 个后端模块** + **70 个前端模块**）：
     - 后端：`src/catalog/*.js`（10 个 SSOT 静态目录，含发布与公开资源端点真源 `releaseEndpointCatalog.js`）+ 56 个非 UI 引擎/池/规则/编译/存储/热更/协调器模块（详见 `docs/ENGINE_REFERENCE.md`）
-    - 前端：`src/ui.js`（薄门面）、`src/icons.js`、`src/textFloat.js`、`src/memoBook.js` 与 `src/ui/{host,styles,units,registry,pages,map}/`（66 个正式版模块 + 3 个开发版专属套索模块，详见 `docs/FRONTEND_ARCHITECTURE.md`）
-  - `build.js`：将 `ORDER_PLAYER`（132 模块）/ `ORDER_DEV`（135 模块）平铺拼装进单文件 IIFE 并执行 `assertNoTopLevelCollisions` 顶层符号冲突检查（根目录仅自动镜像 3 件玩家正式产物并自动清理开发版/云端加载器残留）。模块只允许解构 `require` 与末尾单一 `module.exports = { ... };`，顶层私有符号必须带模块前缀。
+    - 前端：`src/ui.js`（薄门面）、`src/icons.js`、`src/textFloat.js`、`src/memoBook.js` 与 `src/ui/{host,styles,units,registry,pages,map}/`（67 个正式版模块 + 3 个开发版专属套索模块，详见 `docs/FRONTEND_ARCHITECTURE.md`）
+  - `build.js`：将 `ORDER_PLAYER`（133 模块）/ `ORDER_DEV`（136 模块）平铺拼装进单文件 IIFE 并执行 `assertNoTopLevelCollisions` 顶层符号冲突检查（根目录仅自动镜像 3 件玩家正式产物并自动清理开发版/云端加载器残留）。模块只允许解构 `require` 与末尾单一 `module.exports = { ... };`，顶层私有符号必须带模块前缀。
   - `tests/`：116 个单测、浏览器验收脚本与夹具文件（含 110 个 `*.test.js`）。
   - `roming/`：临时分析脚本、测试夹具、截图与草稿唯一存放区（已被 `.gitignore` 忽略），严禁在仓库其他位置留存临时文件，严禁在 `roming/` 下建影子代码目录再搬回 `src/`。
   - `docs/`：**严格洁净区，仅保留 4 个文件**：`ENGINE_REFERENCE.md`、`FRONTEND_ARCHITECTURE.md`、`阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt`、`命定拓展-魔兽拓展_已配图.json`。

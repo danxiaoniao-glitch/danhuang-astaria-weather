@@ -1,15 +1,25 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { readWorldPackRegistry } = require('../src/worldPackConfig');
 const { getAwCodexPackHeroCss } = require('../src/ui/styles/codexPackHeroStyles');
+const { closeAwImageLightbox } = require('../src/ui/host/overlayManager');
 const {
+  CODEX_PACK_DESTINED_POEM_V1_SVG,
+  isDestinedPoemWorldPack,
+  resolveWorldPackFallbackEmblemSrc,
+  resolveWorldPackCoverOrEmblemSrc
+} = require('../src/ui/units/codexPackEmblemsUnit');
+const {
+  formatCodexSectionTitle,
   resolveEntryPackId,
   filterEntriesByActivePack,
   filterVisiblePagesForActivePack,
   renderCodexBrandBreadcrumbHtml,
+  openCodexWorldPackLightbox,
   switchActiveWorldPack,
   resolveActiveCodexSkin,
   renderMasterWorldPacksHtml,
@@ -19,6 +29,7 @@ const {
   CODEX_PACK_HERO_SEEN_KEY,
   CODEX_DOMAIN_HERO_SEEN_KEY,
   resolveActiveHeroDomainKey,
+  dismissActiveCodexHero,
   renderCodexHero
 } = require('../src/ui/units/codexHeroUnit');
 const {
@@ -34,6 +45,7 @@ function createTinyElement(tag, ownerDoc) {
   const classSet = new Set();
   const el = {
     tagName: String(tag || 'div').toUpperCase(),
+    id: '',
     ownerDocument: ownerDoc,
     parentElement: null,
     style: {
@@ -59,8 +71,10 @@ function createTinyElement(tag, ownerDoc) {
     },
     get className() { return [...classSet].join(' '); },
     _html: '',
+    _stubs: null,
     set innerHTML(v) {
       this._html = String(v || '');
+      this._stubs = null;
       if (!v) children.length = 0;
     },
     get innerHTML() {
@@ -75,10 +89,23 @@ function createTinyElement(tag, ownerDoc) {
     },
     set textContent(v) {
       this._html = String(v || '');
+      this._stubs = null;
     },
-    setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'class') this.className = v; },
-    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
-    removeAttribute(k) { attrs.delete(k); },
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+      if (k === 'id') el.id = String(v);
+      if (k === 'class') this.className = v;
+    },
+    getAttribute(k) {
+      if (k === 'id' && el.id) return el.id;
+      return attrs.has(k) ? attrs.get(k) : null;
+    },
+    removeAttribute(k) {
+      attrs.delete(k);
+      if (k === 'id') el.id = '';
+    },
+    addEventListener() {},
+    removeEventListener() {},
     appendChild(child) {
       const idx = children.indexOf(child);
       if (idx >= 0) children.splice(idx, 1);
@@ -109,15 +136,82 @@ function createTinyElement(tag, ownerDoc) {
         const found = ch.querySelector?.(sel);
         if (found) return found;
       }
-      if ((sel === '[data-aw-codex-hero-next]' && this._html.includes('data-aw-codex-hero-next'))
-          || (sel === '[data-aw-hero-medium-ack]' && this._html.includes('data-aw-hero-medium-ack'))
-          || (sel === '[data-aw-hero-small-close]' && this._html.includes('data-aw-hero-small-close'))) {
-        return (this._btnStub ||= { onclick: null, removeAttribute() {}, setAttribute() {} });
+      const stubMap = (this._stubs ||= new Map());
+      for (const key of [
+        '[data-aw-codex-hero-next]',
+        '[data-aw-codex-hero-close]',
+        '[data-aw-hero-medium-ack]',
+        '[data-aw-hero-medium-close]',
+        '[data-aw-hero-small-close]',
+        '[data-aw-lb-close="1"]'
+      ]) {
+        const token = key.replace(/^\[|\]$/g, '').split('=')[0];
+        if (sel === key && this._html.includes(token)) {
+          if (!stubMap.has(key)) stubMap.set(key, { onclick: null, removeAttribute() {}, setAttribute() {} });
+          return stubMap.get(key);
+        }
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      const stubMap = (this._stubs ||= new Map());
+      if (sel === '[data-aw-pack-pick]') {
+        if (!stubMap.has(sel)) {
+          const cards = [...this._html.matchAll(/data-aw-pack-pick="([^"]+)"/g)].map(([, pid]) => ({
+            onclick: null,
+            getAttribute: k => (k === 'data-aw-pack-pick' ? pid : null)
+          }));
+          stubMap.set(sel, cards);
+        }
+        return stubMap.get(sel);
+      }
+      if (sel === '.aw-lb-pack-badge') {
+        if (!stubMap.has(sel)) {
+          const imgs = [...this._html.matchAll(/class="aw-lb-pack-badge"\s+src="([^"]+)"\s+data-aw-pack-fallback="([^"]+)"/g)].map(([, src, fb]) => ({
+            src,
+            onerror: null,
+            setAttribute(k, v) { if (k === 'src') this.src = v; },
+            getAttribute: k => (k === 'data-aw-pack-fallback' ? fb : null)
+          }));
+          stubMap.set(sel, imgs);
+        }
+        return stubMap.get(sel);
+      }
+      return [];
+    }
+  };
+  return el;
+}
+
+function createTinyDoc(storage) {
+  const keyListeners = new Set();
+  const doc = {
+    defaultView: { localStorage: storage },
+    head: null,
+    body: null,
+    documentElement: null,
+    createElement: tag => createTinyElement(tag, doc),
+    addEventListener(type, fn) { if (type === 'keydown') keyListeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'keydown') keyListeners.delete(fn); },
+    dispatchKey(key) {
+      for (const fn of [...keyListeners]) {
+        fn({ key, preventDefault() {}, stopPropagation() {} });
+      }
+    },
+    getElementById(id) {
+      const roots = [doc.documentElement, doc.head, doc.body].filter(Boolean);
+      for (const r of roots) {
+        if (r.id === id) return r;
+        const found = r.children.find(ch => ch.id === id);
+        if (found) return found;
       }
       return null;
     }
   };
-  return el;
+  doc.documentElement = createTinyElement('html', doc);
+  doc.head = createTinyElement('head', doc);
+  doc.body = createTinyElement('body', doc);
+  return doc;
 }
 
 function createMemoryStorage() {
@@ -128,30 +222,91 @@ function createMemoryStorage() {
   };
 }
 
-test('low-intrusive pack switcher degrades to static text on single pack and forbids blue box styling', () => {
+test('low-intrusive pack switcher reuses frameless #__aw_lightbox__, embeds canonical Destined Poem v1.svg, and links 3rd-level titles', () => {
+  // Verify canonical v1.svg SHA-256 and viewBox
+  assert.equal(Buffer.byteLength(CODEX_PACK_DESTINED_POEM_V1_SVG, 'utf8'), 11288);
+  const sha = crypto.createHash('sha256').update(Buffer.from(CODEX_PACK_DESTINED_POEM_V1_SVG, 'utf8')).digest('hex');
+  assert.equal(sha, '26619a652efe4680b23769dd5799671d0c5d92cf26139aaa2fe7915395f5064d');
+
+  // Verify 3rd-level section title suffix deduplication
+  assert.equal(formatCodexSectionTitle('地理'), '地理图鉴');
+  assert.equal(formatCodexSectionTitle('白砂奇物'), '白砂奇物图鉴');
+  assert.equal(formatCodexSectionTitle('天象图鉴'), '天象图鉴');
+  assert.equal(formatCodexSectionTitle('白砂教区志'), '白砂教区志');
+  assert.equal(formatCodexSectionTitle('北境群像录'), '北境群像录');
+
   const singleHtml = renderCodexBrandBreadcrumbHtml({ UI: { activePackId: 'world' }, opts: {} });
   assert.equal(singleHtml, '阿斯塔利亚 · 世界');
 
   const { registry } = readWorldPackRegistry([
     { uid: 1, _world: '主世界', comment: '[DLC][天气][世界天象总览] v2.2.6', content: '版本: 2.2.6' },
-    { uid: 2, _world: '白砂扩展', disable: true, comment: '[世界拓展-白砂教区-扉页]', content: '<%#\n包ID: white_sand\n主题预设: 暗红深渊\n开屏: 白砂晚钟\n  扉页样式: 中\n%>' },
-    { uid: 3, _world: '白砂扩展', comment: '[世界拓展-白砂教区-生物][红雾魔狼]', content: '生命层级: 2' }
+    { uid: 2, _world: '白砂扩展', disable: true, comment: '[世界拓展-白砂教区-扉页]', content: '<%#\n包ID: white_sand\n包简介: 灰灯圣堂与盐原纪事\n主题预设: 暗红深渊\n开屏: 白砂晚钟\n  扉页样式: 中\n%>' },
+    { uid: 3, _world: '白砂扩展', comment: '[世界拓展-白砂教区-生物][红雾魔狼]', content: '生命层级: 2' },
+    { uid: 4, _world: '命定世界设定集', disable: true, comment: '[世界拓展-命定之诗-地理][棱镜圣城]', content: '<%#\n所属大区: 中央圣域\n风貌: 七曜圣咏之都。\n%>' }
   ], new Map());
 
   assert.equal(resolveEntryPackId({ name: '红雾魔狼', packLabel: '白砂教区' }, registry), 'white_sand');
+  const destinedPack = registry.packs.find(p => p.label === '命定之诗');
+  assert.ok(destinedPack && isDestinedPoemWorldPack(destinedPack));
+  const destinedEmblem = resolveWorldPackCoverOrEmblemSrc(destinedPack);
+  assert.ok(destinedEmblem.startsWith('data:image/svg+xml;utf8,') && destinedEmblem.includes('dp1_starSun'));
+  assert.equal(
+    resolveWorldPackCoverOrEmblemSrc({ ...destinedPack, coverUrl: 'https://img.example.com/custom.webp' }),
+    'https://img.example.com/custom.webp'
+  );
+  assert.equal(resolveWorldPackFallbackEmblemSrc(destinedPack), destinedEmblem);
 
+  const storage = createMemoryStorage();
+  const doc = createTinyDoc(storage);
+  const modal = createTinyElement('div', doc);
+  modal.id = '__aw_codex_modal__';
+  doc.body.appendChild(modal);
+
+  let renderCount = 0;
   const ctx = {
-    UI: { activePackId: 'world', codexPackMenuOpen: false, codexSkinPref: 'follow_pack', codexDomain: 'creature', creatureCodex: { subkind: 'plant' } },
-    opts: { api: { codex: { getWorldPacks: () => registry } } }
+    host: { localStorage: storage },
+    UI: { doc, codexModal: modal, activePackId: 'world', codexPackMenuOpen: false, codexSkinPref: 'follow_pack', codexDomain: 'creature', creatureCodex: { subkind: 'plant' } },
+    opts: { api: { codex: { getWorldPacks: () => registry } } },
+    renderCodexModal: () => { renderCount++; }
   };
   assert.equal(resolveActiveHeroDomainKey(ctx, registry.packs[0]), 'creature:plant');
 
   const multiHtml = renderCodexBrandBreadcrumbHtml(ctx);
   assert.match(multiHtml, /data-aw-pack-switch-btn="1"/);
   assert.match(multiHtml, /data-aw-ui-icon="chevron_down"/);
+  assert.doesNotMatch(multiHtml, /aw-pack-popover/, 'header dropdown popover is completely retired');
+
+  // Open frameless #__aw_lightbox__ pack gallery
+  const lb = openCodexWorldPackLightbox(ctx, { doc, themeSourceEl: modal });
+  assert.ok(lb && lb.id === '__aw_lightbox__' && lb.style.display === 'flex');
+  assert.equal(lb.getAttribute('data-aw-pack-lightbox'), '1');
+  assert.equal(lb.getAttribute('data-aw-lb-mode'), 'packs');
+  assert.equal(ctx.UI.codexPackMenuOpen, true);
+  assert.match(lb.innerHTML, /aw-lb-pack-grid/);
+  assert.match(lb.innerHTML, /命定之诗/);
+  assert.match(lb.innerHTML, /dp1_starSun/, 'Destined Poem pack card embeds v1.svg data URI emblem');
+  assert.match(lb.innerHTML, /关闭 ×/);
+
+  // Escape closes pack lightbox immediately
+  doc.dispatchKey('Escape');
+  assert.equal(lb.style.display, 'none');
+  assert.equal(ctx.UI.codexPackMenuOpen, false);
+
+  // Reopen and click Destined Poem pack card -> switches active pack and closes #__aw_lightbox__
+  const lb2 = openCodexWorldPackLightbox(ctx, { doc, themeSourceEl: modal });
+  const cards = lb2.querySelectorAll('[data-aw-pack-pick]');
+  const dpCard = cards.find(c => c.getAttribute('data-aw-pack-pick') === destinedPack.id);
+  assert.ok(dpCard);
+  dpCard.onclick({ stopPropagation() {} });
+  assert.equal(lb2.style.display, 'none');
+  assert.equal(ctx.UI.activePackId, destinedPack.id);
+  assert.equal(ctx.UI.codexPackMenuOpen, false);
+  assert.ok(renderCount >= 1);
+  closeAwImageLightbox(doc);
 
   const packCss = getAwCodexPackHeroCss();
-  const btnRule = packCss.slice(packCss.indexOf('.aw-pack-switch-btn'), packCss.indexOf('.aw-pack-popover'));
+  assert.doesNotMatch(packCss, /\.aw-pack-popover|\.aw-cx-merge-pill/);
+  const btnRule = packCss.slice(packCss.indexOf('.aw-pack-switch-btn'), packCss.indexOf('.aw-pack-switch-dot'));
   assert.match(btnRule, /background:\s*transparent/);
   assert.doesNotMatch(btnRule, /#00|#1d4ed8|#2563eb|#3b82f6|rgb\(0,\s*1|blue/i);
 
@@ -159,7 +314,7 @@ test('low-intrusive pack switcher degrades to static text on single pack and for
   assert.doesNotMatch(docsArch, /蓝框/);
 });
 
-test('5-domain pack isolation, merge pill visibility, ear-tab filtering, and follow_pack skin switching', () => {
+test('5-domain pack isolation, retired merge UI capsule, ear-tab filtering, and follow_pack skin switching', () => {
   const { registry } = readWorldPackRegistry([
     { uid: 1, _world: '主世界', comment: '[DLC][天气][世界天象总览] v2.2.6', content: '版本: 2.2.6' },
     { uid: 2, _world: '白砂扩展', disable: true, comment: '[世界拓展-白砂教区-扉页]', content: '<%#\n包ID: white_sand\n主题预设: 暗红深渊\n%>' },
@@ -177,7 +332,7 @@ test('5-domain pack isolation, merge pill visibility, ear-tab filtering, and fol
 
   const isolated = filterEntriesByActivePack(entries, 'creature', ctx);
   assert.deepEqual(isolated.entries.map(e => e.name), ['苔原巨熊']);
-  assert.equal(isolated.showMergeToggle, true);
+  assert.equal(isolated.showMergeToggle, false, 'redundant 含拓展 UI capsule toggle is retired');
 
   ctx.UI.codexMergePacks = true;
   const merged = filterEntriesByActivePack(entries, 'creature', ctx);
@@ -208,9 +363,8 @@ test('5-domain pack isolation, merge pill visibility, ear-tab filtering, and fol
   assert.match(renderMasterSkinRowHtml(ctx), /跟随世界包/);
 });
 
-test('3-tier heroes: legacy seen compat, third-party opening only on first switch, and small/medium/large tiers', () => {
+test('3-tier heroes: large hero persistent skip/close + Esc dismiss, legacy seen compat, and small/medium/large tiers', () => {
   const storage = createMemoryStorage();
-  storage.setItem('aw_codex_hero_seen_v2_0_0', '1');
   assert.equal(CODEX_PACK_HERO_SEEN_KEY, 'aw_codex_pack_hero_seen_v1');
   assert.equal(CODEX_DOMAIN_HERO_SEEN_KEY, 'aw_codex_domain_hero_seen_v1');
 
@@ -226,6 +380,8 @@ test('3-tier heroes: legacy seen compat, third-party opening only on first switc
   扉页样式: 小
 现象: 地脉涌动的征兆书笺。
   扉页样式: 中
+生物: 万物争渡的大型篇章揭幕。
+  扉页样式: 大
 %>`
     },
     {
@@ -236,7 +392,7 @@ test('3-tier heroes: legacy seen compat, third-party opening only on first switc
       content: `<%#
 包ID: white_sand
 开屏: 白砂飞地的晚钟再度敲响。
-  扉页样式: 中
+  扉页样式: 大
 生物: 二十二种异化眷属档案。
   扉页样式: 小
 %>`
@@ -244,7 +400,7 @@ test('3-tier heroes: legacy seen compat, third-party opening only on first switc
     { uid: 4, _world: '白砂扩展', comment: '[世界拓展-白砂教区-生物][红雾魔狼]', content: '生命层级: 2' }
   ], new Map());
 
-  const doc = { defaultView: { localStorage: storage }, createElement: tag => createTinyElement(tag, doc) };
+  const doc = createTinyDoc(storage);
   const modal = createTinyElement('div', doc);
   const spread = createTinyElement('div', doc);
   spread.className = 'aw-book-spread';
@@ -262,14 +418,17 @@ test('3-tier heroes: legacy seen compat, third-party opening only on first switc
     renderCodexModal: () => renderCodexHero(modal, ctx)
   };
 
+  // 1. Native 2-stage large opening hero renders top-right 跳过 × and skips all stages in one click
   renderCodexHero(modal, ctx);
-  assert.equal(modal.querySelector('[data-aw-codex-hero]'), null);
-  assert.equal(modal.querySelector('[data-aw-codex-hero-medium]'), null);
-  const smallBar = reader.querySelector('[data-aw-codex-hero-small]');
-  assert.ok(smallBar);
-  assert.match(smallBar.innerHTML, /苍穹三月的季风导读/);
-  smallBar.querySelector('[data-aw-hero-small-close]').onclick({});
+  const nativeOpening = modal.querySelector('[data-aw-codex-hero]');
+  assert.ok(nativeOpening);
+  assert.match(nativeOpening.innerHTML, /data-aw-codex-hero-close="1"[^>]*>跳过 ×</);
+  nativeOpening.querySelector('[data-aw-codex-hero-close]').onclick({});
+  assert.equal(modal.querySelector('[data-aw-codex-hero]'), null, 'skipping native opening removes large hero immediately');
+  assert.equal(ctx.UI.codexHeroSeen, true);
+  assert.equal(storage.getItem('aw_codex_hero_seen_v2_0_0'), '1');
 
+  // Same turn on weather skips domain hero; switching to phenology then returning triggers weather small hero
   ctx.UI.codexDomain = 'phenology';
   renderCodexHero(modal, ctx);
   const medCard = spread.querySelector('[data-aw-codex-hero-medium]');
@@ -278,19 +437,41 @@ test('3-tier heroes: legacy seen compat, third-party opening only on first switc
   medCard.querySelector('[data-aw-hero-medium-ack]').onclick({});
   assert.equal(spread.querySelector('[data-aw-codex-hero-medium]'), null);
 
+  ctx.UI.codexDomain = 'weather';
+  renderCodexHero(modal, ctx);
+  const smallBar = reader.querySelector('[data-aw-codex-hero-small]');
+  assert.ok(smallBar);
+  assert.match(smallBar.innerHTML, /苍穹三月的季风导读/);
+  smallBar.querySelector('[data-aw-hero-small-close]').onclick({});
+
+  // 2. Domain large hero renders top-right 关闭 × and supports Escape instant dismiss + seen persistence
+  ctx.UI.codexDomain = 'creature';
+  renderCodexHero(modal, ctx);
+  const largeDomainHero = modal.querySelector('[data-aw-codex-hero]');
+  assert.ok(largeDomainHero);
+  assert.match(largeDomainHero.innerHTML, /万物争渡的大型篇章揭幕/);
+  assert.match(largeDomainHero.innerHTML, /data-aw-codex-hero-close="1"[^>]*>关闭 ×</);
+  doc.dispatchKey('Escape');
+  assert.equal(modal.querySelector('[data-aw-codex-hero]'), null, 'Escape dismisses large domain hero immediately');
+  renderCodexHero(modal, ctx);
+  assert.equal(modal.querySelector('[data-aw-codex-hero]'), null, 'dismissed large domain hero persists seen hash');
+
+  // 3. Third-party large opening hero renders top-right 关闭 × and dismisses cleanly without recurring
   switchActiveWorldPack(ctx, 'white_sand', { fromTopSwitcher: true, render: false });
   ctx.UI.codexDomain = 'creature';
   renderCodexHero(modal, ctx);
-  const wsOpening = spread.querySelector('[data-aw-codex-hero-medium]');
+  const wsOpening = modal.querySelector('[data-aw-codex-hero]');
   assert.ok(wsOpening);
   assert.match(wsOpening.innerHTML, /白砂飞地的晚钟再度敲响/);
-  wsOpening.querySelector('[data-aw-hero-medium-ack]').onclick({});
+  assert.match(wsOpening.innerHTML, /data-aw-codex-hero-close="1"[^>]*>关闭 ×</);
+  assert.ok(dismissActiveCodexHero(modal, ctx));
+  assert.equal(modal.querySelector('[data-aw-codex-hero]'), null);
 
   switchActiveWorldPack(ctx, 'world', { fromTopSwitcher: true, render: false });
   switchActiveWorldPack(ctx, 'white_sand', { fromTopSwitcher: true, render: false });
   ctx.UI.codexDomain = 'creature';
   renderCodexHero(modal, ctx);
-  assert.equal(spread.querySelector('[data-aw-codex-hero-medium]'), null);
+  assert.equal(modal.querySelector('[data-aw-codex-hero]'), null, 'third-party opening never recurs after dismiss');
 });
 
 test('plain-language trigger guide explains plant wild vs indoor/cultivation dual rail and zero-code display default public visibility', () => {

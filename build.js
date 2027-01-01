@@ -35,6 +35,7 @@ const UI_MODULES = [
   'ui/styles/memoStyles.js',
   'ui/styles/uiStyles.js',
   'ui/units/codexViewportUnit.js',
+  'ui/units/codexPackEmblemsUnit.js',
   'ui/units/codexPackSwitcherUnit.js',
   'ui/units/codexHeroUnit.js',
   'ui/units/splitShellUnit.js',

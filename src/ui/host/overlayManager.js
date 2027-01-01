@@ -38,7 +38,7 @@ const LIGHTBOX_SYNC_VARS = [
   '--aw-chat-font'
 ];
 
-const LIGHTBOX_STYLE_VER = 'frameless-gallery-v2';
+const LIGHTBOX_STYLE_VER = 'frameless-gallery-v3';
 
 const ZOOM_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10 2 14 2 14 6"></polyline><polyline points="6 14 2 14 2 10"></polyline><line x1="14" y1="2" x2="9.5" y2="6.5"></line><line x1="2" y1="14" x2="6.5" y2="9.5"></line></svg>';
 const GALLERY_PREV_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10.2 3.2 5.4 8 10.2 12.8"></polyline></svg>';
@@ -271,6 +271,78 @@ function ensureLightboxStyles(doc) {
       font-variant-numeric: tabular-nums;
       font-weight: 500;
     }
+    #__aw_lightbox__ .aw-lb-pack-grid {
+      margin: auto;
+      display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch;
+      gap: 24px 22px;
+      width: min(92vw, 960px); max-width: 100%;
+      padding: 8px 4px;
+    }
+    #__aw_lightbox__ .aw-lb-pack-card {
+      appearance: none; -webkit-appearance: none;
+      flex: 0 0 208px; width: 208px; max-width: calc((100% - 22px) / 2);
+      min-width: 164px;
+      margin: 0; padding: 16px 14px 14px;
+      border-radius: 18px;
+      border: 1px solid rgba(255, 244, 224, 0.12);
+      background: rgba(20, 17, 14, 0.44);
+      color: #f7eedc; font: inherit;
+      cursor: pointer; text-align: center;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      transition: transform 0.2s cubic-bezier(.22, 1, .36, 1), border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.2s ease;
+    }
+    #__aw_lightbox__ .aw-lb-pack-card:hover,
+    #__aw_lightbox__ .aw-lb-pack-card:focus-visible {
+      transform: translateY(-2px);
+      border-color: rgba(235, 202, 140, 0.78);
+      background: rgba(30, 24, 19, 0.70);
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.54);
+      outline: none;
+    }
+    #__aw_lightbox__ .aw-lb-pack-card.is-active {
+      border-color: rgba(224, 186, 118, 0.76);
+      background: rgba(34, 27, 20, 0.68);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.50), inset 0 0 0 1px rgba(235, 202, 140, 0.24);
+    }
+    #__aw_lightbox__ .aw-lb-pack-badge-wrap {
+      position: relative;
+      width: 104px; height: 104px; flex: 0 0 104px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #__aw_lightbox__ .aw-lb-pack-badge {
+      width: 104px; height: 104px;
+      border-radius: 23px;
+      object-fit: cover; display: block; user-select: none;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 244, 224, 0.14);
+    }
+    #__aw_lightbox__ .aw-lb-pack-card.is-active .aw-lb-pack-badge {
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.68), 0 0 0 2px rgba(232, 195, 126, 0.88);
+    }
+    #__aw_lightbox__ .aw-lb-pack-dot {
+      position: absolute; top: -2px; right: -2px;
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #e5b968;
+      box-shadow: 0 0 0 2px rgba(15, 13, 12, 0.92), 0 0 10px rgba(229, 185, 104, 0.65);
+    }
+    #__aw_lightbox__ .aw-lb-pack-title-row {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      flex-wrap: wrap; max-width: 100%;
+    }
+    #__aw_lightbox__ .aw-lb-pack-pill {
+      display: inline-flex; align-items: center; justify-content: center;
+      height: 18px; padding: 0 7px; border-radius: 999px;
+      font: 600 calc(10.5px * var(--aw-font-scale, 1))/1.2 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+      color: #f8ecd4;
+      background: rgba(198, 156, 84, 0.28);
+      border: 1px solid rgba(226, 188, 120, 0.58);
+    }
+    #__aw_lightbox__ .aw-lb-pack-desc {
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden;
+      font: 400 calc(11.5px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+      color: rgba(236, 225, 206, 0.78);
+      max-width: 100%;
+    }
     @media (max-width: 640px) {
       #__aw_lightbox__ {
         padding: max(10px, env(safe-area-inset-top, 10px)) 10px max(12px, env(safe-area-inset-bottom, 12px)) 10px;
@@ -316,12 +388,31 @@ function ensureLightboxStyles(doc) {
         white-space: normal;
         overflow-wrap: anywhere;
       }
+      #__aw_lightbox__ .aw-lb-pack-grid {
+        width: 100%; gap: 12px 10px; padding: 4px 2px;
+      }
+      #__aw_lightbox__ .aw-lb-pack-card {
+        flex: 0 0 calc((100% - 10px) / 2);
+        width: calc((100% - 10px) / 2);
+        max-width: calc((100% - 10px) / 2);
+        min-width: 0;
+        padding: 12px 10px 11px;
+        border-radius: 14px;
+        gap: 8px;
+      }
+      #__aw_lightbox__ .aw-lb-pack-badge-wrap,
+      #__aw_lightbox__ .aw-lb-pack-badge {
+        width: 80px; height: 80px; flex-basis: 80px;
+        border-radius: 18px;
+      }
     }
     @media (max-width: 340px) {
       #__aw_lightbox__ .aw-lb-grid--2 > .aw-lb-cell,
       #__aw_lightbox__ .aw-lb-grid--3 > .aw-lb-cell,
-      #__aw_lightbox__ .aw-lb-grid--multi > .aw-lb-cell {
+      #__aw_lightbox__ .aw-lb-grid--multi > .aw-lb-cell,
+      #__aw_lightbox__ .aw-lb-pack-card {
         flex: 0 0 100%;
+        width: 100%;
         max-width: 100%;
       }
     }
@@ -352,20 +443,27 @@ function syncLightboxThemeVars(doc, lb, sourceEl) {
 }
 
 function closeAwImageLightbox(doc) {
-  const lb = doc && doc.getElementById ? doc.getElementById('__aw_lightbox__') : null;
+  const targetDoc = preferCodexOwnerDoc(doc) || doc;
+  const lb = (targetDoc && targetDoc.getElementById ? targetDoc.getElementById('__aw_lightbox__') : null)
+    || (doc && doc.getElementById ? doc.getElementById('__aw_lightbox__') : null);
   if (!lb) return;
   if (typeof lb._awCleanupKeydown === 'function') {
     lb._awCleanupKeydown();
     lb._awCleanupKeydown = null;
   }
+  const onClose = typeof lb._awOnClose === 'function' ? lb._awOnClose : null;
+  lb._awOnClose = null;
   lb.style.display = 'none';
   lb.innerHTML = '';
   if (typeof lb.removeAttribute === 'function') {
     lb.removeAttribute('data-aw-creature-lightbox');
     lb.removeAttribute('data-aw-codex-lightbox');
     lb.removeAttribute('data-aw-lightbox-silhouette');
+    lb.removeAttribute('data-aw-pack-lightbox');
     lb.removeAttribute('data-aw-lb-mode');
+    lb.removeAttribute('aria-label');
   }
+  if (onClose) onClose();
 }
 
 function destroyAwImageLightboxes(doc) {
@@ -375,39 +473,15 @@ function destroyAwImageLightboxes(doc) {
     if (!lb) continue;
     try { lb._awCleanupKeydown?.(); } catch (e) { /* best-effort keydown cleanup */ }
     lb._awCleanupKeydown = null;
+    lb._awOnClose = null;
     try { lb.remove?.(); } catch (e) { /* ignore */ }
   }
 }
 
-function awOverlayNormalizeImages(rawImages, fallbackUrl) {
-  const list = Array.isArray(rawImages) && rawImages.length
-    ? rawImages
-    : (fallbackUrl ? [{ title: '', description: '', url: fallbackUrl }] : []);
-  const out = [];
-  for (const item of list) {
-    const entry = typeof item === 'string'
-      ? { title: '', description: '', url: cleanIllustrationUrl(item) }
-      : {
-        title: String(item?.title || '').trim(),
-        description: String(item?.description || '').trim(),
-        url: cleanIllustrationUrl(item?.url)
-      };
-    if (entry.url) out.push(entry);
-  }
-  return out;
-}
-
-function openAwImageLightbox(doc, src, title, subtitle, opts) {
+function mountAwFramelessLightbox(doc, spec) {
   doc = preferCodexOwnerDoc(doc);
-  const cleanSrc = cleanIllustrationUrl(src) || String(src || '').trim();
-  if (!doc || !cleanSrc) return null;
-  const o = opts || {};
-  const isSilhouette = Boolean(o.silhouette);
-  const items = isSilhouette
-    ? [{ url: cleanSrc, title: '', description: '' }]
-    : awOverlayNormalizeImages(o.images, cleanSrc);
-  if (!items.length) return null;
-
+  if (!doc) return null;
+  const s = spec || {};
   ensureLightboxStyles(doc);
   const mountHost = resolveLightboxMountHost(doc);
   if (!mountHost) return null;
@@ -434,170 +508,44 @@ function openAwImageLightbox(doc, src, title, subtitle, opts) {
     lb._awCleanupKeydown();
     lb._awCleanupKeydown = null;
   }
+  const prevOnClose = typeof lb._awOnClose === 'function' ? lb._awOnClose : null;
+  lb._awOnClose = null;
+  if (prevOnClose && prevOnClose !== s.onClose) {
+    try { prevOnClose(); } catch (e) { /* ignore */ }
+  }
 
-  syncLightboxThemeVars(doc, lb, o.themeSourceEl);
-  lb.removeAttribute?.('data-aw-creature-lightbox');
-  lb.setAttribute?.('data-aw-codex-lightbox', '1');
-  if (isSilhouette) lb.setAttribute?.('data-aw-lightbox-silhouette', '1');
-  else lb.removeAttribute?.('data-aw-lightbox-silhouette');
-
-  const isMulti = !isSilhouette && items.length >= 2;
-  let activeIndex = Number.isInteger(o.initialIndex) && o.initialIndex >= 0 && o.initialIndex < items.length
-    ? o.initialIndex
-    : Math.max(0, items.findIndex(it => it.url === cleanSrc));
-  let mode = isMulti && o.initialMode !== 'detail' ? 'grid' : (isMulti ? 'detail' : 'single');
-
-  const safeAlt = title != null && String(title).trim() ? String(title).trim() : '图鉴配图';
-  const close = () => {
-    closeAwImageLightbox(doc);
-    if (typeof o.onClose === 'function') o.onClose();
-  };
-
-  const renderView = () => {
-    lb.setAttribute?.('data-aw-lb-mode', isSilhouette ? 'silhouette' : mode);
-    const backBtnHtml = (isMulti && mode === 'detail')
-      ? `<button type="button" class="aw-lb-ctrl-btn" data-aw-lb-back="1" aria-label="返回全部配图网格">${LIGHTBOX_GRID_SVG}<span>全部配图 (${items.length})</span></button>`
-      : '';
-    const topBarHtml = `<div class="aw-lb-topbar">
-      ${backBtnHtml}
-      <button type="button" class="aw-lb-ctrl-btn aw-lb-close" data-aw-lb-close="1" aria-label="关闭大图">关闭 ×</button>
-    </div>`;
-
-    let stageBodyHtml = '';
-    if (mode === 'grid' && isMulti) {
-      const gridMod = items.length === 2 ? 'aw-lb-grid--2' : (items.length === 3 ? 'aw-lb-grid--3' : 'aw-lb-grid--multi');
-      const cellsHtml = items.map((item, idx) => {
-        const hasMeta = Boolean(item.title || item.description);
-        const metaHtml = hasMeta
-          ? `<figcaption class="aw-lb-item-meta" data-aw-lb-item-meta="${idx}">${item.title ? `<div class="aw-lb-item-title">${esc(item.title)}</div>` : ''}${item.description ? `<div class="aw-lb-item-desc">${esc(item.description)}</div>` : ''}</figcaption>`
-          : '';
-        const pickLabel = item.title ? `放大细看：${item.title}` : `放大细看第 ${idx + 1} 张配图`;
-        return `<figure class="aw-lb-cell${idx === activeIndex ? ' aw-lb-cell--current' : ''}" data-aw-lb-cell="${idx}">
-          <div class="aw-lb-cell-media" data-aw-lb-pick="${idx}" role="button" tabindex="0" aria-label="${esc(pickLabel)}">
-            <img class="aw-lb-cell-img" src="${esc(item.url)}" alt="${esc(item.title || safeAlt)}" loading="eager">
-            <div class="aw-lb-err" data-aw-lb-err="${idx}" style="display:none">配图暂时无法加载</div>
-          </div>
-          ${metaHtml}
-        </figure>`;
-      }).join('');
-      stageBodyHtml = `<div class="aw-lb-grid ${gridMod}" data-aw-lb-grid="1">${cellsHtml}</div>`;
-    } else {
-      const cur = items[activeIndex] || items[0];
-      const hasMeta = !isSilhouette && Boolean(cur.title || cur.description);
-      const metaHtml = hasMeta
-        ? `<div class="aw-lb-hero-meta" data-aw-lb-hero-meta="1">${cur.title ? `<div class="aw-lb-item-title aw-lb-item-title--hero">${esc(cur.title)}</div>` : ''}${cur.description ? `<div class="aw-lb-item-desc aw-lb-item-desc--hero">${esc(cur.description)}</div>` : ''}</div>`
-        : '';
-      const prevBtnHtml = isMulti
-        ? `<button type="button" class="aw-lb-nav aw-lb-nav--prev" data-aw-lb-prev="1" aria-label="上一张配图">${GALLERY_PREV_SVG}</button>`
-        : '';
-      const nextBtnHtml = isMulti
-        ? `<button type="button" class="aw-lb-nav aw-lb-nav--next" data-aw-lb-next="1" aria-label="下一张配图">${GALLERY_NEXT_SVG}</button>`
-        : '';
-      const imgCls = `aw-lb-img${isSilhouette ? ' aw-lb-img--silhouette' : ''}`;
-      const imgAlt = isSilhouette ? '' : (cur.title || safeAlt);
-      const silAttrs = isSilhouette ? ' aria-hidden="true"' : '';
-      const errMsg = isSilhouette ? '未收录剪影暂时无法加载' : '配图暂时无法加载，请检查图片地址或网络连接';
-      stageBodyHtml = `<div class="aw-lb-single-wrap" data-aw-lb-single="1">
-        <div class="aw-lb-hero">
-          ${prevBtnHtml}
-          <div class="aw-lb-stage">
-            <img class="${imgCls}" src="${esc(cur.url)}" alt="${esc(imgAlt)}"${silAttrs}>
-            <div class="aw-lb-err" data-aw-lb-err="single" style="display:none">${errMsg}</div>
-          </div>
-          ${nextBtnHtml}
-        </div>
-        ${metaHtml}
-      </div>`;
+  syncLightboxThemeVars(doc, lb, s.themeSourceEl);
+  ['data-aw-creature-lightbox', 'data-aw-codex-lightbox', 'data-aw-lightbox-silhouette', 'data-aw-pack-lightbox', 'data-aw-lb-mode', 'aria-label'].forEach(attr => {
+    lb.removeAttribute?.(attr);
+  });
+  if (s.attrs && typeof s.attrs === 'object') {
+    for (const [k, v] of Object.entries(s.attrs)) {
+      if (v != null && v !== false) lb.setAttribute?.(k, String(v));
     }
+  }
+  lb._awOnClose = typeof s.onClose === 'function' ? s.onClose : null;
 
-    const idxTail = !isSilhouette && isMulti
-      ? (mode === 'detail'
-        ? ` · <span class="aw-lb-idx" data-aw-lb-counter="1">${activeIndex + 1} / ${items.length}</span>`
-        : ` · <span class="aw-lb-idx" data-aw-lb-counter="1">共 ${items.length} 幅 · 点击单图放大</span>`)
-      : '';
-    const hasFooter = Boolean((title && String(title).trim()) || (subtitle && String(subtitle).trim()) || idxTail);
-    const footerHtml = hasFooter
-      ? `<div class="aw-lb-footer"><span class="aw-lb-meta-line"><span class="aw-lb-title">${esc(title || '')}</span>${subtitle ? ` · <span class="aw-lb-sub">${esc(subtitle)}</span>` : ''}${idxTail}</span></div>`
-      : '';
-
-    lb.innerHTML = `${topBarHtml}<div class="aw-lb-scroll" data-aw-lb-scroll="1">${stageBodyHtml}</div>${footerHtml}`;
-
-    const q = sel => (typeof lb.querySelector === 'function' ? lb.querySelector(sel) : null);
-    const qa = sel => (typeof lb.querySelectorAll === 'function' ? Array.from(lb.querySelectorAll(sel)) : []);
-
-    const closeBtn = q('[data-aw-lb-close="1"]');
+  const close = () => closeAwImageLightbox(doc);
+  if (typeof s.render === 'function') {
+    s.render(lb, close, doc);
+  } else {
+    const closeAria = s.closeAriaLabel || '关闭';
+    const topBarHtml = `<div class="aw-lb-topbar">
+      ${s.topExtraHtml || ''}
+      <button type="button" class="aw-lb-ctrl-btn aw-lb-close" data-aw-lb-close="1" aria-label="${esc(closeAria)}">关闭 ×</button>
+    </div>`;
+    lb.innerHTML = `${topBarHtml}<div class="aw-lb-scroll" data-aw-lb-scroll="1">${s.bodyHtml || ''}</div>${s.footerHtml || ''}`;
+    const closeBtn = typeof lb.querySelector === 'function' ? lb.querySelector('[data-aw-lb-close="1"]') : null;
     if (closeBtn) {
       closeBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         close();
       };
     }
-    const backBtn = q('[data-aw-lb-back="1"]');
-    if (backBtn) {
-      backBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        mode = 'grid';
-        renderView();
-      };
+    if (typeof s.afterRender === 'function') {
+      s.afterRender(lb, close, doc);
     }
-    const prevBtn = q('[data-aw-lb-prev="1"]');
-    if (prevBtn) {
-      prevBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        activeIndex = (activeIndex - 1 + items.length) % items.length;
-        renderView();
-      };
-    }
-    const nextBtn = q('[data-aw-lb-next="1"]');
-    if (nextBtn) {
-      nextBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        activeIndex = (activeIndex + 1) % items.length;
-        renderView();
-      };
-    }
-
-    const singleImg = q('.aw-lb-img');
-    const singleErr = q('[data-aw-lb-err="single"]');
-    if (singleImg) {
-      singleImg.onerror = () => {
-        if (singleImg.style) singleImg.style.display = 'none';
-        if (isSilhouette) {
-          if (typeof singleImg.removeAttribute === 'function') singleImg.removeAttribute('src');
-          else singleImg.src = '';
-        }
-        if (singleErr && singleErr.style) singleErr.style.display = 'block';
-      };
-    }
-
-    qa('[data-aw-lb-pick]').forEach(pickEl => {
-      const idx = Number(pickEl.getAttribute?.('data-aw-lb-pick'));
-      if (!Number.isInteger(idx) || idx < 0 || idx >= items.length) return;
-      const cellImg = pickEl.querySelector?.('.aw-lb-cell-img');
-      const cellErr = pickEl.querySelector?.(`[data-aw-lb-err="${idx}"]`);
-      if (cellImg) {
-        cellImg.onerror = () => {
-          if (cellImg.style) cellImg.style.display = 'none';
-          if (cellErr && cellErr.style) cellErr.style.display = 'block';
-        };
-      }
-      const enterDetail = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        activeIndex = idx;
-        mode = 'detail';
-        renderView();
-      };
-      pickEl.onclick = enterDetail;
-      pickEl.onkeydown = ev => {
-        if (ev && (ev.key === 'Enter' || ev.key === ' ')) {
-          if (ev.preventDefault) ev.preventDefault();
-          enterDetail(ev);
-        }
-      };
-    });
-  };
-
-  renderView();
+  }
   lb.style.display = 'flex';
 
   const onKeyDown = ev => {
@@ -605,20 +553,12 @@ function openAwImageLightbox(doc, src, title, subtitle, opts) {
     if (ev.key === 'Escape') {
       if (ev.preventDefault) ev.preventDefault();
       if (ev.stopPropagation) ev.stopPropagation();
-      if (mode === 'detail' && isMulti) {
-        mode = 'grid';
-        renderView();
-      } else {
-        close();
-      }
+      if (typeof s.onEscape === 'function' && s.onEscape(close) === true) return;
+      close();
       return;
     }
-    if (isMulti && mode === 'detail' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
-      if (ev.preventDefault) ev.preventDefault();
-      if (ev.stopPropagation) ev.stopPropagation();
-      const delta = ev.key === 'ArrowLeft' ? -1 : 1;
-      activeIndex = (activeIndex + delta + items.length) % items.length;
-      renderView();
+    if (typeof s.onKeyDown === 'function') {
+      s.onKeyDown(ev, close);
     }
   };
   const win = doc.defaultView || null;
@@ -637,24 +577,241 @@ function openAwImageLightbox(doc, src, title, subtitle, opts) {
     }
   };
 
+  const protectedSel = s.protectedSelector
+    || '.aw-lb-img, .aw-lb-cell-media, .aw-lb-item-meta, .aw-lb-hero-meta, .aw-lb-err, .aw-lb-ctrl-btn, .aw-lb-nav, .aw-lb-pack-card';
   lb.onclick = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
     const tgt = ev && ev.target;
     if (!tgt) { close(); return; }
     if (tgt.getAttribute && tgt.getAttribute('data-aw-lb-close')) { close(); return; }
     const hitProtected = typeof tgt.closest === 'function'
-      ? Boolean(tgt.closest('.aw-lb-img, .aw-lb-cell-media, .aw-lb-item-meta, .aw-lb-hero-meta, .aw-lb-err, .aw-lb-ctrl-btn, .aw-lb-nav'))
+      ? Boolean(tgt.closest(protectedSel))
       : false;
     if (hitProtected) return;
-    if (mode === 'detail' && isMulti) {
-      mode = 'grid';
-      renderView();
-    } else {
-      close();
-    }
+    if (typeof s.onBackdropClick === 'function' && s.onBackdropClick(close) === true) return;
+    close();
   };
 
   return lb;
+}
+
+function awOverlayNormalizeImages(rawImages, fallbackUrl) {
+  const list = Array.isArray(rawImages) && rawImages.length
+    ? rawImages
+    : (fallbackUrl ? [{ title: '', description: '', url: fallbackUrl }] : []);
+  const out = [];
+  for (const item of list) {
+    const entry = typeof item === 'string'
+      ? { title: '', description: '', url: cleanIllustrationUrl(item) }
+      : {
+        title: String(item?.title || '').trim(),
+        description: String(item?.description || '').trim(),
+        url: cleanIllustrationUrl(item?.url)
+      };
+    if (entry.url) out.push(entry);
+  }
+  return out;
+}
+
+function openAwImageLightbox(doc, src, title, subtitle, opts) {
+  const cleanSrc = cleanIllustrationUrl(src) || String(src || '').trim();
+  if (!doc || !cleanSrc) return null;
+  const o = opts || {};
+  const isSilhouette = Boolean(o.silhouette);
+  const items = isSilhouette
+    ? [{ url: cleanSrc, title: '', description: '' }]
+    : awOverlayNormalizeImages(o.images, cleanSrc);
+  if (!items.length) return null;
+
+  const isMulti = !isSilhouette && items.length >= 2;
+  let activeIndex = Number.isInteger(o.initialIndex) && o.initialIndex >= 0 && o.initialIndex < items.length
+    ? o.initialIndex
+    : Math.max(0, items.findIndex(it => it.url === cleanSrc));
+  let mode = isMulti && o.initialMode !== 'detail' ? 'grid' : (isMulti ? 'detail' : 'single');
+  const safeAlt = title != null && String(title).trim() ? String(title).trim() : '图鉴配图';
+  let rerender = null;
+
+  return mountAwFramelessLightbox(doc, {
+    themeSourceEl: o.themeSourceEl,
+    onClose: o.onClose,
+    attrs: {
+      'data-aw-codex-lightbox': '1',
+      ...(isSilhouette ? { 'data-aw-lightbox-silhouette': '1' } : {})
+    },
+    protectedSelector: '.aw-lb-img, .aw-lb-cell-media, .aw-lb-item-meta, .aw-lb-hero-meta, .aw-lb-err, .aw-lb-ctrl-btn, .aw-lb-nav',
+    onEscape: () => {
+      if (mode === 'detail' && isMulti && rerender) {
+        mode = 'grid';
+        rerender();
+        return true;
+      }
+      return false;
+    },
+    onBackdropClick: () => {
+      if (mode === 'detail' && isMulti && rerender) {
+        mode = 'grid';
+        rerender();
+        return true;
+      }
+      return false;
+    },
+    onKeyDown: ev => {
+      if (isMulti && mode === 'detail' && rerender && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+        if (ev.preventDefault) ev.preventDefault();
+        if (ev.stopPropagation) ev.stopPropagation();
+        const delta = ev.key === 'ArrowLeft' ? -1 : 1;
+        activeIndex = (activeIndex + delta + items.length) % items.length;
+        rerender();
+      }
+    },
+    render: (lb, close) => {
+      const renderView = () => {
+        lb.setAttribute?.('data-aw-lb-mode', isSilhouette ? 'silhouette' : mode);
+        const backBtnHtml = (isMulti && mode === 'detail')
+          ? `<button type="button" class="aw-lb-ctrl-btn" data-aw-lb-back="1" aria-label="返回全部配图网格">${LIGHTBOX_GRID_SVG}<span>全部配图 (${items.length})</span></button>`
+          : '';
+        const topBarHtml = `<div class="aw-lb-topbar">
+          ${backBtnHtml}
+          <button type="button" class="aw-lb-ctrl-btn aw-lb-close" data-aw-lb-close="1" aria-label="关闭大图">关闭 ×</button>
+        </div>`;
+
+        let stageBodyHtml = '';
+        if (mode === 'grid' && isMulti) {
+          const gridMod = items.length === 2 ? 'aw-lb-grid--2' : (items.length === 3 ? 'aw-lb-grid--3' : 'aw-lb-grid--multi');
+          const cellsHtml = items.map((item, idx) => {
+            const hasMeta = Boolean(item.title || item.description);
+            const metaHtml = hasMeta
+              ? `<figcaption class="aw-lb-item-meta" data-aw-lb-item-meta="${idx}">${item.title ? `<div class="aw-lb-item-title">${esc(item.title)}</div>` : ''}${item.description ? `<div class="aw-lb-item-desc">${esc(item.description)}</div>` : ''}</figcaption>`
+              : '';
+            const pickLabel = item.title ? `放大细看：${item.title}` : `放大细看第 ${idx + 1} 张配图`;
+            return `<figure class="aw-lb-cell${idx === activeIndex ? ' aw-lb-cell--current' : ''}" data-aw-lb-cell="${idx}">
+              <div class="aw-lb-cell-media" data-aw-lb-pick="${idx}" role="button" tabindex="0" aria-label="${esc(pickLabel)}">
+                <img class="aw-lb-cell-img" src="${esc(item.url)}" alt="${esc(item.title || safeAlt)}" loading="eager">
+                <div class="aw-lb-err" data-aw-lb-err="${idx}" style="display:none">配图暂时无法加载</div>
+              </div>
+              ${metaHtml}
+            </figure>`;
+          }).join('');
+          stageBodyHtml = `<div class="aw-lb-grid ${gridMod}" data-aw-lb-grid="1">${cellsHtml}</div>`;
+        } else {
+          const cur = items[activeIndex] || items[0];
+          const hasMeta = !isSilhouette && Boolean(cur.title || cur.description);
+          const metaHtml = hasMeta
+            ? `<div class="aw-lb-hero-meta" data-aw-lb-hero-meta="1">${cur.title ? `<div class="aw-lb-item-title aw-lb-item-title--hero">${esc(cur.title)}</div>` : ''}${cur.description ? `<div class="aw-lb-item-desc aw-lb-item-desc--hero">${esc(cur.description)}</div>` : ''}</div>`
+            : '';
+          const prevBtnHtml = isMulti
+            ? `<button type="button" class="aw-lb-nav aw-lb-nav--prev" data-aw-lb-prev="1" aria-label="上一张配图">${GALLERY_PREV_SVG}</button>`
+            : '';
+          const nextBtnHtml = isMulti
+            ? `<button type="button" class="aw-lb-nav aw-lb-nav--next" data-aw-lb-next="1" aria-label="下一张配图">${GALLERY_NEXT_SVG}</button>`
+            : '';
+          const imgCls = `aw-lb-img${isSilhouette ? ' aw-lb-img--silhouette' : ''}`;
+          const imgAlt = isSilhouette ? '' : (cur.title || safeAlt);
+          const silAttrs = isSilhouette ? ' aria-hidden="true"' : '';
+          const errMsg = isSilhouette ? '未收录剪影暂时无法加载' : '配图暂时无法加载，请检查图片地址或网络连接';
+          stageBodyHtml = `<div class="aw-lb-single-wrap" data-aw-lb-single="1">
+            <div class="aw-lb-hero">
+              ${prevBtnHtml}
+              <div class="aw-lb-stage">
+                <img class="${imgCls}" src="${esc(cur.url)}" alt="${esc(imgAlt)}"${silAttrs}>
+                <div class="aw-lb-err" data-aw-lb-err="single" style="display:none">${errMsg}</div>
+              </div>
+              ${nextBtnHtml}
+            </div>
+            ${metaHtml}
+          </div>`;
+        }
+
+        const idxTail = !isSilhouette && isMulti
+          ? (mode === 'detail'
+            ? ` · <span class="aw-lb-idx" data-aw-lb-counter="1">${activeIndex + 1} / ${items.length}</span>`
+            : ` · <span class="aw-lb-idx" data-aw-lb-counter="1">共 ${items.length} 幅 · 点击单图放大</span>`)
+          : '';
+        const hasFooter = Boolean((title && String(title).trim()) || (subtitle && String(subtitle).trim()) || idxTail);
+        const footerHtml = hasFooter
+          ? `<div class="aw-lb-footer"><span class="aw-lb-meta-line"><span class="aw-lb-title">${esc(title || '')}</span>${subtitle ? ` · <span class="aw-lb-sub">${esc(subtitle)}</span>` : ''}${idxTail}</span></div>`
+          : '';
+
+        lb.innerHTML = `${topBarHtml}<div class="aw-lb-scroll" data-aw-lb-scroll="1">${stageBodyHtml}</div>${footerHtml}`;
+
+        const q = sel => (typeof lb.querySelector === 'function' ? lb.querySelector(sel) : null);
+        const qa = sel => (typeof lb.querySelectorAll === 'function' ? Array.from(lb.querySelectorAll(sel)) : []);
+
+        const closeBtn = q('[data-aw-lb-close="1"]');
+        if (closeBtn) {
+          closeBtn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            close();
+          };
+        }
+        const backBtn = q('[data-aw-lb-back="1"]');
+        if (backBtn) {
+          backBtn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            mode = 'grid';
+            renderView();
+          };
+        }
+        const prevBtn = q('[data-aw-lb-prev="1"]');
+        if (prevBtn) {
+          prevBtn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            activeIndex = (activeIndex - 1 + items.length) % items.length;
+            renderView();
+          };
+        }
+        const nextBtn = q('[data-aw-lb-next="1"]');
+        if (nextBtn) {
+          nextBtn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            activeIndex = (activeIndex + 1) % items.length;
+            renderView();
+          };
+        }
+
+        const singleImg = q('.aw-lb-img');
+        const singleErr = q('[data-aw-lb-err="single"]');
+        if (singleImg) {
+          singleImg.onerror = () => {
+            if (singleImg.style) singleImg.style.display = 'none';
+            if (isSilhouette) {
+              if (typeof singleImg.removeAttribute === 'function') singleImg.removeAttribute('src');
+              else singleImg.src = '';
+            }
+            if (singleErr && singleErr.style) singleErr.style.display = 'block';
+          };
+        }
+
+        qa('[data-aw-lb-pick]').forEach(pickEl => {
+          const idx = Number(pickEl.getAttribute?.('data-aw-lb-pick'));
+          if (!Number.isInteger(idx) || idx < 0 || idx >= items.length) return;
+          const cellImg = pickEl.querySelector?.('.aw-lb-cell-img');
+          const cellErr = pickEl.querySelector?.(`[data-aw-lb-err="${idx}"]`);
+          if (cellImg) {
+            cellImg.onerror = () => {
+              if (cellImg.style) cellImg.style.display = 'none';
+              if (cellErr && cellErr.style) cellErr.style.display = 'block';
+            };
+          }
+          const enterDetail = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            activeIndex = idx;
+            mode = 'detail';
+            renderView();
+          };
+          pickEl.onclick = enterDetail;
+          pickEl.onkeydown = ev => {
+            if (ev && (ev.key === 'Enter' || ev.key === ' ')) {
+              if (ev.preventDefault) ev.preventDefault();
+              enterDetail(ev);
+            }
+          };
+        });
+      };
+      rerender = renderView;
+      renderView();
+    }
+  });
 }
 
 function cleanIllustrationUrl(rawUrl) {
@@ -1721,6 +1878,7 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
 module.exports = {
   awOverlayWithCodexCache,
   cleanIllustrationUrl,
+  mountAwFramelessLightbox,
   openAwImageLightbox,
   closeAwImageLightbox,
   destroyAwImageLightboxes,

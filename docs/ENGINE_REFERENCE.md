@@ -50,7 +50,7 @@
 
 ## 2. 全量后端模块清单（共 66 个源文件，按构建分层归类）
 
-> `src/` 共 **135** 个 `.js`：后端 **66**（10 个 `src/catalog/` + 56 个非 UI 根模块），前端 **69**（`build.js` 的 `UI_MODULES` 62 个 + 4 个根模块 + 3 个开发版专属套索模块）。`ORDER_PLAYER` 132 个，`ORDER_DEV` 135 个。表中行数按 `wc -l` 统计；`src/storageAdapter.js` 末行无换行符，958 个换行符对应 959 个物理行。
+> `src/` 共 **136** 个 `.js`：后端 **66**（10 个 `src/catalog/` + 56 个非 UI 根模块），前端 **70**（`build.js` 的 `UI_MODULES` 63 个 + 4 个根模块 + 3 个开发版专属套索模块）。`ORDER_PLAYER` 133 个，`ORDER_DEV` 136 个。表中行数按 `wc -l` 统计；`src/storageAdapter.js` 末行无换行符，958 个换行符对应 959 个物理行。
 
 ### 2.1 SSOT 静态目录层（`src/catalog/`，10 文件）
 | 文件路径 | 行数 | 核心职责与导出 |
@@ -428,5 +428,5 @@ node tests/creature-fragment-prompts.js
   - `parseWorldPackHeroMap` 原生剥离 `<%# ... %>` 注释壳并支持灰灯（`disable: true`）零 Token 泄漏读取，兼容「同行主文案 + 缩进属性子键（`扉页样式 / 副标题 / 小字 / 亮点`）」以及 `开屏:` 多幕文本（含全角冒号致谢行）。
   - `readWorldPackRegistry` 按 `manifest.packId` → `关联世界书` 前缀归并 → 三层 `packLabel` → 原生 `'world'` 构建世界包注册表，并为无 Manifest 的三层纯展示类（如地理、势力画册）自动合成 `mode: 'codex_only'` 虚拟 Manifest 描述符（默认全公开免解锁，支持条目级或字段级 `默认遮罩: 是` 及 `暗层:` 可选遮罩）。
   - `src/authoringRegistry.js` 校验三层 `entryPrefix` 的 `packLabel` 一致性，透传经过净化的 `packId / packLabel / packSummary / packAuthor / packCover`，并为所有 `slot === 'illustration'` 字段保留完整 `imageMap` 多图与图注数组。
-- **只读冻结查询出口**：
-  - `src/turnExtensionService.js` `syncManifests` 合并显式 Manifest 与虚拟只读展示域，并通过 `astariaApi.codex.getWorldPacks()` 暴露深度冻结的只读世界包、三档扉页 FNV-1a 哈希与主题白名单声明（零触碰推演抽选内核与存档账本）。
+- **只读冻结查询出口与前端切包画廊衔接**：
+  - `src/turnExtensionService.js` `syncManifests` 合并显式 Manifest 与虚拟只读展示域，并通过 `astariaApi.codex.getWorldPacks()` 暴露深度冻结的只读世界包、三档扉页 FNV-1a 哈希与主题白名单声明（零触碰推演抽选内核与存档账本）；前端由 `codexPackSwitcherUnit` 复用 `#__aw_lightbox__` 无框画廊灯箱渲染圆角方徽标矩阵（无自定义 `coverUrl` 时自动回退 `codexPackEmblemsUnit` 内置矢量徽标，识别《命定之诗》相关包自动采用官方 `v1.svg` 徽标）。

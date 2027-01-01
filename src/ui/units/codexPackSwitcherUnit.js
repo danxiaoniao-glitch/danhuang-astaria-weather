@@ -5,6 +5,14 @@ const {
   codexManifestPresentation,
   codexManifestWatermarkSrc
 } = require('../host/codexPageTheme');
+const {
+  mountAwFramelessLightbox,
+  closeAwImageLightbox
+} = require('../host/overlayManager');
+const {
+  resolveWorldPackFallbackEmblemSrc,
+  resolveWorldPackCoverOrEmblemSrc
+} = require('./codexPackEmblemsUnit');
 
 const CODEX_PACK_VISITED_KEY = 'aw_codex_pack_visited_v1';
 const CODEX_PACK_BUILTIN_FIVE = new Set(['weather', 'creature', 'phenology', 'material', 'book']);
@@ -30,6 +38,12 @@ function codexPackMarkVisited(ctx, packId) {
     cur[packId] = 1;
     st.setItem(CODEX_PACK_VISITED_KEY, JSON.stringify(cur));
   } catch { /* ignore storage errors */ }
+}
+
+function formatCodexSectionTitle(rawTitle) {
+  const s = String(rawTitle || '').trim();
+  if (!s) return '';
+  return /(?:图鉴|志|录)$/u.test(s) ? s : `${s}图鉴`;
 }
 
 function getWorldPackRegistry(ctx) {
@@ -117,6 +131,7 @@ function filterEntriesByActivePack(entries, _domainId, ctx) {
   }
 
   if (activePackId === 'world') {
+    // Native 'world' pack defaults strictly to isolated native entries; optional in-memory flag kept only for low-level tests.
     const mergeOn = Boolean(ctx?.UI?.codexMergePacks);
     const filtered = mergeOn
       ? list.filter(item => !disabled.has(resolveEntryPackId(item, reg)))
@@ -124,7 +139,7 @@ function filterEntriesByActivePack(entries, _domainId, ctx) {
     return {
       entries: filtered,
       hasThirdPartyEntries,
-      showMergeToggle: hasThirdPartyEntries,
+      showMergeToggle: false,
       activePackId
     };
   }
@@ -171,18 +186,89 @@ function renderCodexBrandBreadcrumbHtml(ctx) {
   const visited = codexPackReadVisitedMap(ctx);
   const hasNewPack = navPacks.some(p => !p.isNative && !visited[p.id]);
   const open = Boolean(UI.codexPackMenuOpen);
-  const optionsHtml = open
-    ? `<div class="aw-pack-popover" role="listbox" data-aw-pack-popover="1" aria-label="选择世界包">${navPacks.map(p => {
-        const isCurrent = p.id === activePack.id;
-        const isUnvisited = !p.isNative && !visited[p.id];
-        const sub = p.summary || (p.isNative ? '原版大陆主世界图鉴' : (p.author ? `作者：${p.author}` : '世界拓展图鉴包'));
-        const thumb = p.coverUrl
-          ? `<img class="aw-pack-option-thumb" src="${esc(p.coverUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">`
-          : '';
-        return `<button type="button" role="option" aria-selected="${isCurrent ? 'true' : 'false'}" class="aw-pack-option${isCurrent ? ' is-active' : ''}" data-aw-pack-pick="${esc(p.id)}">${thumb}<span class="aw-pack-option-body"><span class="aw-pack-option-title"><span>${esc(p.label)}</span>${isCurrent ? '<span class="aw-tag-pill">当前</span>' : (isUnvisited ? '<span class="aw-pack-switch-dot" aria-hidden="true"></span>' : '')}</span><span class="aw-pack-option-sub">${esc(sub)}</span></span></button>`;
-      }).join('')}</div>`
-    : '';
-  return `<span class="aw-pack-breadcrumb"><span>阿斯塔利亚 ·</span><span class="aw-pack-switch-wrap"><button type="button" class="aw-pack-switch-btn" data-aw-pack-switch-btn="1" aria-haspopup="listbox" aria-expanded="${open ? 'true' : 'false'}" aria-label="切换世界包（当前：${esc(activePack.label)}）"><span>${esc(activePack.label)}</span>${hasNewPack ? '<span class="aw-pack-switch-dot" aria-hidden="true"></span>' : ''}${renderUiIcon('chevron_down', 11)}</button>${optionsHtml}</span></span>`;
+  return `<span class="aw-pack-breadcrumb"><span>阿斯塔利亚 ·</span><button type="button" class="aw-pack-switch-btn" data-aw-pack-switch-btn="1" aria-haspopup="dialog" aria-expanded="${open ? 'true' : 'false'}" aria-label="切换世界包（当前：${esc(activePack.label)}）"><span>${esc(activePack.label)}</span>${hasNewPack ? '<span class="aw-pack-switch-dot" aria-hidden="true"></span>' : ''}${renderUiIcon('chevron_down', 11)}</button></span>`;
+}
+
+function openCodexWorldPackLightbox(ctx, opts = {}) {
+  const UI = ctx?.UI || {};
+  const reg = getWorldPackRegistry(ctx);
+  const navPacks = getNavigableWorldPacks(ctx, reg);
+  if (navPacks.length <= 1) return null;
+  const doc = opts.doc || UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc;
+  if (!doc) return null;
+
+  const activePack = navPacks.find(p => p.id === (UI.activePackId || 'world')) || navPacks[0];
+  const visited = codexPackReadVisitedMap(ctx);
+  const cardsHtml = navPacks.map(p => {
+    const isCurrent = p.id === activePack.id;
+    const isUnvisited = !p.isNative && !visited[p.id];
+    const sub = p.summary || (p.isNative ? '原版大陆主世界图鉴' : (p.author ? `作者：${p.author}` : '世界拓展图鉴包'));
+    const badgeSrc = resolveWorldPackCoverOrEmblemSrc(p);
+    const fallbackSrc = resolveWorldPackFallbackEmblemSrc(p);
+    return `<button type="button" class="aw-lb-pack-card${isCurrent ? ' is-active' : ''}" data-aw-pack-pick="${esc(p.id)}" aria-current="${isCurrent ? 'true' : 'false'}" aria-label="切换至世界包：${esc(p.label)}">
+      <span class="aw-lb-pack-badge-wrap">
+        <img class="aw-lb-pack-badge" src="${esc(badgeSrc)}" data-aw-pack-fallback="${esc(fallbackSrc)}" alt="" loading="eager" referrerpolicy="no-referrer">
+        ${isUnvisited && !isCurrent ? '<span class="aw-lb-pack-dot" data-aw-pack-unread="1" aria-hidden="true"></span>' : ''}
+      </span>
+      <span class="aw-lb-pack-title-row">
+        <span class="aw-lb-item-title">${esc(p.label)}</span>
+        ${isCurrent ? '<span class="aw-lb-pack-pill">当前</span>' : ''}
+      </span>
+      <span class="aw-lb-pack-desc">${esc(sub)}</span>
+    </button>`;
+  }).join('');
+
+  const syncHeaderBtnExpanded = expanded => {
+    const btn = UI.codexModal?.querySelector?.('[data-aw-pack-switch-btn="1"]');
+    if (btn && typeof btn.setAttribute === 'function') {
+      btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    }
+  };
+
+  UI.codexPackMenuOpen = true;
+  syncHeaderBtnExpanded(true);
+
+  const footerHtml = `<div class="aw-lb-footer"><span class="aw-lb-meta-line"><span class="aw-lb-title">阿斯塔利亚 · 世界包画廊</span> · <span class="aw-lb-sub">当前：${esc(activePack.label)}</span> · <span class="aw-lb-idx">共 ${navPacks.length} 卷 · 点击卡片直接切换</span></span></div>`;
+
+  return mountAwFramelessLightbox(doc, {
+    themeSourceEl: opts.themeSourceEl || UI.codexModal || null,
+    closeAriaLabel: '关闭世界包画廊',
+    attrs: {
+      'data-aw-pack-lightbox': '1',
+      'data-aw-lb-mode': 'packs',
+      'aria-label': '选择世界包'
+    },
+    protectedSelector: '.aw-lb-pack-card, .aw-lb-ctrl-btn',
+    bodyHtml: `<div class="aw-lb-pack-grid" data-aw-lb-pack-grid="1">${cardsHtml}</div>`,
+    footerHtml,
+    onClose: () => {
+      UI.codexPackMenuOpen = false;
+      syncHeaderBtnExpanded(false);
+      if (typeof opts.onClose === 'function') opts.onClose();
+    },
+    afterRender: (lb, _close, resolvedDoc) => {
+      const qa = sel => (typeof lb.querySelectorAll === 'function' ? Array.from(lb.querySelectorAll(sel)) : []);
+      qa('.aw-lb-pack-badge').forEach(img => {
+        img.onerror = () => {
+          const fb = img.getAttribute?.('data-aw-pack-fallback') || '';
+          if (fb && img.src !== fb) {
+            img.setAttribute?.('src', fb);
+            img.src = fb;
+          }
+        };
+      });
+      qa('[data-aw-pack-pick]').forEach(card => {
+        card.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const nextPackId = card.getAttribute?.('data-aw-pack-pick');
+          closeAwImageLightbox(resolvedDoc);
+          if (nextPackId) {
+            switchActiveWorldPack(ctx, nextPackId, { fromTopSwitcher: true });
+          }
+        };
+      });
+    }
+  });
 }
 
 function resolvePackForTerm(termName, preferredDomain, ctx) {
@@ -241,20 +327,6 @@ function switchActiveWorldPack(ctx, nextPackId, opts = {}) {
   ctx?.savePrefs?.();
   if (opts.render !== false) ctx?.renderCodexModal?.(true);
   return changed;
-}
-
-function syncSearchRowMergeToggle(shell, ctx, showMergeToggle) {
-  const btn = shell?.mergePacksBtn;
-  if (!btn) return;
-  if (!showMergeToggle) {
-    if (btn.style.display !== 'none') btn.style.display = 'none';
-    return;
-  }
-  if (btn.style.display === 'none') btn.style.display = '';
-  const on = Boolean(ctx?.UI?.codexMergePacks);
-  const nextCls = `aw-chip aw-cx-merge-pill${on ? ' aw-chip--on' : ''}`;
-  if (btn.className !== nextCls) btn.className = nextCls;
-  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
 const codexSkinPresentationCache = new Map();
@@ -422,15 +494,16 @@ function renderMasterWorldPacksHtml(ctx, customPages, disabledPages) {
 }
 
 module.exports = {
+  formatCodexSectionTitle,
   getWorldPackRegistry,
   getNavigableWorldPacks,
   resolveEntryPackId,
   filterEntriesByActivePack,
   filterVisiblePagesForActivePack,
   renderCodexBrandBreadcrumbHtml,
+  openCodexWorldPackLightbox,
   resolvePackForTerm,
   switchActiveWorldPack,
-  syncSearchRowMergeToggle,
   resolveActiveCodexSkin,
   listAvailableCodexSkinChoices,
   renderMasterSkinRowHtml,

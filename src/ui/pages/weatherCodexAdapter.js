@@ -402,10 +402,21 @@ function weatherCodexAdapterPageDefinition(ctx) {
       } },
       chipAttr: 'data-aw-cx-st', menuAttr: 'data-aw-cx-menu',
       controls: [
-        ...[['all', '全部', 0], ['here', '本区', 0], ['unlocked', '已录', 0], ['chased', '增权', d.chasedArr.length], ['blacklisted', '降权', d.blacklistArr.length], ['muted', '暂退', d.mutedArr.length]]
-          .map(([id, label, count]) => ({ id, label, count, attrName: 'data-aw-cx-st', attrValue: id, active: UI.codexFilterStatus === id })),
-        { type: 'drawer-toggle', id: 'tier', label: tierShort ? `层级:${tierShort} ▾` : '层级 ▾', active: UI.codexFilterTier !== 'all' || UI.codexTierMenuOpen, title: '按天象层级筛选' },
-        { type: 'drawer-toggle', id: 'pref', label: '偏好 ▾', active: um !== 'normal' || d.poolPolicy.hideSeenOnMap || UI.codexPrefMenuOpen, title: '展开随机池避让与预报显隐偏好' },
+        {
+          type: 'row',
+          className: 'aw-filter-row--weather-status',
+          controls: [['all', '全部', 0], ['here', '本区', 0], ['unlocked', '已录', 0], ['chased', '增权', d.chasedArr.length], ['blacklisted', '降权', d.blacklistArr.length], ['muted', '暂退', d.mutedArr.length]]
+            .map(([id, label, count]) => ({ id, label, count, attrName: 'data-aw-cx-st', attrValue: id, active: UI.codexFilterStatus === id }))
+        },
+        {
+          type: 'row',
+          className: 'aw-filter-row--weather-sub',
+          controls: [
+            { type: 'drawer-toggle', id: 'tier', label: tierShort ? `层级:${tierShort} ▾` : '层级 ▾', active: UI.codexFilterTier !== 'all' || UI.codexTierMenuOpen, title: '按天象层级筛选' },
+            { type: 'drawer-toggle', id: 'pref', label: '偏好 ▾', active: um !== 'normal' || d.poolPolicy.hideSeenOnMap || UI.codexPrefMenuOpen, title: '展开随机池避让与预报显隐偏好' },
+            { type: 'sort', domainId: 'weather', value: d.sortMode, hideLabel: true, ariaLabel: '排序' }
+          ]
+        },
         { type: 'drawer', id: 'tier', open: Boolean(UI.codexTierMenuOpen), controls: [['all', '全部'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].map(([id, label]) => ({
           id, label, attrName: 'data-aw-cx-tr', attrValue: id, active: UI.codexFilterTier === id,
           onClick: (_ev, btn) => { UI.codexFilterTier = btn.getAttribute('data-aw-cx-tr') || 'all'; UI.codexTierMenuOpen = false; request(c); }

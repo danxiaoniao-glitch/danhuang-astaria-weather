@@ -298,7 +298,6 @@ function loadUiPrefs(host, UI, helpers) {
     if (typeof o.codexSkinPref === 'string' && /^(?:follow_pack|native_host|preset:[a-z0-9_-]+|pack:[a-z0-9_-]+)$/i.test(o.codexSkinPref.trim())) {
       UI.codexSkinPref = o.codexSkinPref.trim();
     }
-    if (typeof o.codexMergePacks === 'boolean') UI.codexMergePacks = o.codexMergePacks;
     if (Array.isArray(o.disabledWorldPacks)) {
       UI.disabledWorldPacks = [...new Set(o.disabledWorldPacks.filter(id => typeof id === 'string' && id.trim() && id.trim() !== 'world'))];
     }
@@ -363,7 +362,6 @@ function saveUiPrefs(host, UI) {
       settingsWidth: UI.settingsWidth, settingsMaxHeightPct: UI.settingsMaxHeightPct,
       fontScale: UI.fontScale, badgeScale: UI.badgeScale, badgeTheme: UI.badgeTheme, codexTheme: UI.codexTheme,
       ...(UI.codexSkinPref ? { codexSkinPref: UI.codexSkinPref } : {}),
-      codexMergePacks: Boolean(UI.codexMergePacks),
       codexW: Number.isFinite(UI.codexW) && UI.codexW > 0 ? Math.round(UI.codexW) : null,
       codexH: Number.isFinite(UI.codexH) && UI.codexH > 0 ? Math.round(UI.codexH) : null,
       codexDx: Number.isFinite(UI.codexDx) ? Math.round(UI.codexDx) : 0,

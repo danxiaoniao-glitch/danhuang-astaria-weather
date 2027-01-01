@@ -1051,7 +1051,9 @@ function createBookCodexPage(_ctx) {
           {
             type: 'select',
             key: 'category',
-            label: '分类',
+            label: '',
+            ariaLabel: '分类',
+            hideLabel: true,
             attrName: 'data-aw-book-filter',
             value: d.selectedCategory,
             options: [
@@ -1064,13 +1066,22 @@ function createBookCodexPage(_ctx) {
           {
             type: 'select',
             key: 'infoTier',
-            label: '分级',
+            label: '',
+            ariaLabel: '分级',
+            hideLabel: true,
             attrName: 'data-aw-book-filter',
             value: d.selectedInfoTier,
             options: [
               ['all', '全部分级'],
               ...d.tierOptions.map(tier => [tier, tier])
             ]
+          },
+          {
+            type: 'sort',
+            domainId: 'book',
+            value: d.sortMode,
+            hideLabel: true,
+            ariaLabel: '排序'
           }
         ]
       }),

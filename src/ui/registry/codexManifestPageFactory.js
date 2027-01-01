@@ -6,6 +6,7 @@ const {
   awLoreManifestView,
   awLoreManifestArticleParts
 } = require('../units/loreDomainCacheUnit');
+const { formatCodexSectionTitle } = require('../units/codexPackSwitcherUnit');
 const { renderCodexTriggerGuideHtml } = require('../units/codexTriggerGuideUnit');
 const {
   recordCodexManualEntry,
@@ -326,7 +327,7 @@ function createManifestDomainPageFactory(deps) {
       resolveContext: (_ctx, st) => resolveManifestContext(readMeta(), api, st),
       units: {
         header: d => ({
-          title: d.title, browseToggle: {}, hereToggle: false,
+          title: formatCodexSectionTitle(d.title), browseToggle: {}, hereToggle: false,
           badges: [`${d.list.length}/${d.all.length} 条`, ...(d.codexOnly ? [] : [`本轮选中 ${d.picked.size}`])]
         }),
         filters: manifestToolbar,

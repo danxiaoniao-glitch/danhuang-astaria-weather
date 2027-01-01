@@ -28,10 +28,10 @@ const {
   updateWorkbenchFilterBar
 } = require('../units/filterToolbarUnit');
 const {
+  formatCodexSectionTitle,
   filterVisiblePagesForActivePack,
   renderCodexBrandBreadcrumbHtml,
-  resolvePackForTerm,
-  syncSearchRowMergeToggle
+  resolvePackForTerm
 } = require('../units/codexPackSwitcherUnit');
 const {
   formatLoreSections,
@@ -626,7 +626,7 @@ function createCodexPageRegistry(ctx) {
 
     if (shell.headDiv) {
       shell.headDiv._awKey = null;
-      shell.headDiv.innerHTML = `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)} <span class="aw-note-muted">${esc(pageName)}</span> <span class="aw-tag-pill">渲染异常</span></div>
+      shell.headDiv.innerHTML = `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)} <span class="aw-note-muted">${esc(formatCodexSectionTitle(pageName))}</span> <span class="aw-tag-pill">渲染异常</span></div>
         <button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="关闭图鉴">×</button>`;
       const closeBtn = shell.headDiv.querySelector('[data-aw-cx-act="close"], [data-aw-cx="close"]');
       if (closeBtn) {
@@ -686,7 +686,7 @@ function createCodexPageRegistry(ctx) {
     if (!extraOpts.selectionOnly || !dirConfig) {
     // 1. Header
     const hdr = resolveSpec(units.header) || {};
-    const title = hdr.title || page.title || page.label || page.id;
+    const title = formatCodexSectionTitle(hdr.title || page.title || page.label || page.id);
     const subtitle = hdr.subtitle || '';
     const badges = Array.isArray(hdr.badges) ? hdr.badges : [];
     const actions = Array.isArray(hdr.actions) ? hdr.actions : [];
@@ -730,7 +730,6 @@ function createCodexPageRegistry(ctx) {
     }
 
     // 2. Filters
-    syncSearchRowMergeToggle(shell, liveCtx, Boolean(derived && derived.showMergeToggle));
     const fltSpec = resolveSpec(units.filters);
     if (fltSpec === false || fltSpec === null) {
       updateWorkbenchFilterBar(shell, { visible: false });
@@ -1212,7 +1211,6 @@ function createCodexPageRegistry(ctx) {
     lastShell = shell;
     // A shared subview, not a registered domain. Never mount a domain reader behind it.
     if (getActiveSubview() === 'xsm') {
-      syncSearchRowMergeToggle(shell, liveCtx, false);
       updateWorkbenchShellHeader(shell, {
         ctx: liveCtx, sharedActions: true, headKey: 'xsm', onClose: closeModal, onRender: requestRender,
         titleHtml: `<div class="aw-card-title">${renderCodexBrandBreadcrumbHtml(liveCtx)}</div>`

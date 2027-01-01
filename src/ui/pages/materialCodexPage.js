@@ -273,9 +273,10 @@ function createMaterialCodexPage(ctx) {
           }
         },
         controls: [
-          { type: 'select', key: 'status', label: '状态', attrName: 'data-aw-material-filter', value: d.status, options: [['all', '全部状态'], ['seen', '已收录'], ['locked', '未收录'], ['here', '本区可遇']] },
-          { type: 'select', key: 'category', label: '分类', attrName: 'data-aw-material-filter', value: d.categoryFilter, options: [['all', '全部分类'], ...d.categories.map(v => [v, v])] },
-          { type: 'select', key: 'grade', label: '品质', attrName: 'data-aw-material-filter', value: d.gradeFilter, options: [['all', '全部品质'], ...d.grades.map(v => [v, v])] }
+          { type: 'select', key: 'status', label: '', ariaLabel: '状态', hideLabel: true, attrName: 'data-aw-material-filter', value: d.status, options: [['all', '全部状态'], ['seen', '已收录'], ['locked', '未收录'], ['here', '本区可遇']] },
+          { type: 'select', key: 'category', label: '', ariaLabel: '分类', hideLabel: true, attrName: 'data-aw-material-filter', value: d.categoryFilter, options: [['all', '全部分类'], ...d.categories.map(v => [v, v])] },
+          { type: 'select', key: 'grade', label: '', ariaLabel: '品质', hideLabel: true, attrName: 'data-aw-material-filter', value: d.gradeFilter, options: [['all', '全部品质'], ...d.grades.map(v => [v, v])] },
+          { type: 'sort', domainId: 'material', value: d.sortMode, hideLabel: true, ariaLabel: '排序' }
         ],
         onSelectChange: (key, value) => {
           d.stateBag.filterValues[key] = value;

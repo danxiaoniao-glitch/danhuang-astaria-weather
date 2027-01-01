@@ -131,7 +131,8 @@ function codexNarrowLayoutCss(scope) {
         }
         ${S} .aw-book-spread > .aw-codex-filters .aw-codex-search { width: 100%; margin-left: 0; }
         ${S} .aw-book-spread > .aw-codex-filters .aw-codex-filter-btns { gap: 3px 4px; }
-        ${S} .aw-book-spread > .aw-codex-filters .aw-chip { height: 21px; padding: 0 6px; font-size: calc(11px * var(--aw-font-scale, 1)); }
+        ${S} .aw-book-spread > .aw-codex-filters .aw-chip:not(select) { height: 22px; padding: 0 6px; line-height: 1.2; font-size: calc(11px * var(--aw-font-scale, 1)); }
+        ${S} .aw-book-spread > .aw-codex-filters select.aw-chip { height: 22px; line-height: 20px; padding: 0 18px 0 6px; background-position: right 5px center !important; font-size: calc(11px * var(--aw-font-scale, 1)); }
         ${S} .aw-book-drawer-scrim {
           display: block; position: absolute; z-index: 20; inset: 0; background: rgba(22,16,10,.30);
           backdrop-filter: none; opacity: 0; pointer-events: none; transition: opacity 220ms ease;
@@ -900,7 +901,7 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-chip {
         display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
         height: 22px; padding: 0 8px; border-radius: 999px; font-size: calc(11px * var(--aw-font-scale, 1));
-        line-height: 1; vertical-align: middle; white-space: nowrap;
+        line-height: 1.2; vertical-align: middle; white-space: nowrap;
       }
       #__aw_codex_modal__ .aw-tag-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
       #__aw_codex_modal__ .aw-codex-filters select.aw-chip { height: 22px; padding: 0 20px 0 8px; line-height: 20px; }
@@ -953,15 +954,6 @@ function getAwCodexCss() {
         background: color-mix(in srgb, var(--aw-book-brass, #8b7355) 9%, transparent);
         color: var(--aw-book-brass, #7a5c2e);
       }
-      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer)):not(:has(> .aw-filter-row)) {
-        flex-wrap: nowrap !important;
-        overflow-x: auto;
-        overflow-y: hidden;
-        scrollbar-width: none;
-        gap: 4px 5px;
-      }
-      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer)):not(:has(> .aw-filter-row))::-webkit-scrollbar { display: none; height: 0; }
-      #__aw_codex_modal__ .aw-codex-filters > .aw-codex-filter-btns:not(:has(> .aw-codex-subdrawer)):not(:has(> .aw-filter-row)) > * { flex: 0 0 auto; white-space: nowrap; }
       #__aw_codex_modal__ .aw-codex-filter-btns:has(> .aw-filter-row) {
         display: flex !important;
         flex-direction: column !important;
@@ -989,7 +981,33 @@ function getAwCodexCss() {
         margin-left: auto;
         flex: 0 0 auto;
       }
+      #__aw_codex_modal__ .aw-filter-row--weather-status {
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      #__aw_codex_modal__ .aw-filter-row--weather-status > .aw-chip {
+        padding: 0 6px;
+      }
+      #__aw_codex_modal__ .aw-filter-row--weather-sub {
+        flex-wrap: wrap;
+        gap: 4px 5px;
+      }
+      #__aw_codex_modal__ .aw-filter-row--weather-sub > .aw-chip:not(select) {
+        padding: 0 7px;
+      }
+      #__aw_codex_modal__ .aw-filter-row--weather-sub > select.aw-chip[data-aw-codex-sort] {
+        margin-left: auto;
+        flex: 0 1 116px;
+        width: auto;
+        min-width: 84px;
+        max-width: 128px;
+        padding: 0 18px 0 7px !important;
+        background-position: right 5px center !important;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
       #__aw_codex_modal__ .aw-filter-row--creature-top {
+        flex-wrap: wrap;
         gap: 4px;
       }
       #__aw_codex_modal__ .aw-filter-row--creature-top > .aw-chip {
@@ -1009,7 +1027,7 @@ function getAwCodexCss() {
         width: 100% !important;
         min-width: 0 !important;
         max-width: 100% !important;
-        padding: 0 16px 0 6px !important;
+        padding: 0 14px 0 5px !important;
         background-position: right 4px center !important;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1534,7 +1552,7 @@ function getAwCodexCss() {
         background-color: color-mix(in srgb, var(--aw-book-page-deep) 54%, var(--aw-book-page-bg));
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23735a38' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
         background-repeat: no-repeat !important; background-position: right 9px center !important; background-size: 10px 6px !important;
-        color: var(--aw-book-ink); font: 600 calc(11px * var(--aw-font-scale, 1))/1 "Noto Serif SC", "Microsoft YaHei", serif;
+        color: var(--aw-book-ink); font: 600 calc(11px * var(--aw-font-scale, 1))/1.35 "Noto Serif SC", "Microsoft YaHei", serif;
         cursor: pointer; outline: none;
         box-shadow: inset 0 1px 0 color-mix(in srgb, var(--aw-book-page-bg) 55%, transparent), 0 1px 2px rgba(40,28,16,.08);
         transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, color 150ms ease;

@@ -515,7 +515,8 @@ test('极简两行筛选栏（3下拉+搜索框）与默认全遮罩/全览下�
   assert.ok(shell.filtersDiv.children[0] === shell.filterBtnsSpan, 'first row is filterBtnsSpan');
   assert.ok(shell.filtersDiv.children[1] === shell.searchRowDiv, 'second row is searchRowDiv');
   assert.ok(shell.searchRowDiv.children[0] === shell.searchInp, 'searchRowDiv contains searchInp');
-  assert.equal(shell.mergePacksBtn.style.display, 'none', 'mergePacksBtn is hidden when no third-party pack entries exist');
+  assert.equal(shell.mergePacksBtn, undefined, 'redundant 含拓展 mergePacksBtn is removed from shell');
+  assert.equal(shell.filtersDiv.querySelector('[data-aw-cx-merge-packs]'), null, 'zero merge-packs capsule in filter toolbar');
 
   const catSelect = shell.filterBtnsSpan.querySelector('select[data-aw-book-filter="category"]');
   const tierSelect = shell.filterBtnsSpan.querySelector('select[data-aw-book-filter="infoTier"]');

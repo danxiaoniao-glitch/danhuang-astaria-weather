@@ -2,9 +2,10 @@ const { esc } = require('../host/domUtils');
 const { syncThemeVariablesTo } = require('../host/docBridge');
 const { bindPointerDragSession } = require('../host/gestureKit');
 const { UI_ICON_PATHS, SVG_PATHS, renderUiIcon } = require('../../icons');
+const { closeAwImageLightbox } = require('../host/overlayManager');
 const {
   getNavigableWorldPacks,
-  switchActiveWorldPack,
+  openCodexWorldPackLightbox,
   resolveActiveCodexSkin,
   listAvailableCodexSkinChoices
 } = require('./codexPackSwitcherUnit');
@@ -342,11 +343,10 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     const UI = liveCtx.UI || {};
     const lightbox = doc.getElementById?.('__aw_lightbox__') || doc.getElementById?.('__aw_img_lightbox__');
     if (lightbox && lightbox.style && lightbox.style.display !== 'none') return false;
-    if (UI.codexPackMenuOpen || UI.codexStyleMenuOpen) {
+    if (UI.codexStyleMenuOpen) {
       ev.preventDefault?.();
       ev.stopPropagation?.();
       ev.stopImmediatePropagation?.();
-      UI.codexPackMenuOpen = false;
       UI.codexStyleMenuOpen = false;
       liveCtx.renderCodexModal?.(true);
       return true;
@@ -501,21 +501,19 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     const onModalPointerDown = ev => {
       const liveCtx = shell._ctx || {};
       const UI = liveCtx.UI || {};
-      if (!UI.codexStyleMenuOpen && !UI.codexPackMenuOpen) return;
+      if (!UI.codexStyleMenuOpen) return;
       let cur = ev && ev.target;
       let inStyle = false;
-      let inPack = false;
       while (cur && cur !== codexModal) {
-        if (cur.getAttribute) {
-          if (cur.getAttribute('data-aw-cx') === 'toggle-style-menu' || cur.getAttribute('data-aw-cx-style-menu') === '1') inStyle = true;
-          if (cur.getAttribute('data-aw-pack-switch-btn') === '1' || cur.getAttribute('data-aw-pack-popover') === '1') inPack = true;
+        if (cur.getAttribute && (cur.getAttribute('data-aw-cx') === 'toggle-style-menu' || cur.getAttribute('data-aw-cx-style-menu') === '1')) {
+          inStyle = true;
         }
         cur = cur.parentElement || cur.parentNode;
       }
-      let changed = false;
-      if (UI.codexStyleMenuOpen && !inStyle) { UI.codexStyleMenuOpen = false; changed = true; }
-      if (UI.codexPackMenuOpen && !inPack) { UI.codexPackMenuOpen = false; changed = true; }
-      if (changed) refreshHeaderAfterResize();
+      if (!inStyle) {
+        UI.codexStyleMenuOpen = false;
+        refreshHeaderAfterResize();
+      }
     };
     codexModal.addEventListener('pointerdown', onModalPointerDown, true);
     shell._awCleanupStyleDismiss = () => codexModal.removeEventListener?.('pointerdown', onModalPointerDown, true);
@@ -540,6 +538,7 @@ function destroyWorkbenchShell(shell) {
   shell._awCleanupBodyClick = null;
   shell._awRefreshBookBar = null;
   const codexModal = shell._codexModal;
+  try { codexModal?.querySelector?.('[data-aw-codex-hero]')?._awCleanupEsc?.(); } catch (e) { /* best-effort hero keydown cleanup */ }
   shell._codexModal = null;
   if (codexModal && codexModal._awShell === shell) codexModal._awShell = null;
 }
@@ -595,19 +594,9 @@ function ensureWorkbenchShell(codexModal, ctx) {
   searchInp.setAttribute('placeholder', '搜天象/关键词…');
   searchInp.setAttribute('data-aw-cx-search', '1');
 
-  const mergePacksBtn = doc.createElement('button');
-  mergePacksBtn.type = 'button';
-  mergePacksBtn.setAttribute('class', 'aw-chip aw-cx-merge-pill');
-  mergePacksBtn.setAttribute('data-aw-cx-merge-packs', '1');
-  mergePacksBtn.setAttribute('aria-pressed', 'false');
-  mergePacksBtn.setAttribute('title', '合并显示已装载世界拓展包中的同域词条');
-  mergePacksBtn.style.display = 'none';
-  mergePacksBtn.textContent = '含拓展';
-
   const searchRowDiv = doc.createElement('div');
   searchRowDiv.setAttribute('class', 'aw-codex-search-row');
   searchRowDiv.appendChild(searchInp);
-  searchRowDiv.appendChild(mergePacksBtn);
 
   const bodyDiv = doc.createElement('div');
   bodyDiv.setAttribute('class', 'aw-codex-body');
@@ -667,7 +656,6 @@ function ensureWorkbenchShell(codexModal, ctx) {
     filterBtnsSpan,
     searchInp,
     searchRowDiv,
-    mergePacksBtn,
     bodyDiv,
     bookCase,
     bookSpread,
@@ -720,15 +708,6 @@ function ensureWorkbenchShell(codexModal, ctx) {
       if (ev && ev.stopPropagation) ev.stopPropagation();
     });
   });
-
-  mergePacksBtn.onclick = ev => {
-    ev?.stopPropagation?.();
-    const curCtx = shell._ctx || {};
-    if (splitShellIsConfirmLocked(curCtx) || !curCtx.UI) return;
-    curCtx.UI.codexMergePacks = !curCtx.UI.codexMergePacks;
-    curCtx.savePrefs?.();
-    curCtx.renderCodexModal?.(true);
-  };
 
   filtersDiv.appendChild(filterBtnsSpan);
   filtersDiv.appendChild(searchRowDiv);
@@ -828,9 +807,9 @@ function ensureWorkbenchShell(codexModal, ctx) {
 
   shell._codexModal = codexModal;
   codexModal._awShell = shell;
+  wireCodexModalDragAndResize(codexModal, shell, doc);
   renderCodexHero(codexModal, liveCtx);
   applyCodexModalTransform(codexModal, liveCtx.UI);
-  wireCodexModalDragAndResize(codexModal, shell, doc);
   splitShellSync(codexModal, shell, liveCtx);
   return shell;
 }
@@ -948,20 +927,21 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     packSwitchBtn.onclick = ev => {
       ev?.stopPropagation?.();
       if (isLocked()) return;
-      UI.codexPackMenuOpen = !UI.codexPackMenuOpen;
-      UI.codexStyleMenuOpen = false;
-      triggerRender(true);
+      const modalDoc = (shell._codexModal || UI.codexModal)?.ownerDocument || UI.doc;
+      const existingLb = modalDoc?.getElementById?.('__aw_lightbox__');
+      const packLbOpen = Boolean(existingLb && existingLb.style?.display !== 'none' && existingLb.getAttribute?.('data-aw-pack-lightbox') === '1');
+      if (packLbOpen) {
+        closeAwImageLightbox(modalDoc);
+        return;
+      }
+      if (UI.codexStyleMenuOpen) {
+        UI.codexStyleMenuOpen = false;
+        triggerRender(true);
+      }
+      openCodexWorldPackLightbox(c, { doc: modalDoc, themeSourceEl: shell._codexModal || UI.codexModal });
     };
   }
   if (headDiv.querySelectorAll) {
-    headDiv.querySelectorAll('[data-aw-pack-pick]').forEach(pb => {
-      pb.onclick = ev => {
-        ev?.stopPropagation?.();
-        if (isLocked()) return;
-        const nextPackId = pb.getAttribute('data-aw-pack-pick');
-        if (nextPackId) switchActiveWorldPack(c, nextPackId, { fromTopSwitcher: true });
-      };
-    });
     headDiv.querySelectorAll('[data-aw-cx-skin]').forEach(skb => {
       skb.onclick = ev => {
         ev?.stopPropagation?.();

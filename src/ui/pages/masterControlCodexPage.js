@@ -25,7 +25,6 @@ const {
 const {
   renderCodexBrandBreadcrumbHtml,
   switchActiveWorldPack,
-  syncSearchRowMergeToggle,
   renderMasterSkinRowHtml,
   renderMasterWorldPacksHtml
 } = require('../units/codexPackSwitcherUnit');
@@ -208,7 +207,6 @@ function createMasterControlCodexPage(ctx) {
         ? opts.getCdnConfig()
         : { enabled: false, repo: defaultRepo, targetVersion: currentVersion, activeVersion: currentVersion });
     const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || currentVersion);
-    syncSearchRowMergeToggle(shell, c, false);
     updateWorkbenchShellHeader(shell, {
       ctx: c,
       domainId: 'master',
