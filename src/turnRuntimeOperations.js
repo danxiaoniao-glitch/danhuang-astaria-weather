@@ -1,6 +1,7 @@
 const { normalizeCreatureRarity } = require('./catalog/creatureEcologyCatalog');
 const { resolveWeatherBracket } = require('./catalog/weatherLoreCatalog');
 const { BRIDGE_BOOK_NAME } = require('./catalog/worldbookTitleCatalog');
+const { getReleaseEndpointSnapshot } = require('./catalog/releaseEndpointCatalog');
 const { createCdnVersionChecker } = require('./cdnUpdater');
 const { hostHasLiveChatSource, hostIsCompletedChatMessage, hostIsUserMessage, hostIsCompletedAssistant } = require('./hostResolver');
 const { memoStorageLoadCodex, loadMemoShare, clearMemoShare, recordCodexFromSnapshot, buildTurnKey,
@@ -232,6 +233,7 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
           }
           return checkVersionUpdates(force);
         },
+        getEndpoints: () => domainFrozenDto(getReleaseEndpointSnapshot(h)),
         getVersionInfo: () => domainFrozenDto({ scriptVersion: SCRIPT_VERSION, worldbookVersion: WORLDBOOK_VERSION, minWorldbookVersion: MIN_WORLDBOOK_VERSION }),
         evaluateVersionState: input => domainFrozenDto(evaluateUpdateState(input)),
         compareVersions: (left, right) => compareSemVer(left, right) }

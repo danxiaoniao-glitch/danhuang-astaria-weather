@@ -1,3 +1,17 @@
+const {
+  DEFAULT_CDN_REPO,
+  CDN_CFG_KEY,
+  JSDELIVR_HOSTS,
+  EXTENDED_JSDELIVR_HOSTS,
+  PLAYER_BUNDLE_REL_PATH,
+  DEV_BUNDLE_REL_PATH,
+  LEGACY_SCRIPT_CARD_NAMES,
+  readLocalCdnUrl,
+  normalizeCdnRepo,
+  isLegacyOfficialRepo,
+  resolveDefaultCdnRepo,
+  buildJsdelivrGhUrl
+} = require('./catalog/releaseEndpointCatalog');
 const { resolveAstariaStorage } = require('./storageAdapter');
 const { logTextFloatDebug, Z_LAYER } = require('./hostResolver');
 
@@ -6,12 +20,8 @@ const CDN_BUNDLE_TIMEOUT_MS = 15000;
 const CDN_MANIFEST_TIMEOUT_MS = 5000;
 
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
-const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
 const { SCRIPT_VERSION, readRemoteTagsCache, fetchRemoteVersionTags, evaluateUpdateState, compareSemVer, parseSemVer } = require('./versioning');
-const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
-const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const CDN_SCRIPT_REF_PATTERN = /^(\s*\/\/\s*@ref[ \t]+)([^\s*]+)/im;
-const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'cdn.jsdelivr.net'];
 
 function getStorageSafe(host) {
   return resolveAstariaStorage(host);
@@ -19,33 +29,8 @@ function getStorageSafe(host) {
 
 function getDefaultBundleFile() {
   return (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev')
-    ? 'dist/astaria-weather.dev.bundle.js'
-    : 'dist/astaria-weather.bundle.js';
-}
-
-function readLocalCdnUrl(raw) {
-  const text = String(raw || '').trim();
-  if (!/^(?:http:\/\/)?(?:localhost|127\.0\.0\.1)(?=[:/?#]|$)/i.test(text)) return null;
-  try {
-    const url = new URL(/^http:\/\//i.test(text) ? text : `http://${text}`);
-    if (!['localhost', '127.0.0.1'].includes(url.hostname) || url.username || url.password) return null;
-    return url;
-  } catch { return null; }
-}
-
-function normalizeCdnRepo(raw) {
-  const local = readLocalCdnUrl(raw);
-  if (local) return local.href;
-  let s = String(raw || '').trim()
-    .replace(/^https?:\/\/(?:github\.com|raw\.githubusercontent\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh|fastly\.jsdelivr\.net\/gh|gcore\.jsdelivr\.net\/gh)\//i, '')
-    .replace(/^\/+|\/+$/g, '')
-    .split('@')[0]
-    .split(/[?#]/)[0];
-  const parts = s.split('/').filter(Boolean);
-  if (parts.length >= 2) {
-    return parts[0] + '/' + parts[1].replace(/\.git$/i, '');
-  }
-  return s;
+    ? DEV_BUNDLE_REL_PATH
+    : PLAYER_BUNDLE_REL_PATH;
 }
 
 function normalizeCdnRef(ver) {
@@ -56,9 +41,11 @@ function normalizeCdnRef(ver) {
 }
 
 function loadCdnConfig(host) {
+  const defaultRepo = resolveDefaultCdnRepo(host);
   const def = {
     enabled: false,
-    repo: (host && host.__ASTARIA_DEFAULT_CDN_REPO__) ? normalizeCdnRepo(host.__ASTARIA_DEFAULT_CDN_REPO__) : DEFAULT_CDN_REPO,
+    repo: defaultRepo,
+    customRepo: false,
     targetVersion: SCRIPT_VERSION,
     filePath: getDefaultBundleFile()
   };
@@ -69,10 +56,12 @@ function loadCdnConfig(host) {
     if (!raw) return def;
     const obj = JSON.parse(raw);
     if (!obj || typeof obj !== 'object') return def;
+    const savedRepo = obj.customRepo ? (normalizeCdnRepo(obj.repo || def.repo) || def.repo) : '';
+    const keepCustom = Boolean(savedRepo && savedRepo.toLowerCase() !== def.repo.toLowerCase() && !isLegacyOfficialRepo(savedRepo, def.repo));
     return {
       enabled: Boolean(obj.enabled),
-      repo: obj.customRepo ? (normalizeCdnRepo(obj.repo || def.repo) || DEFAULT_CDN_REPO) : DEFAULT_CDN_REPO,
-      customRepo: Boolean(obj.customRepo),
+      repo: keepCustom ? savedRepo : def.repo,
+      customRepo: keepCustom,
       targetVersion: String(obj.targetVersion || def.targetVersion).trim() || def.targetVersion,
       filePath: String(obj.filePath || def.filePath).replace(/^\/+/, '') || def.filePath
     };
@@ -82,13 +71,15 @@ function loadCdnConfig(host) {
 }
 
 function saveCdnConfig(host, patch) {
+  const defaultRepo = resolveDefaultCdnRepo(host);
   const prev = loadCdnConfig(host);
   const next = Object.assign({}, prev, patch || {});
-  next.repo = normalizeCdnRepo(next.repo || DEFAULT_CDN_REPO) || DEFAULT_CDN_REPO;
+  next.repo = normalizeCdnRepo(next.repo || defaultRepo) || defaultRepo;
   if (patch && Object.prototype.hasOwnProperty.call(patch, 'repo')) {
-    next.customRepo = next.repo !== DEFAULT_CDN_REPO;
+    if (isLegacyOfficialRepo(next.repo, defaultRepo)) next.repo = defaultRepo;
+    next.customRepo = next.repo.toLowerCase() !== defaultRepo.toLowerCase();
   } else {
-    next.customRepo = Boolean(prev.customRepo && next.repo !== DEFAULT_CDN_REPO);
+    next.customRepo = Boolean(prev.customRepo && next.repo.toLowerCase() !== defaultRepo.toLowerCase());
   }
   next.targetVersion = String(next.targetVersion || SCRIPT_VERSION).trim() || SCRIPT_VERSION;
   next.filePath = String(next.filePath || getDefaultBundleFile()).replace(/^\/+/, '');
@@ -112,7 +103,7 @@ function buildJsdelivrUrls(cfg) {
   const ref = normalizeCdnRef(cfg && cfg.targetVersion);
   const filePath = String((cfg && cfg.filePath) || getDefaultBundleFile()).replace(/^\/+/, '');
   const mutable = /^(main|master|latest)$/i.test(ref);
-  return JSDELIVR_HOSTS.map(domain => `https://${domain}/gh/${repo}@${ref}/${filePath}${mutable ? `?t=${Date.now()}` : ''}`);
+  return JSDELIVR_HOSTS.map(domain => `${buildJsdelivrGhUrl(domain, repo, ref, filePath)}${mutable ? `?t=${Date.now()}` : ''}`);
 }
 
 function fetchAndRunCdnBundle(host, cfg, opts = {}) {
@@ -178,7 +169,8 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
   if (typeof fetcher !== 'function') return { ok: false, reason: 'no_fetch', message: '当前环境不支持 fetch 网络请求' };
 
   // Fixed releases may change mirror or filename, never to a mutable branch.
-  const repo = normalizeCdnRepo((cfg && cfg.repo) || DEFAULT_CDN_REPO);
+  const defaultRepo = resolveDefaultCdnRepo(h);
+  const repo = normalizeCdnRepo((cfg && cfg.repo) || defaultRepo) || defaultRepo;
   const rawVer = String((cfg && cfg.targetVersion) || SCRIPT_VERSION).trim();
   const requestedRef = normalizeCdnRef(rawVer);
   const fixedVersion = parseSemVer(requestedRef);
@@ -194,18 +186,18 @@ async function runCdnBundleSwitch(h, TOP, cfg, o) {
     altRefs.forEach(rf => {
       altPaths.forEach(fp => {
         EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
-          const u = `https://${dom}/gh/${repo}@${rf}/${fp}`;
+          const u = buildJsdelivrGhUrl(dom, repo, rf, fp);
           if (!tryUrls.includes(u)) tryUrls.push(u);
         });
       });
     });
-    const jsonCandidates = mutable ? ['阿斯塔利亚 · 世界', '阿斯塔利亚 · 世界天象预报'].flatMap(name => [
+    const jsonCandidates = mutable ? LEGACY_SCRIPT_CARD_NAMES.flatMap(name => [
       `${name}${edTag}.json`, `${name}.json`
     ]) : [];
     jsonCandidates.forEach(fname => {
       const encName = encodeURIComponent(fname);
       EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
-        const u = `https://${dom}/gh/${repo}@main/${encName}`;
+        const u = buildJsdelivrGhUrl(dom, repo, 'main', encName);
         if (!tryUrls.includes(u)) tryUrls.push(u);
       });
     });
@@ -442,7 +434,7 @@ function createCdnVersionChecker(host, getWorldbookReport, onUpdate, fetcher) {
 
   function getVersionState() {
     const cfg = loadCdnConfig(host);
-    const repo = cfg.repo || DEFAULT_CDN_REPO;
+    const repo = cfg.repo || resolveDefaultCdnRepo(host);
     const isLoopback = Boolean(readLocalCdnUrl(repo));
     let remote = null;
     if (!isLoopback) {
@@ -459,7 +451,7 @@ function createCdnVersionChecker(host, getWorldbookReport, onUpdate, fetcher) {
   }
 
   function checkVersionUpdates(force) {
-    const repo = loadCdnConfig(host).repo || DEFAULT_CDN_REPO;
+    const repo = loadCdnConfig(host).repo || resolveDefaultCdnRepo(host);
     if (readLocalCdnUrl(repo) || typeof fetcher !== 'function') return Promise.resolve(getVersionState());
     if (!force && pending?.repo === repo) return pending.promise;
     const request = { repo };
@@ -535,7 +527,8 @@ async function persistVersionToHostScriptTree(targetRef, opts = {}) {
     if (typeof host.updateScriptTreesWith !== 'function') return { ok: false, reason: 'update_api_missing' };
     const scan = scanHostScript(host);
     if (!scan.node) return { ok: false, reason: 'script_not_found' };
-    const url = cleanPersistUrl(opts.url || `https://cdn.jsdelivr.net/gh/${normalizeCdnRepo(opts.repo || DEFAULT_CDN_REPO)}@${normalizeCdnRef(targetRef)}/${opts.filePath || getDefaultBundleFile()}`);
+    const defaultRepo = resolveDefaultCdnRepo(host);
+    const url = cleanPersistUrl(opts.url || buildJsdelivrGhUrl(JSDELIVR_HOSTS[0], normalizeCdnRepo(opts.repo || defaultRepo) || defaultRepo, normalizeCdnRef(targetRef), opts.filePath || getDefaultBundleFile()));
     let found = false;
     const replace = node => {
       if (Array.isArray(node)) return node.map(replace);

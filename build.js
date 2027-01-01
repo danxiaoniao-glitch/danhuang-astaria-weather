@@ -3,6 +3,17 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION } = require('./src/versioning');
+const {
+  DEFAULT_CDN_REPO,
+  LEGACY_OFFICIAL_REPOS,
+  PLAYER_BUNDLE_REL_PATH,
+  VERSION_MANIFEST_REL_PATH,
+  CDN_CFG_KEY,
+  LOADER_JSDELIVR_HOSTS,
+  LEGACY_SCRIPT_CARD_NAMES,
+  ROOT_MIRROR_RELEASE_FILES,
+  DIST_ONLY_RELEASE_FILES
+} = require('./src/catalog/releaseEndpointCatalog');
 
 const ROOT = __dirname;
 const SRC = path.join(ROOT, 'src');
@@ -74,6 +85,7 @@ const UI_MODULES = [
 ];
 
 const CATALOG_MODULES = [
+  'catalog/releaseEndpointCatalog.js',
   'catalog/calendarCatalog.js',
   'catalog/geoCatalog.js',
   'catalog/domainSignalCatalog.js',
@@ -832,27 +844,44 @@ function buildEdition(opts) {
 
 function buildCdnLoader(opts) {
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
+  const defaultRepo = String((opts && opts.defaultRepo) || DEFAULT_CDN_REPO);
   const loaderJs = [
     `// @version v${SCRIPT_VERSION}`,
     '// ============================================================',
     '// 阿斯塔利亚 · 世界 [云端热更加载器]',
     '// 创作者 / 原世界书作者：蛋黄鸟派',
-    '// 说明：已内置绑定仓库 danxiaoniao-glitch/danhuang-astaria-weather；改版本号即可从 jsDelivr 拉取新版。',
+    `// 说明：已内置绑定仓库 ${defaultRepo}；改版本号即可从 jsDelivr 拉取新版。`,
     '// ============================================================',
     '(async () => {',
     "  'use strict';",
-    "  const DEFAULT_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';",
+    `  const DEFAULT_REPO = ${JSON.stringify(defaultRepo)};`,
+    `  const LEGACY_REPOS = ${JSON.stringify(LEGACY_OFFICIAL_REPOS)};`,
     `  const DEFAULT_VER = '${SCRIPT_VERSION}'; // 或在游戏内「前端模块总控」修改`,
-    "  const FILE_PATH = 'dist/astaria-weather.bundle.js';",
-    "  const CFG_KEY = '__astaria_weather_cdn_cfg__';",
-    "  const HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];",
-    '  const st = (() => { try { return (window.top || window).localStorage; } catch (e) { return localStorage; } })();',
-    '  let cfg = { enabled: true, repo: DEFAULT_REPO, targetVersion: DEFAULT_VER, filePath: FILE_PATH };',
+    `  const FILE_PATH = ${JSON.stringify(PLAYER_BUNDLE_REL_PATH)};`,
+    `  const CFG_KEY = ${JSON.stringify(CDN_CFG_KEY)};`,
+    `  const HOSTS = ${JSON.stringify(LOADER_JSDELIVR_HOSTS)};`,
+    '  const topWin = (() => { try { return window.top || window; } catch (e) { return globalThis; } })();',
+    '  const st = (() => { try { return topWin.localStorage; } catch (e) { try { return localStorage; } catch (e2) { return null; } } })();',
+    '  const normRepo = raw => {',
+    '    const s = String(raw || "").trim().replace(/^https?:\\/\\/(?:github\\.com|raw\\.githubusercontent\\.com|(?:cdn|testingcf|fastly|gcore)\\.jsdelivr\\.net\\/gh)\\//i, "").replace(/^\\/+|\\/+$/g, "").split("@")[0].split(/[?#]/)[0];',
+    '    const parts = s.split("/").filter(Boolean);',
+    '    return parts.length >= 2 ? parts[0] + "/" + parts[1].replace(/\\.git$/i, "") : s;',
+    '  };',
+    '  const activeDefaultRepo = normRepo((topWin && topWin.__ASTARIA_DEFAULT_CDN_REPO__) || DEFAULT_REPO) || DEFAULT_REPO;',
+    '  let cfg = { enabled: true, repo: activeDefaultRepo, customRepo: false, targetVersion: DEFAULT_VER, filePath: FILE_PATH };',
     '  try {',
     '    const saved = st && st.getItem(CFG_KEY);',
-    '    if (saved) cfg = Object.assign(cfg, JSON.parse(saved));',
+    '    const obj = saved ? JSON.parse(saved) : null;',
+    '    if (obj && typeof obj === "object") {',
+    '      const cand = obj.customRepo ? normRepo(obj.repo) : "";',
+    '      const isRetiredOfficial = cand && cand.toLowerCase() !== activeDefaultRepo.toLowerCase() && LEGACY_REPOS.some(r => r.toLowerCase() === cand.toLowerCase());',
+    '      cfg.repo = (cand && !isRetiredOfficial) ? cand : activeDefaultRepo;',
+    '      cfg.customRepo = Boolean(cand && !isRetiredOfficial);',
+    '      if (obj.targetVersion) cfg.targetVersion = String(obj.targetVersion).trim() || DEFAULT_VER;',
+    '      if (obj.filePath) cfg.filePath = String(obj.filePath).replace(/^\\/+/, "") || FILE_PATH;',
+    '    }',
     '  } catch (e) {}',
-    '  const repo = cfg.repo || DEFAULT_REPO;',
+    '  const repo = cfg.repo || activeDefaultRepo;',
     "  const rawVer = String(cfg.targetVersion || DEFAULT_VER).trim();",
     "  const cleanVer = rawVer.replace(/^v/i, '');",
     '  const fixed = /^(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?(\\.\\d+)?([-+][0-9A-Za-z.+-]+)?$/.exec(cleanVer);',
@@ -860,7 +889,7 @@ function buildCdnLoader(opts) {
     '  const mutable = /^(main|master|latest)$/i.test(rawVer);',
     '  const ref = expected ? `v${expected}` : /^latest$/i.test(rawVer) ? "main" : mutable ? rawVer.toLowerCase() : rawVer;',
     '  const basePaths = [cfg.filePath || FILE_PATH, "astaria-weather.bundle.js"];',
-    '  const jsonPaths = ["阿斯塔利亚 · 世界", "阿斯塔利亚 · 世界天象预报"].flatMap(name => [',
+    `  const jsonPaths = ${JSON.stringify(LEGACY_SCRIPT_CARD_NAMES)}.flatMap(name => [`,
     '    name + ".json",',
     '  ]).map(encodeURIComponent);',
     '  const refs = mutable && ref !== "main" ? [ref, "main"] : [ref];',
@@ -915,7 +944,7 @@ function buildCdnLoader(opts) {
 function buildVersionManifest(opts) {
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   fs.mkdirSync(outputDir, { recursive: true });
-  const manifest = path.join(outputDir, 'version.json');
+  const manifest = path.join(outputDir, VERSION_MANIFEST_REL_PATH);
   fs.writeFileSync(manifest, JSON.stringify({ scriptVersion: SCRIPT_VERSION, worldbookVersion: WORLDBOOK_VERSION,
     minWorldbookVersion: MIN_WORLDBOOK_VERSION }, null, 2) + '\n', 'utf8');
   return manifest;
@@ -939,13 +968,16 @@ function build(opts) {
   const dev = buildEdition({ isDev: true, outputDir });
   const loader = buildCdnLoader({ outputDir });
   const manifest = buildVersionManifest({ outputDir });
-  // The repository historically publishes the same release artifacts both
-  // at its root and under dist/. Keep that release convention, but never mirror
-  // when a caller supplies a temporary output directory for tests.
+  // Only mirror the 3 player release artifacts to ROOT (AGENTS.md §1);
+  // keep dev/loader artifacts strictly inside dist/ and clean stale root leftovers.
   if (path.resolve(outputDir) === path.resolve(DIST)) {
-    [player.json, player.js, dev.json, dev.js, loader, manifest].forEach(file => {
+    [player.json, player.js, manifest].forEach(file => {
       fs.copyFileSync(file, path.join(ROOT, path.basename(file)));
     });
+    for (const staleName of DIST_ONLY_RELEASE_FILES) {
+      const staleRootPath = path.join(ROOT, staleName);
+      if (fs.existsSync(staleRootPath)) fs.unlinkSync(staleRootPath);
+    }
     for (const dir of [ROOT, DIST]) {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (entry.isFile() && /^阿斯塔利亚 · 世界天象预报.*\.json$/u.test(entry.name)) {
@@ -957,6 +989,6 @@ function build(opts) {
   return { player, dev, loader, manifest, outputDir };
 }
 
-module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, syncPackageVersion, stripCommonJs, scanTopLevelDeclarations, parseLocalModuleContract, assertImportedSymbolsExist, assertNoTopLevelCollisions, UI_MODULES, CATALOG_MODULES, ORDER_PLAYER, ORDER_DEV, createDevOrder };
+module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, syncPackageVersion, stripCommonJs, scanTopLevelDeclarations, parseLocalModuleContract, assertImportedSymbolsExist, assertNoTopLevelCollisions, UI_MODULES, CATALOG_MODULES, ORDER_PLAYER, ORDER_DEV, ROOT_MIRROR_RELEASE_FILES, DIST_ONLY_RELEASE_FILES, createDevOrder };
 
 if (require.main === module) build();

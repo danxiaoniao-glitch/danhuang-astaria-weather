@@ -17,6 +17,7 @@ test('all catalog modules load and expose central static values', () => {
   const signals = catalog('domainSignalCatalog');
   const environment = catalog('environmentTextCatalog');
   const titles = catalog('worldbookTitleCatalog');
+  const release = catalog('releaseEndpointCatalog');
 
   assert.deepEqual(
     [...build.CATALOG_MODULES].sort(),
@@ -37,6 +38,15 @@ test('all catalog modules load and expose central static values', () => {
   assert.deepEqual(authoring.listCatalogFieldSlots('celestial'), []);
   assert.equal(signals.PHENO_SLOT_LABELS.heat, '炽暖');
   assert.equal(environment.SANCTUARY_TEXT_DEFAULTS.securityCue, '结界内平静');
+  assert.equal(release.DEFAULT_CDN_REPO, 'danxiaoniao-glitch/danhuang-astaria-weather');
+  assert.equal(release.DEFAULT_PUBLIC_ASSET_REPO, release.DEFAULT_CDN_REPO);
+  assert.ok(Object.isFrozen(release.JSDELIVR_HOSTS) && release.JSDELIVR_HOSTS.length >= 2);
+  assert.ok(Object.isFrozen(release.LEGACY_OFFICIAL_REPOS) && release.LEGACY_OFFICIAL_REPOS.includes('danxiaoniao-glitch/danhuang-astaria-weather'));
+  assert.ok(Object.isFrozen(release.PUBLIC_ASSET_DOMAINS) && release.PUBLIC_ASSET_DOMAINS.includes('materials'));
+  assert.equal(release.isValidGithubRepoSlug(release.DEFAULT_CDN_REPO), true);
+  assert.equal(release.isValidGithubRepoSlug('http://127.0.0.1:8788'), false);
+  assert.equal(release.resolvePublicAssetRepo({ __ASTARIA_PUBLIC_ASSET_REPO__: 'example/public-assets' }), 'example/public-assets');
+  assert.equal(release.buildPublicAssetUrl('creatures/001.webp', { repo: 'example/public-assets' }), 'https://cdn.jsdelivr.net/gh/example/public-assets@main/assets/creatures/001.webp');
   assert.deepEqual(Object.keys(titles).sort(), [
     'BRIDGE_BOOK_NAME',
     'BRIDGE_ENTRY_NAME',
@@ -141,13 +151,14 @@ for (const [label, order] of [['ORDER_PLAYER', build.ORDER_PLAYER], ['ORDER_DEV'
   });
 }
 
-test('static worldbook title catalog has no module or host dependencies', () => {
-  const relPath = 'catalog/worldbookTitleCatalog.js';
-  const source = fs.readFileSync(path.join(root, 'src', relPath), 'utf8');
-  assert.deepEqual(build.parseLocalModuleContract(source, relPath).imports, []);
-  assert.doesNotMatch(source, /\brequire\s*\(|\b(?:window|document|SillyTavern|TavernHelper|stat_data)\b/);
-  assert.ok(build.CATALOG_MODULES.includes(relPath));
-});
+for (const relPath of ['catalog/worldbookTitleCatalog.js', 'catalog/releaseEndpointCatalog.js']) {
+  test(`static ${relPath} has no module or host dependencies`, () => {
+    const source = fs.readFileSync(path.join(root, 'src', relPath), 'utf8');
+    assert.deepEqual(build.parseLocalModuleContract(source, relPath).imports, []);
+    assert.doesNotMatch(source, /\brequire\s*\(|\b(?:window|document|SillyTavern|TavernHelper|stat_data)\b/);
+    assert.ok(build.CATALOG_MODULES.includes(relPath));
+  });
+}
 
 test('title lexing strips only consecutive workshop tags before the first exact DLC tag', () => {
   const { worldbookDlcTitle } = catalog('worldbookTitleCatalog');

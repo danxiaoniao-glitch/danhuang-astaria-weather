@@ -10,8 +10,205 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.6-player-02a3ba1f';
+  const ASTARIA_BUILD_TOKEN = '2.2.6-player-827c13d4';
 
+// ---- catalog/releaseEndpointCatalog.js ----
+const DEFAULT_CDN_REPO= 'danxiaoniao-glitch/danhuang-astaria-weather';
+const DEFAULT_PUBLIC_ASSET_REPO= DEFAULT_CDN_REPO;
+const DEFAULT_FEEDBACK_REPO= DEFAULT_CDN_REPO;
+const LEGACY_OFFICIAL_REPOS= Object.freeze([
+'danxiaoniao-glitch/danhuang-astaria-weather'
+]);
+const AUTHOR_DISCORD_URL= 'https://discord.com/channels/@danhuangniaopai';
+const CDN_CFG_KEY= '__astaria_weather_cdn_cfg__';
+const JSDELIVR_HOSTS= Object.freeze(['cdn.jsdelivr.net','testingcf.jsdelivr.net']);
+const EXTENDED_JSDELIVR_HOSTS= Object.freeze(['testingcf.jsdelivr.net','fastly.jsdelivr.net','cdn.jsdelivr.net']);
+const LOADER_JSDELIVR_HOSTS= Object.freeze(['testingcf.jsdelivr.net','fastly.jsdelivr.net','gcore.jsdelivr.net','cdn.jsdelivr.net']);
+const PLAYER_BUNDLE_REL_PATH= 'dist/astaria-weather.bundle.js';
+const DEV_BUNDLE_REL_PATH= 'dist/astaria-weather.dev.bundle.js';
+const VERSION_MANIFEST_REL_PATH= 'version.json';
+const LEGACY_SCRIPT_CARD_NAMES= Object.freeze([
+'阿斯塔利亚 · 世界',
+'阿斯塔利亚 · 世界天象预报'
+]);
+const ROOT_MIRROR_RELEASE_FILES= Object.freeze([
+'阿斯塔利亚 · 世界.json',
+'astaria-weather.bundle.js',
+'version.json'
+]);
+const DIST_ONLY_RELEASE_FILES= Object.freeze([
+'阿斯塔利亚 · 世界 [开发版].json',
+'astaria-weather.dev.bundle.js',
+'阿斯塔利亚 · 世界 [云端热更加载器].json'
+]);
+const PUBLIC_ASSET_DOMAINS= Object.freeze([
+'books',
+'creatures',
+'phenomena',
+'plants',
+'weather',
+'materials'
+]);
+const RELEASE_JSDELIVR_ASSET_URL_RE= /^(https?:\/\/(?:cdn|testingcf|fastly|gcore)\.jsdelivr\.net\/gh\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([^/?#]+)(\/assets\/[^\s"'<>]+)$/i;
+const RELEASE_RAW_GH_ASSET_URL_RE= /^(https?:\/\/raw\.githubusercontent\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/([^/?#]+)(\/assets\/[^\s"'<>]+)$/i;
+function releaseResolveHostOverride(host,propName){
+const roots= [];
+if (host&&(typeof host=== 'object'|| typeof host=== 'function')) roots.push(host);
+if (typeof globalThis !== 'undefined'&& globalThis&& !roots.includes(globalThis)) roots.push(globalThis);
+for (const root of roots){
+try{
+const direct= root[propName];
+if (typeof direct=== 'string'&& direct.trim()) return direct.trim();
+} catch{}
+try{
+const topRef= root.top;
+if (topRef&& topRef !== root){
+const inherited= topRef[propName];
+if (typeof inherited=== 'string'&& inherited.trim()) return inherited.trim();
+}
+} catch{}
+}
+return '';
+}
+function readLocalCdnUrl(raw){
+const text= String(raw|| '').trim();
+if (!/^(?:http:\/\/)?(?:localhost|127\.0\.0\.1)(?=[:/?#]|$)/i.test(text)) return null;
+try{
+const url= new URL(/^http:\/\//i.test(text)? text:`http://${text}`);
+if (!['localhost','127.0.0.1'].includes(url.hostname)|| url.username|| url.password) return null;
+return url;
+} catch{
+return null;
+}
+}
+function normalizeCdnRepo(raw){
+const local= readLocalCdnUrl(raw);
+if (local) return local.href;
+const s= String(raw|| '').trim()
+.replace(/^https?:\/\/(?:github\.com|raw\.githubusercontent\.com|(?:cdn|testingcf|fastly|gcore)\.jsdelivr\.net\/gh)\//i,'')
+.replace(/^\/+|\/+$/g,'')
+.split('@')[0]
+.split(/[?#]/)[0];
+const parts= s.split('/').filter(Boolean);
+if (parts.length >= 2){
+return parts[0] + '/' + parts[1].replace(/\.git$/i,'');
+}
+return s;
+}
+function isValidGithubRepoSlug(raw){
+if (readLocalCdnUrl(raw)) return false;
+const normalized= normalizeCdnRepo(raw);
+return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(normalized);
+}
+function isLegacyOfficialRepo(repoSlug,activeOfficialRepo= DEFAULT_CDN_REPO){
+if (readLocalCdnUrl(repoSlug)) return false;
+const normalized= normalizeCdnRepo(repoSlug).toLowerCase();
+const active= normalizeCdnRepo(activeOfficialRepo|| DEFAULT_CDN_REPO).toLowerCase();
+if (!normalized|| normalized=== active) return false;
+return LEGACY_OFFICIAL_REPOS.some(slug=> slug.toLowerCase()=== normalized);
+}
+function resolveDefaultCdnRepo(host){
+const override= releaseResolveHostOverride(host,'__ASTARIA_DEFAULT_CDN_REPO__');
+if (override){
+const normalized= normalizeCdnRepo(override);
+if (readLocalCdnUrl(normalized)|| isValidGithubRepoSlug(normalized)) return normalized;
+}
+return DEFAULT_CDN_REPO;
+}
+function resolvePublicAssetRepo(host){
+const override= releaseResolveHostOverride(host,'__ASTARIA_PUBLIC_ASSET_REPO__');
+if (override){
+const normalized= normalizeCdnRepo(override);
+if (isValidGithubRepoSlug(normalized)) return normalized;
+}
+return DEFAULT_PUBLIC_ASSET_REPO;
+}
+function resolveFeedbackRepoSlug(candidateRepo,fallbackRepo= DEFAULT_FEEDBACK_REPO){
+const safeFallback= isValidGithubRepoSlug(fallbackRepo)
+? normalizeCdnRepo(fallbackRepo)
+:DEFAULT_FEEDBACK_REPO;
+if (candidateRepo&& !readLocalCdnUrl(candidateRepo)&& isValidGithubRepoSlug(candidateRepo)){
+const normalized= normalizeCdnRepo(candidateRepo);
+if (!isLegacyOfficialRepo(normalized,safeFallback)) return normalized;
+}
+return safeFallback;
+}
+function buildJsdelivrGhUrl(hostDomain,repoSlug,ref= 'main',relPath= ''){
+const domain= String(hostDomain|| JSDELIVR_HOSTS[0]).trim().replace(/^https?:\/\//i,'').replace(/\/+$/g,'');
+const repo= normalizeCdnRepo(repoSlug|| DEFAULT_CDN_REPO)|| DEFAULT_CDN_REPO;
+const cleanRef= String(ref|| 'main').trim()|| 'main';
+const cleanPath= String(relPath|| '').replace(/^\/+/,'');
+return `https://${domain}/gh/${repo}@${cleanRef}/${cleanPath}`;
+}
+function buildVersionManifestUrls(repoSlug,ref= 'main'){
+const repo= normalizeCdnRepo(repoSlug|| DEFAULT_CDN_REPO)|| DEFAULT_CDN_REPO;
+return JSDELIVR_HOSTS.map(hostDomain=> buildJsdelivrGhUrl(hostDomain,repo,ref,VERSION_MANIFEST_REL_PATH));
+}
+function buildGithubTagsApiUrl(repoSlug){
+const repo= normalizeCdnRepo(repoSlug|| DEFAULT_CDN_REPO)|| DEFAULT_CDN_REPO;
+return `https://api.github.com/repos/${repo}/tags?per_page=100`;
+}
+function buildJsdelivrPackageApiUrl(repoSlug){
+const repo= normalizeCdnRepo(repoSlug|| DEFAULT_CDN_REPO)|| DEFAULT_CDN_REPO;
+return `https://data.jsdelivr.com/v1/package/gh/${repo}`;
+}
+function buildPublicAssetUrl(relAssetPath,opts={}){
+const o= opts||{};
+const repo= isValidGithubRepoSlug(o.repo)? normalizeCdnRepo(o.repo):resolvePublicAssetRepo(o.host);
+const ref= String(o.ref|| 'main').trim()|| 'main';
+const hostDomain= String(o.hostDomain|| JSDELIVR_HOSTS[0]).trim();
+const cleanPath= String(relAssetPath|| '').replace(/^\/+/,'');
+const normalizedAssetPath= cleanPath.startsWith('assets/')? cleanPath:`assets/${cleanPath}`;
+return buildJsdelivrGhUrl(hostDomain,repo,ref,normalizedAssetPath);
+}
+function rewriteOfficialPublicAssetUrl(rawUrl,opts={}){
+const url= String(rawUrl?? '').trim();
+if (!url) return '';
+const o= opts||{};
+const targetRepo= isValidGithubRepoSlug(o.targetRepo)
+? normalizeCdnRepo(o.targetRepo)
+:resolvePublicAssetRepo(o.host);
+if (!isValidGithubRepoSlug(targetRepo)) return url;
+const jsdMatch= RELEASE_JSDELIVR_ASSET_URL_RE.exec(url);
+if (jsdMatch){
+const [,prefix,sourceRepo,sourceRef,assetTail]= jsdMatch;
+if (!LEGACY_OFFICIAL_REPOS.some(slug=> slug.toLowerCase()=== sourceRepo.toLowerCase())) return url;
+const nextRef= o.targetRef? String(o.targetRef).trim():sourceRef;
+if (sourceRepo.toLowerCase()=== targetRepo.toLowerCase()&& nextRef=== sourceRef) return url;
+return `${prefix}${targetRepo}@${nextRef}${assetTail}`;
+}
+const rawMatch= RELEASE_RAW_GH_ASSET_URL_RE.exec(url);
+if (rawMatch){
+const [,prefix,sourceRepo,sourceRef,assetTail]= rawMatch;
+if (!LEGACY_OFFICIAL_REPOS.some(slug=> slug.toLowerCase()=== sourceRepo.toLowerCase())) return url;
+const nextRef= o.targetRef? String(o.targetRef).trim():sourceRef;
+if (o.preferJsdelivr=== true){
+const hostDomain= String(o.hostDomain|| JSDELIVR_HOSTS[0]).trim();
+return `https://${hostDomain}/gh/${targetRepo}@${nextRef}${assetTail}`;
+}
+if (sourceRepo.toLowerCase()=== targetRepo.toLowerCase()&& nextRef=== sourceRef) return url;
+return `${prefix}${targetRepo}/${nextRef}${assetTail}`;
+}
+return url;
+}
+function getReleaseEndpointSnapshot(host){
+return Object.freeze({
+defaultCdnRepo:resolveDefaultCdnRepo(host),
+publicAssetRepo:resolvePublicAssetRepo(host),
+feedbackRepo:DEFAULT_FEEDBACK_REPO,
+legacyOfficialRepos:LEGACY_OFFICIAL_REPOS,
+authorDiscordUrl:AUTHOR_DISCORD_URL,
+jsdelivrHosts:JSDELIVR_HOSTS,
+extendedJsdelivrHosts:EXTENDED_JSDELIVR_HOSTS,
+loaderJsdelivrHosts:LOADER_JSDELIVR_HOSTS,
+playerBundlePath:PLAYER_BUNDLE_REL_PATH,
+devBundlePath:DEV_BUNDLE_REL_PATH,
+versionManifestPath:VERSION_MANIFEST_REL_PATH,
+rootMirrorFiles:ROOT_MIRROR_RELEASE_FILES,
+distOnlyFiles:DIST_ONLY_RELEASE_FILES,
+publicAssetDomains:PUBLIC_ASSET_DOMAINS
+});
+}
 // ---- catalog/calendarCatalog.js ----
 const CALENDAR_OPENING_HOURS={清晨:7,早晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
 const CALENDAR_OPENING_SEASONS= [['春','春季','初春'],['夏','夏季','盛夏'],['秋','秋季','金秋','深秋'],['冬','冬季','寒冬','隆冬']];
@@ -6765,10 +6962,7 @@ if (timer) clearTimeout(timer);
 async function fetchRemoteManifest(tags){
 const resolved= resolveRemoteVersionsFromTags(tags);
 const ref= resolved.latestFrontend? resolved.latestFrontend.tag:'main';
-const urls= [
-`https://cdn.jsdelivr.net/gh/${repo}@${ref}/version.json`,
-`https://testingcf.jsdelivr.net/gh/${repo}@${ref}/version.json`
-];
+const urls= buildVersionManifestUrls(repo,ref);
 for (const url of urls){
 try{
 const r= await fetchJsonWithTimeout(url);
@@ -6787,7 +6981,7 @@ return null;
 }
 let lastErr= '';
 try{
-const ghUrl= `https://api.github.com/repos/${repo}/tags?per_page=100`;
+const ghUrl= buildGithubTagsApiUrl(repo);
 const res= await fetchJsonWithTimeout(ghUrl,{headers:{Accept:'application/vnd.github+json'}});
 if (res.ok){
 const data= res.data;
@@ -6806,7 +7000,7 @@ lastErr= `GitHub HTTP ${res.status|| 'ERR'}`;
 lastErr=(e&& e.message)? e.message:'GitHub 请求失败';
 }
 try{
-const jsdUrl= `https://data.jsdelivr.com/v1/package/gh/${repo}`;
+const jsdUrl= buildJsdelivrPackageApiUrl(repo);
 const res= await fetchJsonWithTimeout(jsdUrl);
 if (res.ok){
 const data= res.data;
@@ -8398,7 +8592,7 @@ if (!/^https?:\/\/[^\s"'<>]+$/i.test(url)) return '';
 try{
 const parsed= new URL(url);
 if (!parsed.hostname|| parsed.username|| parsed.password|| /[\x00-\x1f\x7f]/.test(url)) return '';
-return url;
+return rewriteOfficialPublicAssetUrl(url);
 } catch{
 return '';
 }
@@ -21789,41 +21983,14 @@ const RELOAD_NOTICE_ID= '__aw_reload_notice__';
 const CDN_BUNDLE_TIMEOUT_MS= 15000;
 const CDN_MANIFEST_TIMEOUT_MS= 5000;
 const AUTO_RELOAD_VER_KEY= '__astaria_weather_auto_reloaded_ver__';
-const CDN_CFG_KEY= '__astaria_weather_cdn_cfg__';
-const DEFAULT_CDN_REPO= 'danxiaoniao-glitch/danhuang-astaria-weather';
-const JSDELIVR_HOSTS= ['cdn.jsdelivr.net','testingcf.jsdelivr.net'];
 const CDN_SCRIPT_REF_PATTERN= /^(\s*\/\/\s*@ref[ \t]+)([^\s*]+)/im;
-const EXTENDED_JSDELIVR_HOSTS= ['testingcf.jsdelivr.net','fastly.jsdelivr.net','cdn.jsdelivr.net'];
 function getStorageSafe(host){
 return resolveAstariaStorage(host);
 }
 function getDefaultBundleFile(){
 return (typeof ASTARIA_EDITION !== 'undefined'&& ASTARIA_EDITION=== 'dev')
-? 'dist/astaria-weather.dev.bundle.js'
-:'dist/astaria-weather.bundle.js';
-}
-function readLocalCdnUrl(raw){
-const text= String(raw|| '').trim();
-if (!/^(?:http:\/\/)?(?:localhost|127\.0\.0\.1)(?=[:/?#]|$)/i.test(text)) return null;
-try{
-const url= new URL(/^http:\/\//i.test(text)? text:`http://${text}`);
-if (!['localhost','127.0.0.1'].includes(url.hostname)|| url.username|| url.password) return null;
-return url;
-} catch{return null;}
-}
-function normalizeCdnRepo(raw){
-const local= readLocalCdnUrl(raw);
-if (local) return local.href;
-let s= String(raw|| '').trim()
-.replace(/^https?:\/\/(?:github\.com|raw\.githubusercontent\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh|fastly\.jsdelivr\.net\/gh|gcore\.jsdelivr\.net\/gh)\//i,'')
-.replace(/^\/+|\/+$/g,'')
-.split('@')[0]
-.split(/[?#]/)[0];
-const parts= s.split('/').filter(Boolean);
-if (parts.length >= 2){
-return parts[0] + '/' + parts[1].replace(/\.git$/i,'');
-}
-return s;
+? DEV_BUNDLE_REL_PATH
+:PLAYER_BUNDLE_REL_PATH;
 }
 function normalizeCdnRef(ver){
 const v= String(ver|| '').trim();
@@ -21832,9 +21999,11 @@ if (/^(main|master|latest)$/i.test(v)) return v.toLowerCase()=== 'latest'? 'main
 return parseSemVer(v)?.tag|| v;
 }
 function loadCdnConfig(host){
+const defaultRepo= resolveDefaultCdnRepo(host);
 const def={
 enabled:false,
-repo:(host&& host.__ASTARIA_DEFAULT_CDN_REPO__)? normalizeCdnRepo(host.__ASTARIA_DEFAULT_CDN_REPO__):DEFAULT_CDN_REPO,
+repo:defaultRepo,
+customRepo:false,
 targetVersion:SCRIPT_VERSION,
 filePath:getDefaultBundleFile()
 };
@@ -21845,10 +22014,12 @@ const raw= st.getItem(CDN_CFG_KEY);
 if (!raw) return def;
 const obj= JSON.parse(raw);
 if (!obj|| typeof obj !== 'object') return def;
+const savedRepo= obj.customRepo?(normalizeCdnRepo(obj.repo|| def.repo)|| def.repo):'';
+const keepCustom= Boolean(savedRepo&& savedRepo.toLowerCase() !== def.repo.toLowerCase()&& !isLegacyOfficialRepo(savedRepo,def.repo));
 return{
 enabled:Boolean(obj.enabled),
-repo:obj.customRepo?(normalizeCdnRepo(obj.repo|| def.repo)|| DEFAULT_CDN_REPO):DEFAULT_CDN_REPO,
-customRepo:Boolean(obj.customRepo),
+repo:keepCustom? savedRepo:def.repo,
+customRepo:keepCustom,
 targetVersion:String(obj.targetVersion|| def.targetVersion).trim()|| def.targetVersion,
 filePath:String(obj.filePath|| def.filePath).replace(/^\/+/,'')|| def.filePath
 };
@@ -21857,13 +22028,15 @@ return def;
 }
 }
 function saveCdnConfig(host,patch){
+const defaultRepo= resolveDefaultCdnRepo(host);
 const prev= loadCdnConfig(host);
 const next= Object.assign({},prev,patch||{});
-next.repo= normalizeCdnRepo(next.repo|| DEFAULT_CDN_REPO)|| DEFAULT_CDN_REPO;
+next.repo= normalizeCdnRepo(next.repo|| defaultRepo)|| defaultRepo;
 if (patch&& Object.prototype.hasOwnProperty.call(patch,'repo')){
-next.customRepo= next.repo !== DEFAULT_CDN_REPO;
+if (isLegacyOfficialRepo(next.repo,defaultRepo)) next.repo= defaultRepo;
+next.customRepo= next.repo.toLowerCase() !== defaultRepo.toLowerCase();
 } else{
-next.customRepo= Boolean(prev.customRepo&& next.repo !== DEFAULT_CDN_REPO);
+next.customRepo= Boolean(prev.customRepo&& next.repo.toLowerCase() !== defaultRepo.toLowerCase());
 }
 next.targetVersion= String(next.targetVersion|| SCRIPT_VERSION).trim()|| SCRIPT_VERSION;
 next.filePath= String(next.filePath|| getDefaultBundleFile()).replace(/^\/+/,'');
@@ -21886,7 +22059,7 @@ if (!repo|| !repo.includes('/')) return [];
 const ref= normalizeCdnRef(cfg&& cfg.targetVersion);
 const filePath= String((cfg&& cfg.filePath)|| getDefaultBundleFile()).replace(/^\/+/,'');
 const mutable= /^(main|master|latest)$/i.test(ref);
-return JSDELIVR_HOSTS.map(domain=> `https://${domain}/gh/${repo}@${ref}/${filePath}${mutable? `?t=${Date.now()}`:''}`);
+return JSDELIVR_HOSTS.map(domain=> `${buildJsdelivrGhUrl(domain,repo,ref,filePath)}${mutable? `?t=${Date.now()}`:''}`);
 }
 function fetchAndRunCdnBundle(host,cfg,opts={}){
 const h= host|| globalThis;
@@ -21946,7 +22119,8 @@ const urls= buildJsdelivrUrls(cfg);
 if (!urls.length) return{ok:false,reason:'invalid_repo',message:'未配置有效的 GitHub 仓库（格式：用户名/仓库名）'};
 const fetcher= o.fetcher|| h.fetch||(typeof fetch=== 'function'? fetch.bind(globalThis):null);
 if (typeof fetcher !== 'function') return{ok:false,reason:'no_fetch',message:'当前环境不支持 fetch 网络请求'};
-const repo= normalizeCdnRepo((cfg&& cfg.repo)|| DEFAULT_CDN_REPO);
+const defaultRepo= resolveDefaultCdnRepo(h);
+const repo= normalizeCdnRepo((cfg&& cfg.repo)|| defaultRepo)|| defaultRepo;
 const rawVer= String((cfg&& cfg.targetVersion)|| SCRIPT_VERSION).trim();
 const requestedRef= normalizeCdnRef(rawVer);
 const fixedVersion= parseSemVer(requestedRef);
@@ -21962,18 +22136,18 @@ const altPaths= [getDefaultBundleFile(),baseName];
 altRefs.forEach(rf=>{
 altPaths.forEach(fp=>{
 EXTENDED_JSDELIVR_HOSTS.forEach(dom=>{
-const u= `https://${dom}/gh/${repo}@${rf}/${fp}`;
+const u= buildJsdelivrGhUrl(dom,repo,rf,fp);
 if (!tryUrls.includes(u)) tryUrls.push(u);
 });
 });
 });
-const jsonCandidates= mutable? ['阿斯塔利亚 · 世界','阿斯塔利亚 · 世界天象预报'].flatMap(name=> [
+const jsonCandidates= mutable? LEGACY_SCRIPT_CARD_NAMES.flatMap(name=> [
 `${name}${edTag}.json`,`${name}.json`
 ]):[];
 jsonCandidates.forEach(fname=>{
 const encName= encodeURIComponent(fname);
 EXTENDED_JSDELIVR_HOSTS.forEach(dom=>{
-const u= `https://${dom}/gh/${repo}@main/${encName}`;
+const u= buildJsdelivrGhUrl(dom,repo,'main',encName);
 if (!tryUrls.includes(u)) tryUrls.push(u);
 });
 });
@@ -22191,7 +22365,7 @@ let cachedRepo;
 let remoteReport;
 function getVersionState(){
 const cfg= loadCdnConfig(host);
-const repo= cfg.repo|| DEFAULT_CDN_REPO;
+const repo= cfg.repo|| resolveDefaultCdnRepo(host);
 const isLoopback= Boolean(readLocalCdnUrl(repo));
 let remote= null;
 if (!isLoopback){
@@ -22207,7 +22381,7 @@ sameVersion:normalizeCdnRef(cfg.targetVersion)=== normalizeCdnRef(SCRIPT_VERSION
 updateAvailable:state.remoteOk? state.hasFrontendUpdate:null};
 }
 function checkVersionUpdates(force){
-const repo= loadCdnConfig(host).repo|| DEFAULT_CDN_REPO;
+const repo= loadCdnConfig(host).repo|| resolveDefaultCdnRepo(host);
 if (readLocalCdnUrl(repo)|| typeof fetcher !== 'function') return Promise.resolve(getVersionState());
 if (!force&& pending?.repo=== repo) return pending.promise;
 const request={repo};
@@ -22282,7 +22456,8 @@ opts.closePanels?.();
 if (typeof host.updateScriptTreesWith !== 'function') return{ok:false,reason:'update_api_missing'};
 const scan= scanHostScript(host);
 if (!scan.node) return{ok:false,reason:'script_not_found'};
-const url= cleanPersistUrl(opts.url|| `https://cdn.jsdelivr.net/gh/${normalizeCdnRepo(opts.repo|| DEFAULT_CDN_REPO)}@${normalizeCdnRef(targetRef)}/${opts.filePath|| getDefaultBundleFile()}`);
+const defaultRepo= resolveDefaultCdnRepo(host);
+const url= cleanPersistUrl(opts.url|| buildJsdelivrGhUrl(JSDELIVR_HOSTS[0],normalizeCdnRepo(opts.repo|| defaultRepo)|| defaultRepo,normalizeCdnRef(targetRef),opts.filePath|| getDefaultBundleFile()));
 let found= false;
 const replace= node=>{
 if (Array.isArray(node)) return node.map(replace);
@@ -23352,7 +23527,7 @@ if (STATE.memoBookCtrl) STATE.memoBookCtrl.closeBook();
 scriptVersion:SCRIPT_VERSION,
 getVersionState:()=> getApi().cdn.getVersionState(),
 checkVersionUpdates:force=> getApi().cdn.checkUpdates(force),
-defaultCdnRepo:DEFAULT_CDN_REPO,
+defaultCdnRepo:resolveDefaultCdnRepo(h),
 getCdnConfig:()=> loadCdnConfig(h),
 applyCdnUpdate:async (patch)=>{
 return fetchAndRunCdnBundle(h,patch,{saveConfig:true,isDestroyed:()=> !isActive(),closePanels:()=> STATE.uiCtrl?.closePanelsForMemo?.()});
@@ -24964,6 +25139,7 @@ try{await syncLatest(true);} catch{}
 }
 return checkVersionUpdates(force);
 },
+getEndpoints:()=> domainFrozenDto(getReleaseEndpointSnapshot(h)),
 getVersionInfo:()=> domainFrozenDto({scriptVersion:SCRIPT_VERSION,worldbookVersion:WORLDBOOK_VERSION,minWorldbookVersion:MIN_WORLDBOOK_VERSION}),
 evaluateVersionState:input=> domainFrozenDto(evaluateUpdateState(input)),
 compareVersions:(left,right)=> compareSemVer(left,right)}
@@ -50141,8 +50317,6 @@ return `<div style="display:flex;flex-direction:column;gap:5px;font-size:calc(11
 // ---- ui/pages/masterControlCodexPage.js ----
 function createMasterControlCodexPage(ctx){
 const c= ctx||{};
-const DEFAULT_GH_REPO= 'danxiaoniao-glitch/danhuang-astaria-weather';
-const AUTHOR_DISCORD_URL= 'https://discord.com/channels/@danhuangniaopai';
 const FEEDBACK_ENDPOINT= typeof c.feedbackEndpoint=== 'string'? c.feedbackEndpoint:'';
 const getUI=()=>(typeof c.getUI=== 'function'? c.getUI():c.UI)||{};
 const getOpts=()=>(typeof c.getOpts=== 'function'? c.getOpts():c.opts)||{};
@@ -50297,7 +50471,7 @@ const opts= getOpts();
 const host= getHost();
 const mp= shell&& shell.bodyDiv;
 if (!mp) return;
-const defaultRepo= String(opts.defaultCdnRepo|| DEFAULT_GH_REPO);
+const defaultRepo= String(opts.defaultCdnRepo|| DEFAULT_CDN_REPO);
 const versionInfo= opts.api?.cdn?.getVersionInfo?.()||{};
 const currentVersion= String(opts.scriptVersion|| versionInfo.scriptVersion|| '');
 const cdnCfg= opts.api?.cdn?.getConfig
@@ -51074,7 +51248,7 @@ const fbGh= mp.querySelector('[data-aw-fb-gh]');
 if (fbGh){
 fbGh.onclick= ev=>{
 ev.stopPropagation();
-const repoSlug=(cdnCfg&& cdnCfg.repo)|| defaultRepo;
+const repoSlug= resolveFeedbackRepoSlug(cdnCfg&& cdnCfg.repo,opts.defaultFeedbackRepo|| DEFAULT_FEEDBACK_REPO|| defaultRepo);
 const title= encodeURIComponent(`[${UI.feedbackCategory}] ${(UI.feedbackBody|| '反馈').slice(0,36)}`);
 const body= encodeURIComponent(formatFeedbackMarkdown(curVer));
 const issueUrl= `https://github.com/${repoSlug}/issues/new?title=${title}&body=${body}`;

@@ -10,6 +10,7 @@ const {
 // collapsible token disclosure, horizontal/vertical toolbar switch, custom HUD applets),
 // and view settings popover.
 
+const { DEFAULT_CDN_REPO, DEFAULT_FEEDBACK_REPO, AUTHOR_DISCORD_URL, resolveFeedbackRepoSlug } = require('../../catalog/releaseEndpointCatalog');
 const { esc, num, setClassFlag } = require('../host/domUtils');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
 const { renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency } = require('../units/masterFrequencyUnit');
@@ -31,8 +32,6 @@ const {
 
 function createMasterControlCodexPage(ctx) {
   const c = ctx || {};
-  const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
-  const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
   const FEEDBACK_ENDPOINT = typeof c.feedbackEndpoint === 'string' ? c.feedbackEndpoint : '';
 
   const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
@@ -200,7 +199,7 @@ function createMasterControlCodexPage(ctx) {
     const host = getHost();
     const mp = shell && shell.bodyDiv;
     if (!mp) return;
-    const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
+    const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_CDN_REPO);
     const versionInfo = opts.api?.cdn?.getVersionInfo?.() || {};
     const currentVersion = String(opts.scriptVersion || versionInfo.scriptVersion || '');
     const cdnCfg = opts.api?.cdn?.getConfig
@@ -1002,7 +1001,7 @@ function createMasterControlCodexPage(ctx) {
       if (fbGh) {
         fbGh.onclick = ev => {
           ev.stopPropagation();
-          const repoSlug = (cdnCfg && cdnCfg.repo) || defaultRepo;
+          const repoSlug = resolveFeedbackRepoSlug(cdnCfg && cdnCfg.repo, opts.defaultFeedbackRepo || DEFAULT_FEEDBACK_REPO || defaultRepo);
           const title = encodeURIComponent(`[${UI.feedbackCategory}] ${(UI.feedbackBody || '反馈').slice(0, 36)}`);
           const body = encodeURIComponent(formatFeedbackMarkdown(curVer));
           const issueUrl = `https://github.com/${repoSlug}/issues/new?title=${title}&body=${body}`;

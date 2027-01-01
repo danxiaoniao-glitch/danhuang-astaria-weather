@@ -14,7 +14,8 @@ const { saveBlacklist, loadBlacklist, saveMutedPool, loadMutedPool, toggleBlackl
 const { evaluatePhenology } = require('./phenology');
 const { computeRegionSubRegions, weatherProjectCurrentObservation } = require('./engine');
 const { SCRIPT_VERSION } = require('./versioning');
-const { DEFAULT_CDN_REPO, loadCdnConfig, fetchAndRunCdnBundle, saveCdnConfig } = require('./cdnUpdater');
+const { resolveDefaultCdnRepo } = require('./catalog/releaseEndpointCatalog');
+const { loadCdnConfig, fetchAndRunCdnBundle, saveCdnConfig } = require('./cdnUpdater');
 const { SUBREGION_BY_ID } = require('./regions');
 
 // Perf memoization for read-only replay paths (WeakMap keys die with their source object).
@@ -304,7 +305,7 @@ function createTurnRuntimeActions(options, { varsNow, publishApi, computeForMess
       scriptVersion: SCRIPT_VERSION,
       getVersionState: () => getApi().cdn.getVersionState(),
       checkVersionUpdates: force => getApi().cdn.checkUpdates(force),
-      defaultCdnRepo: DEFAULT_CDN_REPO,
+      defaultCdnRepo: resolveDefaultCdnRepo(h),
       getCdnConfig: () => loadCdnConfig(h),
       applyCdnUpdate: async (patch) => {
         return fetchAndRunCdnBundle(h, patch, { saveConfig: true, isDestroyed: () => !isActive(), closePanels: () => STATE.uiCtrl?.closePanelsForMemo?.() });

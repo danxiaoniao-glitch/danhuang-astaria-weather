@@ -12,6 +12,11 @@ const {
   isStandaloneBridgeBookName,
   extractBridgeSlotVarKey
 } = require('./catalog/worldbookTitleCatalog');
+const {
+  buildVersionManifestUrls,
+  buildGithubTagsApiUrl,
+  buildJsdelivrPackageApiUrl
+} = require('./catalog/releaseEndpointCatalog');
 
 const SCRIPT_VERSION = '2.2.6';
 const WORLDBOOK_VERSION = '2.2.6';
@@ -541,10 +546,7 @@ async function fetchRemoteVersionTags(opts) {
   async function fetchRemoteManifest(tags) {
     const resolved = resolveRemoteVersionsFromTags(tags);
     const ref = resolved.latestFrontend ? resolved.latestFrontend.tag : 'main';
-    const urls = [
-      `https://cdn.jsdelivr.net/gh/${repo}@${ref}/version.json`,
-      `https://testingcf.jsdelivr.net/gh/${repo}@${ref}/version.json`
-    ];
+    const urls = buildVersionManifestUrls(repo, ref);
     for (const url of urls) {
       try {
         const r = await fetchJsonWithTimeout(url);
@@ -565,7 +567,7 @@ async function fetchRemoteVersionTags(opts) {
   let lastErr = '';
   // 1. Primary: GitHub Tags API
   try {
-    const ghUrl = `https://api.github.com/repos/${repo}/tags?per_page=100`;
+    const ghUrl = buildGithubTagsApiUrl(repo);
     const res = await fetchJsonWithTimeout(ghUrl, { headers: { Accept: 'application/vnd.github+json' } });
     if (res.ok) {
       const data = res.data;
@@ -586,7 +588,7 @@ async function fetchRemoteVersionTags(opts) {
 
   // 2. Fallback: jsDelivr package version API
   try {
-    const jsdUrl = `https://data.jsdelivr.com/v1/package/gh/${repo}`;
+    const jsdUrl = buildJsdelivrPackageApiUrl(repo);
     const res = await fetchJsonWithTimeout(jsdUrl);
     if (res.ok) {
       const data = res.data;

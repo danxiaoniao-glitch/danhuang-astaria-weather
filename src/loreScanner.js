@@ -109,6 +109,7 @@ const { CREATURE_IMAGE_FIELDS, LORE_IMAGE_BLOCK_RE, loreImageBlockPattern } = re
 const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
 const { expandWorldbookPackRows, loreScannerAliases, loreScannerAliasFields } = require('./lorePack');
 const { parseWorldExpansionTitle, worldbookDlcTitle, readWorldbookRowTitle, worldbookHasManagedKey, isBridgeEntry } = require('./catalog/worldbookTitleCatalog');
+const { rewriteOfficialPublicAssetUrl } = require('./catalog/releaseEndpointCatalog');
 
 
 
@@ -156,7 +157,7 @@ function loreParseValidHttpImageUrl(rawValue) {
   try {
     const parsed = new URL(url);
     if (!parsed.hostname || parsed.username || parsed.password || /[\x00-\x1f\x7f]/.test(url)) return '';
-    return url;
+    return rewriteOfficialPublicAssetUrl(url);
   } catch {
     return '';
   }
