@@ -341,8 +341,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         : { unlocked: Boolean(creature?.unlocked?.[entry.codexId]), litKeys: creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId]) };
       const publicMaterials = entry => turnPublicMaterialNames(entry, access(entry).litKeys, catalogs[resourceId]?.materials, activeImpacts || [], creatures);
       const plantFar = resources.plantFar;
+      const plantFarReroll = turnCtx?.rerollHash ? `|${turnCtx.rerollHash}` : '';
       const plantFarHook = plantFar ? turnPlantRemoteHook(plantFar, hookCtx, snapshot,
-        `${snapshot.seed || turnCtx.seed || 'astaria'}|${turnCtx.msgId || 0}`) : null;
+        `${snapshot.seed || turnCtx.seed || 'astaria'}|${turnCtx.msgId || 0}${plantFarReroll}`) : null;
       const plantFarText = plantFar ? buildWorldAppearPrompt([{ entry: plantFar, hook: plantFarHook,
         unlocked: false, nameUnlocked: false, appearanceUnlocked: false }], hookCtx) : '';
       const location = { ...currentEnvView?.location, ...snapshot.location };
@@ -376,6 +377,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       delivery = virtual;
       // Only accepted receipts reserve a wake slot. Draw background rows last, outside the passive budget.
       let plantRumorRows = [];
+      let activePlantRumorIds = [];
       let materialRumorRows = [];
       let baseCreatureRaw = virtual.creatureTextRaw || (creature ? appendCreatureDisclosureRule(creature.promptText || '') : '');
       let questAssistantRaw = '';
@@ -416,7 +418,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           questAssistant: questAssistantActive });
         if (resourceId && resourcePolicy?.plantEnabled !== false) plantRumorRows = computeRegionalPlantRumorPool(catalogs[resourceId]?.plants, currentEnvView, {
           frequency: turnCtx.frequency, excluded, broad: broadRumor, commission: questAssistantActive, catalogs: { creatures }, policy: resourcePolicy,
-          seed: snapshot.seed || turnCtx.seed, occultEnabled: occultEnabled });
+          seed: snapshot.seed || turnCtx.seed, occultEnabled: occultEnabled, history, msgId: turnCtx.msgId });
         if (questAssistantActive && resourceId && resourcePolicy?.materialEnabled !== false) {
           for (const row of monsterRows) for (const matName of row.publicMaterials || []) materialExcluded.add(matName);
           materialRumorRows = computeRegionalMaterialCommissionPool(catalogs[resourceId]?.materials, currentEnvView, {
@@ -428,6 +430,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
         const rumorRows = [...monsterRows, ...plantRumorRows, ...materialRumorRows];
         const tail = buildRegionalRumorPrompt(rumorRows, { ...creature.rumorContext, questAssistant: questAssistantActive });
         if (tail) {
+          activePlantRumorIds = plantRumorRows.map(row => row.entryId || w3EntryRef(row.entry, 'creature', 'plant')?.entryId).filter(Boolean);
           if (questAssistantActive) {
             questAssistantRaw = tail;
           } else {
@@ -445,6 +448,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       delivery = domainFrozenDto({
         ...virtual,
         ...splitWire,
+        plantRumorIds: domainFrozenDto(activePlantRumorIds),
         questAssistantActive: Boolean(questAssistantActive && questAssistantRaw),
         questAssistantSignature: nextStagedSig,
         questAssistantLedger: { stagedSig: nextStagedSig, consumedSig: nextConsumedSig },
@@ -514,6 +518,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
       poolModes: creaturePol.modes,
       questAssistant: true
     });
+    const rumorHistory = readWeatherHistory(vars || {}).filter(row => row?.generated !== false);
     const pRows = effectivePlantOn
       ? computeRegionalPlantRumorPool(resCat?.plants, envView, {
           frequency, excluded,
@@ -522,7 +527,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens, phen
           catalogs: { creatures },
           policy: matPol,
           seed: snapshot?.seed,
-          occultEnabled
+          occultEnabled,
+          history: rumorHistory,
+          msgId
         })
       : [];
     const matRows = effectiveMatOn

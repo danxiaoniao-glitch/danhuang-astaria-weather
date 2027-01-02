@@ -746,7 +746,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
     if(prior?.generated){
       floor.generated=true;
-      for(const [domain,key] of [['creature','companion'],['creature','questAssistant'],['material','wake']]){
+      for(const [domain,key] of [['creature','companion'],['creature','questAssistant'],['material','wake'],['material','plantRumorIds']]){
         const receipt=prior.domains?.[domain]?.[key];
         if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
       }

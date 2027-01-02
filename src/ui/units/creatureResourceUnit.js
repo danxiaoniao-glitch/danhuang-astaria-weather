@@ -447,12 +447,17 @@ function creatureResourceBuildPublicSummaryHtml(entry, resourceRow, isPlant, rev
   const isEligibleHere = creatureResourceHasPresentationDto(pres) && typeof pres.activeHere === 'boolean' ? pres.activeHere : Boolean(resourceRow && resourceRow.eligibleHere !== false);
   const admBadge = creatureResourceSanitizeBadgeLabel(pres && pres.admission && pres.admission.badgeText, '按需唤醒 · 天象伴生');
   const channel = creatureResourceChannelBadge(isPlant, pres, resourceRow, entry);
+  const plantProb = isPlant ? creatureResourceProbability(resourceRow, pres) : null;
+  const zeroHint = isPlant && channel.kind === 'plant_pool' && plantProb === 0 ? creatureResourcePlantZeroHint(pres) : null;
+  const zeroHintHtml = zeroHint && zeroHint.summaryHint
+    ? `<span class="aw-note-muted" data-aw-plant-zero-hint="${zeroHint.kind}">（${esc(zeroHint.summaryHint)}）</span>`
+    : '';
   const reasonText = isPlant ? creatureResourceProbabilityReasonText(pres) : '';
   const randomOdds = isPlant && pres && pres.randomPoolEligible === true && pres.probabilityReason !== 'impact_guaranteed'
     ? ` · 野外触发 ${formatEncounterPercent(pres.wildAppearChance)} · 池内占比 ${formatEncounterPercent(pres.poolShare)}`
     : '';
   const poolLine = isPlant
-    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)} · ${esc(displayTarget)}${esc(randomOdds)}${reasonText ? ` · ${esc(reasonText)}` : ''}</div>`
+    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)}${zeroHintHtml} · ${esc(displayTarget)}${esc(randomOdds)}${reasonText ? ` · ${esc(reasonText)}` : ''}</div>`
     : (isGuaranteedHere
       ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
       : (isEligibleHere
@@ -608,6 +613,9 @@ function creatureResourceProbabilityReasonText(presentation) {
   const REASON_CN = {
     impact_guaranteed: '伴生必现',
     wild_gate_closed: '野外触发未开启',
+    collected_rumor: '已收录不重复进远景池',
+    near_active: '近距观察中',
+    rumor_only: '时段或天色未达远景门槛',
     not_in_random_pool: '不进入随机池',
     wild_random: '随机池内',
     geography: '当前地理未覆盖',
@@ -616,6 +624,8 @@ function creatureResourceProbabilityReasonText(presentation) {
     period: '昼夜时段未命中',
     sanctuary: '结界庇护暂不刷新',
     muted: '手动屏蔽',
+    source_blocked: '前置伴生未满足',
+    occult_locked: '神秘学未开启',
     codex_only: '仅图鉴收录',
     not_evaluated: '待演算',
     pool_disabled: '随机池未开启',
@@ -670,6 +680,16 @@ function creatureResourceBuildSortMeta(entry, cfg, catalogIndex) {
   };
 }
 
+function creatureResourcePlantZeroHint(presentation) {
+  const reason = String((presentation && presentation.probabilityReason) || '').trim();
+  if (['wild_gate_closed', 'collected_rumor', 'near_active', 'rumor_only'].includes(reason)
+      || (reason === 'not_in_random_pool' && presentation && presentation.activeHere === true)) {
+    return { kind: 'rumor', dirShort: '风闻不占池', summaryHint: '风闻名录不占随机池' };
+  }
+  const GATED_SHORT = { geography: '跨区', site: '跨区', season: '非当季', muted: '已屏蔽', source_blocked: '伴生未满', occult_locked: '神秘未开' };
+  return GATED_SHORT[reason] ? { kind: 'gated', dirShort: GATED_SHORT[reason], summaryHint: '' } : null;
+}
+
 function creatureResourceBuildDirectoryItem(cfg) {
   const c = cfg || {};
   const spec = creatureResourceKindSpec(c.kind || 'material');
@@ -678,7 +698,11 @@ function creatureResourceBuildDirectoryItem(cfg) {
   const resource = c.resource || null;
   const pres = c.presentation || resolveCodexEntryPresentation(c.api, spec.domain, entry, spec.cueSubkind);
   const channel = creatureResourceChannelBadge(spec.kind === 'plant', pres, resource, entry);
-  const badgeHtml = `<span class="aw-tag-pill" data-aw-admission-badge="${channel.kind}">${esc(channel.label)}</span>`;
+  const zeroHint = spec.kind === 'plant' && channel.kind === 'plant_pool' && creatureResourceProbability(resource, pres) === 0
+    ? creatureResourcePlantZeroHint(pres)
+    : null;
+  const dirLabel = zeroHint && zeroHint.dirShort ? `${channel.label} · ${zeroHint.dirShort}` : channel.label;
+  const badgeHtml = `<span class="aw-tag-pill" data-aw-admission-badge="${channel.kind}"${zeroHint ? ` data-aw-plant-zero-kind="${zeroHint.kind}"` : ''}>${esc(dirLabel)}</span>`;
   return {
     id: c.id || creatureResourceEntryId(entry),
     pickAttrName: spec.pickAttrName,

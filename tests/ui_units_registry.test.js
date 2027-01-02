@@ -5057,6 +5057,39 @@ runTest('plant probability frontend :: backend fractions use the unified 本区�
   const material = creatureResourceChannelBadge(false, { probFrac: .9, guaranteedHere: true, probabilityReason: 'impact_guaranteed', admission: { channel: 'impact_only', poolEligible: false } }, { probability: .9 }, { id: 'material:test', name: '测试材料' });
   assert.strictEqual(material.label, '按需唤醒 · 天象伴生', 'material keeps on-demand wording');
   assert.ok(!material.label.includes('%'), 'material never shows random probability');
+
+  // Fix 4: 0% probability concise hint distinguishes rumor-roster-eligible 0% vs genuine cross-region/out-of-season 0% without extra pills or mask leaks
+  const { creatureResourceRenderDetail } = require('../src/ui/units/creatureResourceUnit');
+  const maskedPlant = {
+    id: 'plant:099', name: '银叶测试草', subkind: 'plant', classification: '草本植物-林地药草', grade: '优良',
+    imageUrl: 'https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/001.webp',
+    fields: { 核心定义: '测试核心定义密文。', 外观特征: '测试外观特征密文。', 获取与生长环境: '测试生长环境密文。' }
+  };
+  for (const reason of ['wild_gate_closed', 'collected_rumor', 'near_active', 'rumor_only']) {
+    const zeroPres = { ...presentation, probFrac: 0, wildAppearChance: 0, poolShare: .15, randomPoolEligible: reason === 'wild_gate_closed', probabilityReason: reason, activeHere: true };
+    const dirRow = creatureResourceBuildDirectoryItem({ kind: 'plant', entry: maskedPlant, known: false, presentation: zeroPres });
+    assert.ok(dirRow.badgeHtml.includes('本区概率 0% · 风闻不占池') && dirRow.badgeHtml.includes('data-aw-plant-zero-kind="rumor"'), `directory shows concise rumor 0% hint for ${reason}`);
+    assert.strictEqual((dirRow.badgeHtml.match(/aw-tag-pill/g) || []).length, 1, 'directory keeps a single pill');
+    const detail = creatureResourceRenderDetail({
+      kind: 'plant', entry: maskedPlant, entryId: maskedPlant.id, known: false, browseAll: false,
+      presentation: zeroPres, UI: { codexTheme: 'journal' },
+      api: { codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], imageUnmasked: { 'plant:099': false }, sectionFloors: {} }) } }
+    });
+    assert.ok(detail.html.includes('data-aw-plant-zero-hint="rumor"') && detail.html.includes('（风闻名录不占随机池）'), `detail shows concise rumor 0% hint for ${reason}`);
+    assert.ok(detail.html.includes('aw-codex-img--silhouette') && !detail.html.includes('测试外观特征密文') && !detail.html.includes('银叶测试草'), 'unrevealed 0% plant preserves pure black silhouette and anti-spoiler masks');
+  }
+  for (const [reason, shortLabel] of [['geography', '跨区'], ['season', '非当季'], ['muted', '已屏蔽']]) {
+    const gatedPres = { ...presentation, probFrac: 0, wildAppearChance: .34, poolShare: 0, randomPoolEligible: false, probabilityReason: reason, activeHere: false };
+    const dirRow = creatureResourceBuildDirectoryItem({ kind: 'plant', entry: maskedPlant, known: false, presentation: gatedPres });
+    assert.ok(dirRow.badgeHtml.includes(`本区概率 0% · ${shortLabel}`) && dirRow.badgeHtml.includes('data-aw-plant-zero-kind="gated"'), `directory distinguishes genuine ${reason} 0%`);
+    assert.ok(!dirRow.badgeHtml.includes('风闻'), `genuine ${reason} 0% never claims rumor eligibility in directory`);
+    const detail = creatureResourceRenderDetail({
+      kind: 'plant', entry: maskedPlant, entryId: maskedPlant.id, known: false, browseAll: false,
+      presentation: gatedPres, UI: { codexTheme: 'journal' },
+      api: { codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], imageUnmasked: { 'plant:099': false }, sectionFloors: {} }) } }
+    });
+    assert.ok(!detail.html.includes('风闻名录不占随机池'), `genuine ${reason} 0% never misleads as rumor-eligible in detail`);
+  }
 });
 
 runTest('creature rarity sources', 'numeric weights and inferred tiers never become authored frequency', () => {

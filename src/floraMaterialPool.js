@@ -10,7 +10,7 @@ const { hostIsUserMessage, hostIsCompletedChatMessage, hostIsCompletedAssistant 
 const { GEO_BIOME_LABELS, biomeLexResolve, GEO_COMMISSION_RANGES } = require('./catalog/geoCatalog');
 const { FLORA_MATERIAL_TERRAIN_ALIASES, FLORA_MATERIAL_TERRAIN_CANONICAL, averageGradeWeight, ECOLOGY_FREQUENCY_BASE, inferRarityLabelFromWeight, normalizeCreatureRarity, PLANT_WILD_SIGHTING_SLICES } = require('./catalog/creatureEcologyCatalog');
 const { createW3ResourcePersistence } = require('./domainPersistence');
-const { rand01, pickPoolRow, poolModeMultiplier, drawWithoutReplacement } = require('./poolKernel');
+const { rand01, pickPoolRow, poolModeMultiplier, drawWithoutReplacement, scanPriorWindow } = require('./poolKernel');
 const { w3CompileRules, compileXsmNaturalYaml, mergeThreeLayerRules, xsmFailClosedAdmission } = require('./xsmYamlCompiler');
 const { readAstariaRuleBlock } = require('./weatherRuleEngine');
 const { getEffectiveGeo } = require('./effectiveGeo');
@@ -381,10 +381,37 @@ function computeRegionalPlantRumorPool(entries = [], snapshot = {}, options = {}
     const multiplier = Number(options.weightMultiplier?.[id] ?? options.weightMultiplier ?? 1);
     const weight = Number(rarity.baseWeight) * (Number.isFinite(multiplier) ? multiplier : 1)
       * poolModeMultiplier(policy.modes?.[id] || policy.modes?.[name]);
-    if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, weight, kind: 'plant', locationTag: outskirtsTag || '本地' });
+    if (weight > 0 && !rows.some(row => row.entry.name === name)) rows.push({ entry, entryId: id, weight, kind: 'plant', locationTag: outskirtsTag || '本地' });
   }
-  return floraMaterialRegionalDraw(rows, drawLimit, seed, options.adjustWeight)
+  return floraMaterialDrawPlantRumorWithRecentDedup(rows, drawLimit, seed, options)
     .map(row => ({ ...row, appearance: ecologyPublicFeature(row.entry, { compact: commission }) }));
+}
+
+function floraMaterialDrawPlantRumorWithRecentDedup(rows, limit, seed, options = {}) {
+  if (!rows.length || limit <= 0) return [];
+  const windowFloors = Number.isInteger(options.recentWindowFloors) ? Math.max(0, options.recentWindowFloors) : 3;
+  const recentSets = windowFloors > 0 && Array.isArray(options.history)
+    ? scanPriorWindow(options.history, options.msgId, windowFloors)
+        .map(floor => floor?.domains?.material?.plantRumorIds)
+        .filter(ids => Array.isArray(ids) && ids.length > 0)
+    : [];
+  if (!recentSets.length) return floraMaterialRegionalDraw(rows, limit, seed, options.adjustWeight);
+  const picked = [];
+  const pickedIds = new Set();
+  for (let span = recentSets.length; span >= 0 && picked.length < limit; span--) {
+    const recentBlocked = new Set(recentSets.slice(0, span).flat().map(String));
+    const available = rows.filter(row => !pickedIds.has(row.entryId)
+      && !recentBlocked.has(row.entryId) && !recentBlocked.has(row.entry.name));
+    const need = limit - picked.length;
+    if (!available.length || (!picked.length && span > 0 && available.length < need && limit === 1)) continue;
+    const drawSeed = !picked.length ? seed : `${seed}|fallback|${span}`;
+    const drawn = floraMaterialRegionalDraw(available.map(row => ({ ...row })), Math.min(need, available.length), drawSeed, options.adjustWeight);
+    for (const hit of drawn) {
+      picked.push(hit);
+      pickedIds.add(hit.entryId);
+    }
+  }
+  return picked;
 }
 
 function floraMaterialRegionalDraw(rows, limit, seed, adjustWeight) {
@@ -728,7 +755,8 @@ function createMaterialDomain() {
       }
       const plantNear = plantOn ? (catalog?.plants || []).filter(entry => !entry.disabled && nearIds.has(floraMaterialEntryId(entry, 'plant'))) : [];
       const farRows = plantOn ? resources.plants.filter(row => row.randomPoolEligible) : [];
-      const rollKey = `${envView.seed || turnCtx?.seed || 'astaria-default'}|${impactSiteKey(envView.location)}|${resources.slot}|${turnCtx?.msgId}|plant-far`;
+      const rerollSalt = turnCtx?.rerollHash !== undefined ? turnCtx.rerollHash : turnCtx?.messageHash;
+      const rollKey = `${envView.seed || turnCtx?.seed || 'astaria-default'}|${impactSiteKey(envView.location)}|${resources.slot}|${turnCtx?.msgId}${rerollSalt ? `|${rerollSalt}` : ''}|plant-far`;
       const { wildAppearChance, totalWeight } = resources.plantPoolSummary;
       const plantFar = plantOn && rand01(rollKey) < wildAppearChance
         ? pickPoolRow(farRows, rand01(`${rollKey}|pick`), totalWeight)?.entry : null;
@@ -758,7 +786,7 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
   const materialOn = policy.materialEnabled !== false;
   if (policy.enabled === false || policy.resourcesEnabled === false || (!plantOn && !materialOn)) return empty('disabled');
   if (!site.regionId) return empty('location-missing');
-  const rows = [], withheld = new Set([...nearIds, ...seenIds]);
+  const rows = [], nearSet = new Set(nearIds), seenSet = new Set(seenIds), withheld = new Set([...nearSet, ...seenSet]);
   const admission = { catalogs, site: rawSite, policy, localNames,
     mutedSet: floraMaterialPolicySet(policy, 'muted', 'mutedIds', 'excluded', 'excludedIds') };
   const ambient = ambientFloraProjection(plantOn && catalogs.ambientPlants, rawSite, {
@@ -825,9 +853,23 @@ function buildRegionalResources({ catalogs = {}, site: rawSite = {}, totalSlots 
         distantHook: [entry.distantHook, floraMaterialField(entry, '远景钩子')].map(floraMaterialDisplayText).find(Boolean) || '',
         weight, siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
         ...rarity,
-        ...(plant ? { randomPoolEligible, kinAffinity, wildAppearChance, poolShare: 0, probability: 0,
-          probabilityReason: guaranteedEffective ? 'impact_guaranteed' : !randomPoolEligible ? 'not_in_random_pool'
-            : wildAppearChance > 0 ? 'wild_random' : 'wild_gate_closed' } : {}),
+        ...(plant ? (() => {
+          const regionalGeoOk = Boolean(gate.geography?.regionOk && gate.geography?.subOk && gate.geography?.placeOk && gate.geography?.scopeOk);
+          const seasonMonthOk = Boolean(gate.month?.valid !== false && gate.month?.ok !== false);
+          const rumorGateOk = channel !== 'codex_only' && channel !== 'ambient_base'
+            && !muted && policyMultiplier > 0 && !sourceBlocked && !exclusiveBlocked && occultAllowed
+            && regionalGeoOk && seasonMonthOk && base > 0;
+          const probabilityReason = guaranteedEffective ? 'impact_guaranteed'
+            : randomPoolEligible ? (wildAppearChance > 0 ? 'wild_random' : 'wild_gate_closed')
+            : (muted || policyMultiplier <= 0) ? 'muted'
+            : (!occultAllowed || exclusiveBlocked) ? 'occult_locked'
+            : sourceBlocked ? 'source_blocked'
+            : !regionalGeoOk ? 'geography'
+            : !seasonMonthOk ? 'season'
+            : rumorGateOk ? (nearSet.has(id) ? 'near_active' : seenSet.has(id) ? 'collected_rumor' : 'rumor_only')
+            : 'not_in_random_pool';
+          return { randomPoolEligible, kinAffinity, wildAppearChance, poolShare: 0, probability: 0, probabilityReason };
+        })() : {}),
         guaranteed, guaranteedEffective, localGatePassed, active: weight > 0,
         nextEligibleSlot: null, gates: { ...gate, source: !sourceBlocked, muted: !muted, exclusive: !exclusiveBlocked },
         reason: !gate.ok ? 'hard-gate' : sourceBlocked ? 'source-creature-unsatisfied' : muted ? 'muted' : exclusiveBlocked ? 'exclusive-locked' : weight > 0 ? null : 'zero-weight' });

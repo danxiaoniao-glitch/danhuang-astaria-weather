@@ -168,3 +168,100 @@ test('near encounters preserve only broad regional rosters and defer player prio
   assert.equal(vars.astaria_creature_inject.text.includes(marker), true, 'broad commission cue retains regional rumor roster even on near turn');
   assertYieldAndWire(vars.astaria_creature_inject.text);
 });
+
+test('regional plant rumor roster deduplicates recent floors within the 2-day window, recovers on rollback, and falls back deterministically', async () => {
+  const { buildRegionalRumorPrompt } = require('../src/creaturePool');
+  // 1. Boundary constraint appears once per roster block and adds +10..20 tokens without per-row bloat
+  const sampleRows = plants.slice(0, 3).map(entry => ({ entry, kind: 'plant', locationTag: '本地', appearance: ecologyPublicFeature(entry) }));
+  const promptWithRule = buildRegionalRumorPrompt(sampleRows, { location: '索伦蒂斯王城', weather: '晴朗', period: '正午' });
+  assert.equal((promptWithRule.match(/非剧情焦点无需每轮点名复读/g) || []).length, 1, 'boundary non-focus constraint is emitted once per roster block');
+  const promptWithoutClause = promptWithRule.replace('；非剧情焦点无需每轮点名复读', '');
+  const tokenDelta = estimateTextTokens(promptWithRule) - estimateTextTokens(promptWithoutClause);
+  assert.ok(tokenDelta >= 10 && tokenDelta <= 22, `expected concise boundary delta ~10..22 tokens, got ${tokenDelta}`);
+
+  // 2. Multi-turn runtime within the exact same 2-day rotation window: recent 3 generated floors exclude prior plants & recover on delete/rollback
+  const { runtime, vars, messages, api } = await ecologyWire({ location: '索伦蒂斯王城', message: '沿着街市散步。', time: '489年5月5日 12:00' });
+  const pickAtLatest = () => api.domains.getEvaluatedState('material').plantRumorRows.map(r => r.entry.id);
+  const f1Ids = pickAtLatest();
+  assert.equal(f1Ids.length, 1);
+  assert.deepEqual(vars.astaria_weather_history.at(-1).domains.material.plantRumorIds, f1Ids, 'floor 1 commits plantRumorIds receipt');
+
+  // Turn 2 (user floor 2 -> assistant floor 3, same day/two-day window)
+  messages.push({ role: 'user', message: '继续在城内漫步。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  const preSendF3Ids = pickAtLatest();
+  assert.notDeepEqual(preSendF3Ids, f1Ids, 'pre-send before floor 3 already excludes floor 1 plant');
+  messages.push({ role: 'assistant', message: '街角安静如常。' });
+  await runtime.syncLatest(false);
+  const f3Ids = pickAtLatest();
+  assert.deepEqual(f3Ids, preSendF3Ids, 'post-receive on floor 3 matches pre-send plant draw');
+  assert.notDeepEqual(f3Ids, f1Ids);
+
+  // Turn 3 (user floor 4 -> assistant floor 5, same two-day window)
+  messages.push({ role: 'user', message: '路过钟楼广场。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  messages.push({ role: 'assistant', message: '钟声悠远。' });
+  await runtime.syncLatest(false);
+  const f5Ids = pickAtLatest();
+  assert.ok(!f5Ids.includes(f1Ids[0]) && !f5Ids.includes(f3Ids[0]), 'floor 5 excludes both floor 1 and floor 3 plants');
+
+  // Turn 4 (user floor 6 -> assistant floor 7, same two-day window)
+  messages.push({ role: 'user', message: '走到喷泉旁歇脚。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  messages.push({ role: 'assistant', message: '水声潺潺。' });
+  await runtime.syncLatest(false);
+  const f7Ids = pickAtLatest();
+  assert.equal(new Set([f1Ids[0], f3Ids[0], f5Ids[0], f7Ids[0]]).size, 4, 'four consecutive turns in same 2-day window yield 4 distinct plants');
+
+  // Rollback / delete floors > 3 (delete floor 4..7), then replay floor 4 -> floor 5: must deterministically recover f5Ids!
+  messages.splice(4);
+  await runtime.syncLatest(false);
+  assert.ok(vars.astaria_weather_history.every(row => Number(row.msgId) <= 3), 'history rolled back cleanly to floor <= 3');
+  messages.push({ role: 'user', message: '路过钟楼广场。' });
+  await runtime.syncLatest(false, { skipCodex: true });
+  messages.push({ role: 'assistant', message: '钟声悠远。' });
+  await runtime.syncLatest(false);
+  assert.deepEqual(pickAtLatest(), f5Ids, 'rollback to cutoff=3 deterministically restores floor 5 plant rumor draw');
+
+  // 3. Small-pool deterministic fallback: 2-plant pool alternates without empty jump; 1-plant pool stays deterministic without empty jump
+  const site = { location: { regionId: 'solentis', subRegionId: 'solentis_throne', raw: '索伦蒂斯王城' }, time: { month: 5, totalDays: 4 } };
+  const localEligible = plants.filter(entry => computeRegionalPlantRumorPool([entry], site, { seed: 'small-pool' }).length === 1);
+  assert.ok(localEligible.length >= 2);
+  const pair = localEligible.slice(0, 2);
+  const h1 = [];
+  const d1 = computeRegionalPlantRumorPool(pair, site, { seed: 'small-pool', history: h1, msgId: 1 })[0].entry.id;
+  h1.push({ msgId: 1, generated: true, snapshot: {}, domains: { material: { plantRumorIds: [d1] } } });
+  const d2 = computeRegionalPlantRumorPool(pair, site, { seed: 'small-pool', history: h1, msgId: 3 })[0].entry.id;
+  assert.notEqual(d2, d1, '2-plant pool switches to the other plant on next turn');
+  h1.push({ msgId: 3, generated: true, snapshot: {}, domains: { material: { plantRumorIds: [d2] } } });
+  const d3 = computeRegionalPlantRumorPool(pair, site, { seed: 'small-pool', history: h1, msgId: 5 })[0].entry.id;
+  assert.equal(d3, d1, '2-plant pool relaxes older floor first and alternates cleanly instead of returning empty');
+  const solo = [localEligible[0]];
+  const soloDraw = computeRegionalPlantRumorPool(solo, site, {
+    seed: 'small-pool',
+    history: [{ msgId: 1, generated: true, snapshot: {}, domains: { material: { plantRumorIds: [solo[0].id] } } }],
+    msgId: 3
+  });
+  assert.equal(soloDraw.length, 1, '1-plant pool falls back deterministically instead of empty-jumping');
+  assert.equal(soloDraw[0].entry.id, solo[0].id);
+});
+
+test('plantFar rollKey incorporates reroll hash across swipes while keeping initial turn deterministic', async () => {
+  const { runtime, messages, api } = await ecologyWire({ location: '世界树地区', seed: 'v51-3', message: '在林间远眺。' });
+  const initialPick = api.domains.getEvaluatedState('material').plantFar?.id || null;
+  assert.ok(initialPick, 'initial non-reroll floor draws deterministic plantFar');
+
+  const swipeOutcomes = new Set([initialPick]);
+  for (let swipeId = 1; swipeId <= 10; swipeId++) {
+    messages[1] = { role: 'assistant', swipe_id: swipeId, message: `第${swipeId}次重骰风吹树梢。` };
+    await runtime.syncLatest(false);
+    const cur = api.domains.getEvaluatedState('material').plantFar?.id || null;
+    swipeOutcomes.add(cur);
+    // Pre-send & post-receive on the same swipe_id must agree on the exact same plantFar draw
+    const beforeProseChange = cur;
+    messages[1] = { role: 'assistant', swipe_id: swipeId, message: `第${swipeId}次重骰流式完成后的完整正文。` };
+    await runtime.syncLatest(false);
+    assert.equal(api.domains.getEvaluatedState('material').plantFar?.id || null, beforeProseChange, 'same swipe_id keeps stable plantFar across streaming/completion');
+  }
+  assert.ok(swipeOutcomes.size >= 3, 'swiping across swipe_id 1..10 genuinely rerolls plantFar instead of locking one outcome');
+});

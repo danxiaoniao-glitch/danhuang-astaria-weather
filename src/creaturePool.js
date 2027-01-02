@@ -855,7 +855,7 @@ function buildRegionalRumorPrompt(rows = [], { regionId = '', subRegionId = '', 
   });
   return [
     `【区域生态名录·客观背景】（${[place, context].filter(Boolean).join('｜')}）`,
-    '边界：仅供告示/酒桌/委托点缀；对仅见本名录未在场项，勿编未知、勿凭名录出<world_appear>/<books_info>。',
+    '边界：仅供告示/酒桌/委托点缀；对仅见本名录未在场项，勿编未知、勿凭名录出<world_appear>/<books_info>；非剧情焦点无需每轮点名复读。',
     ...(questAssistant ? ['委托对齐：本轮若刷新任务情报板或野外机遇，生态物种与物产优先取材本名录，勿凭空自造同名生态位词条。'] : []),
     ...lines
   ].join('\n');

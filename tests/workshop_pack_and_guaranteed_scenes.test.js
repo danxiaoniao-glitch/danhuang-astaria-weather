@@ -544,7 +544,7 @@ test('quest-assistant compatibility bridge delivers authentic local monsters, pl
   assert.ok(rosterLines.some(line => !/｜Tier |｜材料·/.test(line)), 'includes authentic local seasonal plants');
   assert.ok(rosterLines.some(line => /｜材料·/.test(line)), 'includes authentic commission-suitable local materials');
   const qaOnlySlice = creatureWire.slice(creatureWire.indexOf('【区域生态名录·客观背景】')).replace(/\n(?:\[图鉴渐进披露规则\]|<\/creature_ecology>)[\s\S]*$/, '');
-  assert.ok(estimateTextTokens(qaOnlySlice) <= 460, `expected slimmed quest-assistant roster <= 460 tokens, got ${estimateTextTokens(qaOnlySlice)}`);
+  assert.ok(estimateTextTokens(qaOnlySlice) <= 480, `expected slimmed quest-assistant roster <= 480 tokens, got ${estimateTextTokens(qaOnlySlice)}`);
 
   // 4. Conditional Token disclosure row: hidden when 任务助手 is NOT mounted, visible when 任务助手 IS mounted
   const { createTokenStatsHelper } = require('../src/ui/units/tokenStatsUnit');

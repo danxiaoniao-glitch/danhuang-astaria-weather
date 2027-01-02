@@ -1206,7 +1206,12 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
         .slice(0, wakeConfig?.greenLightScanFloors ?? 4);
     }
     const cues = prepareNextTurnCuesPatchRuntime({ generation: `${msgId}:${stamp?.hash ?? ''}` });
-    const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect,
+    const swipeNum = Number(message?.swipe_id);
+    const isSameFloorReroll = firstInvalidFloor != null && Number.isSafeInteger(msgId) && firstInvalidFloor <= msgId;
+    const rerollHash = Number.isFinite(swipeNum) && swipeNum > 0
+      ? String(hashStr(`swipe:${swipeNum}`))
+      : (isSameFloorReroll && stamp?.hash != null ? String(stamp.hash) : '');
+    const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, rerollHash, allowCollect: collect,
       allowInventoryCollect, exactCatalogNames, seed: snap.seed, auditInjection,
       isUserTurn, isCompletedAssistant: completedAssistant,
       pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: occultEnabled(),
@@ -1283,6 +1288,10 @@ function createTurnRuntimeOperations(options, createAstariaApi) {
             guaranteedKeys:computed.receipts.filter(row=>row.kind==='guaranteed').map(row=>row.key)
           };
           if (evaluated.journals.material?.policy.enabled) floor.domains.material = {...floor.domains.material,wake:floor.wake};
+          const plantRumorIds = evaluated.delivery?.plantRumorIds;
+          if (plantRumorIds?.length && computed.patch.astaria_creature_inject?.text?.includes('【区域生态名录·客观背景】')) {
+            floor.domains.material = { ...floor.domains.material, plantRumorIds: [...plantRumorIds] };
+          }
         }
         if (commitDelivery) cueDeliveryIds = computed.receipts.filter(row => row.kind === 'cue').map(row => row.deliveryId).filter(Boolean);
         const matPolicyNow = policyFor('material');

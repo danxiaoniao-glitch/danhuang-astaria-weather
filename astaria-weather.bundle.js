@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.6-player-3949e468';
+  const ASTARIA_BUILD_TOKEN = '2.2.6-player-fb1810c5';
 
 // ---- catalog/releaseEndpointCatalog.js ----
 const DEFAULT_CDN_REPO= 'danxiaoniao-glitch/danhuang-astaria-weather';
@@ -15566,7 +15566,7 @@ if (promptRes.phenomenonFull) floor.phenomenonFull= promptRes.phenomenonFull;
 if (creature?.revealedId) floor.creatureRevealed= creature.revealedId;
 if(prior?.generated){
 floor.generated=true;
-for(const [domain,key] of [['creature','companion'],['creature','questAssistant'],['material','wake']]){
+for(const [domain,key] of [['creature','companion'],['creature','questAssistant'],['material','wake'],['material','plantRumorIds']]){
 const receipt=prior.domains?.[domain]?.[key];
 if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
 }
@@ -16802,7 +16802,7 @@ return `- ${row.locationTag|| '本地'}｜${entry.name}｜${tier}｜${feature}${
 });
 return [
 `【区域生态名录·客观背景】（${[place,context].filter(Boolean).join('｜')}）`,
-'边界：仅供告示/酒桌/委托点缀；对仅见本名录未在场项，勿编未知、勿凭名录出<world_appear>/<books_info>。',
+'边界：仅供告示/酒桌/委托点缀；对仅见本名录未在场项，勿编未知、勿凭名录出<world_appear>/<books_info>；非剧情焦点无需每轮点名复读。',
 ...(questAssistant? ['委托对齐：本轮若刷新任务情报板或野外机遇，生态物种与物产优先取材本名录，勿凭空自造同名生态位词条。']:[]),
 ...lines
 ].join('\n');
@@ -17802,10 +17802,36 @@ const rarity= floraMaterialPlantRarity(entry);
 const multiplier= Number(options.weightMultiplier?.[id]?? options.weightMultiplier?? 1);
 const weight= Number(rarity.baseWeight) *(Number.isFinite(multiplier)? multiplier:1)
 * poolModeMultiplier(policy.modes?.[id]|| policy.modes?.[name]);
-if (weight > 0&& !rows.some(row=> row.entry.name=== name)) rows.push({entry,weight,kind:'plant',locationTag:outskirtsTag|| '本地'});
+if (weight > 0&& !rows.some(row=> row.entry.name=== name)) rows.push({entry,entryId:id,weight,kind:'plant',locationTag:outskirtsTag|| '本地'});
 }
-return floraMaterialRegionalDraw(rows,drawLimit,seed,options.adjustWeight)
+return floraMaterialDrawPlantRumorWithRecentDedup(rows,drawLimit,seed,options)
 .map(row=>({...row,appearance:ecologyPublicFeature(row.entry,{compact:commission})}));
+}
+function floraMaterialDrawPlantRumorWithRecentDedup(rows,limit,seed,options={}){
+if (!rows.length|| limit <= 0) return [];
+const windowFloors= Number.isInteger(options.recentWindowFloors)? Math.max(0,options.recentWindowFloors):3;
+const recentSets= windowFloors > 0&& Array.isArray(options.history)
+? scanPriorWindow(options.history,options.msgId,windowFloors)
+.map(floor=> floor?.domains?.material?.plantRumorIds)
+.filter(ids=> Array.isArray(ids)&& ids.length > 0)
+:[];
+if (!recentSets.length) return floraMaterialRegionalDraw(rows,limit,seed,options.adjustWeight);
+const picked= [];
+const pickedIds= new Set();
+for (let span= recentSets.length;span >= 0&& picked.length < limit;span--){
+const recentBlocked= new Set(recentSets.slice(0,span).flat().map(String));
+const available= rows.filter(row=> !pickedIds.has(row.entryId)
+&& !recentBlocked.has(row.entryId)&& !recentBlocked.has(row.entry.name));
+const need= limit - picked.length;
+if (!available.length||(!picked.length&& span > 0&& available.length < need&& limit=== 1)) continue;
+const drawSeed= !picked.length? seed:`${seed}|fallback|${span}`;
+const drawn= floraMaterialRegionalDraw(available.map(row=>({...row})),Math.min(need,available.length),drawSeed,options.adjustWeight);
+for (const hit of drawn){
+picked.push(hit);
+pickedIds.add(hit.entryId);
+}
+}
+return picked;
 }
 function floraMaterialRegionalDraw(rows,limit,seed,adjustWeight){
 if (adjustWeight) for (const row of rows) row.weight= adjustWeight(row);
@@ -18135,7 +18161,8 @@ sectionFloors[entryId]={...sectionFloors[entryId],[key]:sectionFloors[entryId]?.
 }
 const plantNear= plantOn?(catalog?.plants|| []).filter(entry=> !entry.disabled&& nearIds.has(floraMaterialEntryId(entry,'plant'))):[];
 const farRows= plantOn? resources.plants.filter(row=> row.randomPoolEligible):[];
-const rollKey= `${envView.seed|| turnCtx?.seed|| 'astaria-default'}|${impactSiteKey(envView.location)}|${resources.slot}|${turnCtx?.msgId}|plant-far`;
+const rerollSalt= turnCtx?.rerollHash !== undefined? turnCtx.rerollHash:turnCtx?.messageHash;
+const rollKey= `${envView.seed|| turnCtx?.seed|| 'astaria-default'}|${impactSiteKey(envView.location)}|${resources.slot}|${turnCtx?.msgId}${rerollSalt? `|${rerollSalt}`:''}|plant-far`;
 const{wildAppearChance,totalWeight}= resources.plantPoolSummary;
 const plantFar= plantOn&& rand01(rollKey) < wildAppearChance
 ? pickPoolRow(farRows,rand01(`${rollKey}|pick`),totalWeight)?.entry:null;
@@ -18164,7 +18191,7 @@ const plantOn= policy.plantEnabled !== false;
 const materialOn= policy.materialEnabled !== false;
 if (policy.enabled=== false|| policy.resourcesEnabled=== false||(!plantOn&& !materialOn)) return empty('disabled');
 if (!site.regionId) return empty('location-missing');
-const rows= [],withheld= new Set([...nearIds,...seenIds]);
+const rows= [],nearSet= new Set(nearIds),seenSet= new Set(seenIds),withheld= new Set([...nearSet,...seenSet]);
 const admission={catalogs,site:rawSite,policy,localNames,
 mutedSet:floraMaterialPolicySet(policy,'muted','mutedIds','excluded','excludedIds')};
 const ambient= ambientFloraProjection(plantOn&& catalogs.ambientPlants,rawSite,{
@@ -18228,9 +18255,23 @@ baseWeight:base,policyMultiplier,terrainAffinity,multiplier:impact.multiplier,ti
 distantHook:[entry.distantHook,floraMaterialField(entry,'远景钩子')].map(floraMaterialDisplayText).find(Boolean)|| '',
 weight,siteMatched:gate.geography.scopeOk,seasonMatched:gate.month.ok&&gate.period.ok,eligibleHere:localGatePassed,
 ...rarity,
-...(plant?{randomPoolEligible,kinAffinity,wildAppearChance,poolShare:0,probability:0,
-probabilityReason:guaranteedEffective? 'impact_guaranteed':!randomPoolEligible? 'not_in_random_pool'
-:wildAppearChance > 0? 'wild_random':'wild_gate_closed'}:{}),
+...(plant?(()=>{
+const regionalGeoOk= Boolean(gate.geography?.regionOk&& gate.geography?.subOk&& gate.geography?.placeOk&& gate.geography?.scopeOk);
+const seasonMonthOk= Boolean(gate.month?.valid !== false&& gate.month?.ok !== false);
+const rumorGateOk= channel !== 'codex_only'&& channel !== 'ambient_base'
+&& !muted&& policyMultiplier > 0&& !sourceBlocked&& !exclusiveBlocked&& occultAllowed
+&& regionalGeoOk&& seasonMonthOk&& base > 0;
+const probabilityReason= guaranteedEffective? 'impact_guaranteed'
+:randomPoolEligible?(wildAppearChance > 0? 'wild_random':'wild_gate_closed')
+:(muted|| policyMultiplier <= 0)? 'muted'
+:(!occultAllowed|| exclusiveBlocked)? 'occult_locked'
+:sourceBlocked? 'source_blocked'
+:!regionalGeoOk? 'geography'
+:!seasonMonthOk? 'season'
+:rumorGateOk?(nearSet.has(id)? 'near_active':seenSet.has(id)? 'collected_rumor':'rumor_only')
+:'not_in_random_pool';
+return{randomPoolEligible,kinAffinity,wildAppearChance,poolShare:0,probability:0,probabilityReason};
+})():{}),
 guaranteed,guaranteedEffective,localGatePassed,active:weight > 0,
 nextEligibleSlot:null,gates:{...gate,source:!sourceBlocked,muted:!muted,exclusive:!exclusiveBlocked},
 reason:!gate.ok? 'hard-gate':sourceBlocked? 'source-creature-unsatisfied':muted? 'muted':exclusiveBlocked? 'exclusive-locked':weight > 0? null:'zero-weight'});
@@ -26078,7 +26119,12 @@ if (text) wakeMessages= [{floor:msgId,role:'user',text:Array.from(text).slice(0,
 .slice(0,wakeConfig?.greenLightScanFloors?? 4);
 }
 const cues= prepareNextTurnCuesPatchRuntime({generation:`${msgId}:${stamp?.hash?? ''}`});
-const turnCtx= domainFrozenDto({msgId,messageHash:stamp?.hash,allowCollect:collect,
+const swipeNum= Number(message?.swipe_id);
+const isSameFloorReroll= firstInvalidFloor != null&& Number.isSafeInteger(msgId)&& firstInvalidFloor <= msgId;
+const rerollHash= Number.isFinite(swipeNum)&& swipeNum > 0
+? String(hashStr(`swipe:${swipeNum}`))
+:(isSameFloorReroll&& stamp?.hash != null? String(stamp.hash):'');
+const turnCtx= domainFrozenDto({msgId,messageHash:stamp?.hash,rerollHash,allowCollect:collect,
 allowInventoryCollect,exactCatalogNames,seed:snap.seed,auditInjection,
 isUserTurn,isCompletedAssistant:completedAssistant,
 pureChassisMode:loadPureChassisMode(h),occultSystemEnabled:occultEnabled(),
@@ -26155,6 +26201,10 @@ passiveKeys:computed.receipts.filter(row=>row.kind==='passive').map(row=>row.key
 guaranteedKeys:computed.receipts.filter(row=>row.kind==='guaranteed').map(row=>row.key)
 };
 if (evaluated.journals.material?.policy.enabled) floor.domains.material={...floor.domains.material,wake:floor.wake};
+const plantRumorIds= evaluated.delivery?.plantRumorIds;
+if (plantRumorIds?.length&& computed.patch.astaria_creature_inject?.text?.includes('【区域生态名录·客观背景】')){
+floor.domains.material={...floor.domains.material,plantRumorIds:[...plantRumorIds]};
+}
 }
 if (commitDelivery) cueDeliveryIds= computed.receipts.filter(row=> row.kind=== 'cue').map(row=> row.deliveryId).filter(Boolean);
 const matPolicyNow= policyFor('material');
@@ -26658,8 +26708,9 @@ litKeys:Object.keys(resources.sectionFloors?.[ref.entryId]||{})}
 :{unlocked:Boolean(creature?.unlocked?.[entry.codexId]),litKeys:creatureLitKeys(creature?.view?.fragmentLights?.[entry.codexId])};
 const publicMaterials= entry=> turnPublicMaterialNames(entry,access(entry).litKeys,catalogs[resourceId]?.materials,activeImpacts|| [],creatures);
 const plantFar= resources.plantFar;
+const plantFarReroll= turnCtx?.rerollHash? `|${turnCtx.rerollHash}`:'';
 const plantFarHook= plantFar? turnPlantRemoteHook(plantFar,hookCtx,snapshot,
-`${snapshot.seed|| turnCtx.seed|| 'astaria'}|${turnCtx.msgId|| 0}`):null;
+`${snapshot.seed|| turnCtx.seed|| 'astaria'}|${turnCtx.msgId|| 0}${plantFarReroll}`):null;
 const plantFarText= plantFar? buildWorldAppearPrompt([{entry:plantFar,hook:plantFarHook,
 unlocked:false,nameUnlocked:false,appearanceUnlocked:false}],hookCtx):'';
 const location={...currentEnvView?.location,...snapshot.location};
@@ -26692,6 +26743,7 @@ return buildCreatureBluePrompt(entry,litKeys,{unlocked,publicMaterials:publicMat
 const deliveredResources= virtual.receipts.filter(row=>row.kind==='guaranteed'||row.kind==='resource');
 delivery= virtual;
 let plantRumorRows= [];
+let activePlantRumorIds= [];
 let materialRumorRows= [];
 let baseCreatureRaw= virtual.creatureTextRaw||(creature? appendCreatureDisclosureRule(creature.promptText|| ''):'');
 let questAssistantRaw= '';
@@ -26732,7 +26784,7 @@ selected:[...excluded],contextText,publicMaterials,mutedIds:policy.mutedIds,pool
 questAssistant:questAssistantActive});
 if (resourceId&& resourcePolicy?.plantEnabled !== false) plantRumorRows= computeRegionalPlantRumorPool(catalogs[resourceId]?.plants,currentEnvView,{
 frequency:turnCtx.frequency,excluded,broad:broadRumor,commission:questAssistantActive,catalogs:{creatures},policy:resourcePolicy,
-seed:snapshot.seed|| turnCtx.seed,occultEnabled:occultEnabled});
+seed:snapshot.seed|| turnCtx.seed,occultEnabled:occultEnabled,history,msgId:turnCtx.msgId});
 if (questAssistantActive&& resourceId&& resourcePolicy?.materialEnabled !== false){
 for (const row of monsterRows) for (const matName of row.publicMaterials|| []) materialExcluded.add(matName);
 materialRumorRows= computeRegionalMaterialCommissionPool(catalogs[resourceId]?.materials,currentEnvView,{
@@ -26744,6 +26796,7 @@ guaranteedIds:new Set(resources.pickedIds|| [])
 const rumorRows= [...monsterRows,...plantRumorRows,...materialRumorRows];
 const tail= buildRegionalRumorPrompt(rumorRows,{...creature.rumorContext,questAssistant:questAssistantActive});
 if (tail){
+activePlantRumorIds= plantRumorRows.map(row=> row.entryId|| w3EntryRef(row.entry,'creature','plant')?.entryId).filter(Boolean);
 if (questAssistantActive){
 questAssistantRaw= tail;
 } else{
@@ -26760,6 +26813,7 @@ const nextConsumedSig= qaState.rawActive? consumedQaSig:'';
 delivery= domainFrozenDto({
 ...virtual,
 ...splitWire,
+plantRumorIds:domainFrozenDto(activePlantRumorIds),
 questAssistantActive:Boolean(questAssistantActive&& questAssistantRaw),
 questAssistantSignature:nextStagedSig,
 questAssistantLedger:{stagedSig:nextStagedSig,consumedSig:nextConsumedSig},
@@ -26829,6 +26883,7 @@ mutedIds:creaturePol.mutedIds,
 poolModes:creaturePol.modes,
 questAssistant:true
 });
+const rumorHistory= readWeatherHistory(vars||{}).filter(row=> row?.generated !== false);
 const pRows= effectivePlantOn
 ? computeRegionalPlantRumorPool(resCat?.plants,envView,{
 frequency,excluded,
@@ -26837,7 +26892,9 @@ commission:true,
 catalogs:{creatures},
 policy:matPol,
 seed:snapshot?.seed,
-occultEnabled
+occultEnabled,
+history:rumorHistory,
+msgId
 })
 :[];
 const matRows= effectiveMatOn
@@ -45273,12 +45330,17 @@ const isGuaranteedHere= creatureResourceHasPresentationDto(pres)&& typeof pres.g
 const isEligibleHere= creatureResourceHasPresentationDto(pres)&& typeof pres.activeHere=== 'boolean'? pres.activeHere:Boolean(resourceRow&& resourceRow.eligibleHere !== false);
 const admBadge= creatureResourceSanitizeBadgeLabel(pres&& pres.admission&& pres.admission.badgeText,'按需唤醒 · 天象伴生');
 const channel= creatureResourceChannelBadge(isPlant,pres,resourceRow,entry);
+const plantProb= isPlant? creatureResourceProbability(resourceRow,pres):null;
+const zeroHint= isPlant&& channel.kind=== 'plant_pool'&& plantProb=== 0? creatureResourcePlantZeroHint(pres):null;
+const zeroHintHtml= zeroHint&& zeroHint.summaryHint
+? `<span class="aw-note-muted" data-aw-plant-zero-hint="${zeroHint.kind}">（${esc(zeroHint.summaryHint)}）</span>`
+:'';
 const reasonText= isPlant? creatureResourceProbabilityReasonText(pres):'';
 const randomOdds= isPlant&& pres&& pres.randomPoolEligible=== true&& pres.probabilityReason !== 'impact_guaranteed'
 ? ` · 野外触发 ${formatEncounterPercent(pres.wildAppearChance)} · 池内占比 ${formatEncounterPercent(pres.poolShare)}`
 :'';
 const poolLine= isPlant
-? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)} · ${esc(displayTarget)}${esc(randomOdds)}${reasonText? ` · ${esc(reasonText)}`:''}</div>`
+? `<div class="aw-creature-pool-summary" data-aw-resource-status="${channel.kind}">${esc(channel.label)}${zeroHintHtml} · ${esc(displayTarget)}${esc(randomOdds)}${reasonText? ` · ${esc(reasonText)}`:''}</div>`
 :(isGuaranteedHere
 ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
 :(isEligibleHere
@@ -45423,6 +45485,9 @@ const reason= String((presentation&& presentation.probabilityReason)|| '').trim(
 const REASON_CN={
 impact_guaranteed:'伴生必现',
 wild_gate_closed:'野外触发未开启',
+collected_rumor:'已收录不重复进远景池',
+near_active:'近距观察中',
+rumor_only:'时段或天色未达远景门槛',
 not_in_random_pool:'不进入随机池',
 wild_random:'随机池内',
 geography:'当前地理未覆盖',
@@ -45431,6 +45496,8 @@ season:'时令月份未命中',
 period:'昼夜时段未命中',
 sanctuary:'结界庇护暂不刷新',
 muted:'手动屏蔽',
+source_blocked:'前置伴生未满足',
+occult_locked:'神秘学未开启',
 codex_only:'仅图鉴收录',
 not_evaluated:'待演算',
 pool_disabled:'随机池未开启',
@@ -45482,6 +45549,15 @@ searchRank:Number(c.searchRank)|| 0,
 catalogIndex
 };
 }
+function creatureResourcePlantZeroHint(presentation){
+const reason= String((presentation&& presentation.probabilityReason)|| '').trim();
+if (['wild_gate_closed','collected_rumor','near_active','rumor_only'].includes(reason)
+||(reason=== 'not_in_random_pool'&& presentation&& presentation.activeHere=== true)){
+return{kind:'rumor',dirShort:'风闻不占池',summaryHint:'风闻名录不占随机池'};
+}
+const GATED_SHORT={geography:'跨区',site:'跨区',season:'非当季',muted:'已屏蔽',source_blocked:'伴生未满',occult_locked:'神秘未开'};
+return GATED_SHORT[reason]?{kind:'gated',dirShort:GATED_SHORT[reason],summaryHint:''}:null;
+}
 function creatureResourceBuildDirectoryItem(cfg){
 const c= cfg||{};
 const spec= creatureResourceKindSpec(c.kind|| 'material');
@@ -45490,7 +45566,11 @@ const idInfo= formatCodexEntryIdentity(entry,spec.domainHint,Boolean(c.known|| c
 const resource= c.resource|| null;
 const pres= c.presentation|| resolveCodexEntryPresentation(c.api,spec.domain,entry,spec.cueSubkind);
 const channel= creatureResourceChannelBadge(spec.kind=== 'plant',pres,resource,entry);
-const badgeHtml= `<span class="aw-tag-pill" data-aw-admission-badge="${channel.kind}">${esc(channel.label)}</span>`;
+const zeroHint= spec.kind=== 'plant'&& channel.kind=== 'plant_pool'&& creatureResourceProbability(resource,pres)=== 0
+? creatureResourcePlantZeroHint(pres)
+:null;
+const dirLabel= zeroHint&& zeroHint.dirShort? `${channel.label} · ${zeroHint.dirShort}`:channel.label;
+const badgeHtml= `<span class="aw-tag-pill" data-aw-admission-badge="${channel.kind}"${zeroHint? ` data-aw-plant-zero-kind="${zeroHint.kind}"`:''}>${esc(dirLabel)}</span>`;
 return{
 id:c.id|| creatureResourceEntryId(entry),
 pickAttrName:spec.pickAttrName,
