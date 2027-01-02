@@ -1,5 +1,7 @@
 'use strict';
 
+const { bookTagStripHiddenBlocks } = require('./bookTagDomUnit');
+
 function textFloatRowStreaming(row) {
   return Boolean(row && (row.complete === false || row.is_streaming === true || row.streaming === true
     || row.extra?.is_streaming === true || row.extra?.streaming === true));
@@ -7,7 +9,7 @@ function textFloatRowStreaming(row) {
 
 function textFloatUnclosedDisclosureTag(text) {
   if (typeof text !== 'string') return false;
-  const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
+  const source = bookTagStripHiddenBlocks(text).replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
   for (const tag of ['world_appear', 'books_info', 'world_book_shelf', 'world_book_read']) {
     const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
     const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;

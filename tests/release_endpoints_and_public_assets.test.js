@@ -41,7 +41,13 @@ function makeMemoryStorage(initial = {}) {
 test('SSOT release endpoint catalog preserves live default repo and eliminates scattered hardcoded repo literals', () => {
   assert.equal(release.DEFAULT_CDN_REPO, 'danxiaoniao-glitch/danhuang-astaria-weather');
   assert.equal(release.DEFAULT_PUBLIC_ASSET_REPO, 'danxiaoniao-glitch/danhuang-astaria-weather');
-  assert.equal(release.DEFAULT_FEEDBACK_REPO, 'danxiaoniao-glitch/danhuang-astaria-weather');
+  assert.equal(release.AUTHOR_DISCORD_URL, 'https://discord.com/channels/1417861565679669272/1574948327630315530');
+  assert.equal(release.isValidExternalHttpsUrl(release.AUTHOR_DISCORD_URL), true);
+  assert.equal(release.isValidExternalHttpsUrl('http://discord.com/channels/1/2'), false);
+  assert.equal(release.isValidExternalHttpsUrl('javascript:alert(1)'), false);
+  assert.equal(release.isValidExternalHttpsUrl('https://user:pass@discord.com/channels/1/2'), false);
+  assert.equal(release.isValidExternalHttpsUrl('https://localhost/channels/1/2'), false);
+  assert.equal(release.isValidExternalHttpsUrl('https://discord.com/channels/1%0a/2'), false);
 
   const checkedFiles = [
     path.join(ROOT, 'build.js'),
@@ -54,6 +60,8 @@ test('SSOT release endpoint catalog preserves live default repo and eliminates s
     const src = fs.readFileSync(file, 'utf8');
     if (src.includes('danxiaoniao-glitch/danhuang-astaria-weather')
       || src.includes('discord.com/channels/@danhuangniaopai')
+      || src.includes('1417861565679669272/1574948327630315530')
+      || src.includes('issues/new')
       || src.includes('astaria-feedback.danhuang.workers.dev')) {
       violations.push(path.relative(ROOT, file).replace(/\\/g, '/'));
     }
@@ -175,21 +183,14 @@ test('buildCdnLoader avoids localStorage migration deadlock when switching offic
   }
 });
 
-test('resolveFeedbackRepoSlug and Master Control GitHub feedback button never emit malformed loopback issue URLs', () => {
-  assert.equal(release.resolveFeedbackRepoSlug('http://127.0.0.1:8788/'), release.DEFAULT_FEEDBACK_REPO);
-  assert.equal(release.resolveFeedbackRepoSlug('http://localhost:8788/astaria-weather.dev.bundle.js'), release.DEFAULT_FEEDBACK_REPO);
-  assert.equal(release.resolveFeedbackRepoSlug('eggpie/astaria-weather'), 'eggpie/astaria-weather');
-  assert.equal(
-    release.resolveFeedbackRepoSlug('danxiaoniao-glitch/danhuang-astaria-weather', 'danxiaoniao-glitch/astaria-weather-public'),
-    'danxiaoniao-glitch/astaria-weather-public'
-  );
-
-  // Verify DOM click path inside masterControlCodexPage when cdnCfg.repo is a loopback dev URL
-  let openedUrl = '';
+test('Master Control feedback panel removes GitHub Issue button, targets Discord thread URL, and auto-copies + echoes direct URL when popup open returns null', () => {
+  let openCalls = [];
+  let openReturnVal = null;
+  let copiedTexts = [];
+  let anchorClicks = [];
   const { createMapUiController } = require('../src/ui');
   assert.equal(typeof createMapUiController, 'function');
 
-  // Minimal DOM stub via ui_units_registry conventions
   function mkEl(tag, doc) {
     const attrs = {};
     const children = [];
@@ -198,7 +199,7 @@ test('resolveFeedbackRepoSlug and Master Control GitHub feedback button never em
       tagName: String(tag).toUpperCase(),
       attributes: attrs,
       children,
-      style: { setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } },
+      style: { display: '', setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } },
       classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
       dataset: {},
       ownerDocument: doc,
@@ -207,11 +208,16 @@ test('resolveFeedbackRepoSlug and Master Control GitHub feedback button never em
       getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
       hasAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k); },
       removeAttribute(k) { delete attrs[k]; },
-      appendChild(c) { c.parentElement = el; children.push(c); return c; },
-      remove() {},
+      appendChild(c) { c.parentNode = el; c.parentElement = el; children.push(c); return c; },
+      removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); c.parentNode = null; return c; },
+      remove() { if (el.parentNode && el.parentNode.removeChild) el.parentNode.removeChild(el); },
+      click() {
+        if (el.tagName === 'A') anchorClicks.push({ href: attrs.href, target: attrs.target, rel: attrs.rel });
+      },
       addEventListener() {},
       querySelector(sel) {
         if (sel === '[data-aw-fb-gh]') return el._fbGh || null;
+        if (sel === '[data-aw-fb-dc]') return el._fbDc || null;
         return null;
       },
       querySelectorAll() { return []; }
@@ -220,16 +226,26 @@ test('resolveFeedbackRepoSlug and Master Control GitHub feedback button never em
       get() { return el._html || ''; },
       set(v) {
         el._html = String(v);
-        if (el._html.includes('data-aw-fb-gh')) {
-          el._fbGh = mkEl('button', doc);
-        }
+        el._fbGh = el._html.includes('data-aw-fb-gh') ? mkEl('button', doc) : null;
+        el._fbDc = el._html.includes('data-aw-fb-dc') ? mkEl('button', doc) : null;
       }
     });
     return el;
   }
   const fakeWin = {
     localStorage: makeMemoryStorage(),
-    open: url => { openedUrl = url; }
+    navigator: {
+      clipboard: {
+        writeText: txt => {
+          copiedTexts.push(txt);
+          return Promise.resolve();
+        }
+      }
+    },
+    open: (url, target, features) => {
+      openCalls.push({ url, target, features });
+      return openReturnVal;
+    }
   };
   const fakeDoc = {
     defaultView: fakeWin,
@@ -268,8 +284,8 @@ test('resolveFeedbackRepoSlug and Master Control GitHub feedback button never em
     codexOpen: true,
     codexDomain: 'master',
     feedbackOpen: true,
-    feedbackCategory: 'Bug 异常',
-    feedbackBody: '本地开发模式反馈链接测试'
+    feedbackCategory: 'bug',
+    feedbackBody: '内嵌窗口弹窗拦截兜底测试'
   });
   const ctx = {
     UI: uiState,
@@ -287,10 +303,41 @@ test('resolveFeedbackRepoSlug and Master Control GitHub feedback button never em
   };
   const page = createMasterControlCodexPage(ctx);
   page.render(ctx, shell, {}, { forceRebuild: true });
-  const fbGhBtn = bodyDiv.querySelector('[data-aw-fb-gh]');
-  assert.ok(fbGhBtn && typeof fbGhBtn.onclick === 'function', 'Feedback GitHub button bound');
-  fbGhBtn.onclick({ stopPropagation() {} });
-  assert.match(openedUrl, /^https:\/\/github\.com\/danxiaoniao-glitch\/danhuang-astaria-weather\/issues\/new\?title=/);
+
+  // 1. Zero [data-aw-fb-gh] and zero issues/new; updated Discord feedback guide text
+  assert.equal(bodyDiv.querySelector('[data-aw-fb-gh]'), null);
+  assert.equal(bodyDiv.innerHTML.includes('data-aw-fb-gh'), false);
+  assert.equal(bodyDiv.innerHTML.includes('issues/new'), false);
+  assert.ok(bodyDiv.innerHTML.includes('复制报告后前往作者 Discord 反馈帖粘贴'));
+
+  // 2. Popup blocked (open returns null): tries dynamic <a target="_blank" rel="noopener noreferrer">, auto-copies direct thread URL, and echoes selectable URL in UI.feedbackStatusMsg
+  const fbDcBtn = bodyDiv.querySelector('[data-aw-fb-dc]');
+  assert.ok(fbDcBtn && typeof fbDcBtn.onclick === 'function', 'Feedback Discord button bound');
+  fbDcBtn.onclick({ stopPropagation() {} });
+  assert.equal(openCalls.length, 1);
+  assert.deepEqual(openCalls[0], {
+    url: release.AUTHOR_DISCORD_URL,
+    target: '_blank',
+    features: 'noopener,noreferrer'
+  });
+  assert.equal(anchorClicks.length, 1);
+  assert.deepEqual(anchorClicks[0], {
+    href: release.AUTHOR_DISCORD_URL,
+    target: '_blank',
+    rel: 'noopener noreferrer'
+  });
+  assert.deepEqual(copiedTexts, [release.AUTHOR_DISCORD_URL]);
+  assert.ok(uiState.feedbackStatusMsg.includes(release.AUTHOR_DISCORD_URL));
+  assert.ok(bodyDiv.innerHTML.includes('data-aw-fb-status="1"'));
+  assert.ok(bodyDiv.innerHTML.includes(release.AUTHOR_DISCORD_URL));
+
+  // 3. When open succeeds with a non-null window handle, reports opened without fallback noise
+  openReturnVal = { closed: false };
+  copiedTexts = [];
+  const fbDcBtn2 = bodyDiv.querySelector('[data-aw-fb-dc]');
+  fbDcBtn2.onclick({ stopPropagation() {} });
+  assert.deepEqual(copiedTexts, []);
+  assert.ok(uiState.feedbackStatusMsg.includes('已打开作者 Discord 反馈帖'));
 });
 
 test('loreScanner image parser keeps official asset URLs byte-identical by default and transparently rewrites on dual-repo switch', () => {

@@ -351,7 +351,7 @@ function createHostReaders(h) {
       const selected=m.swipes?.[m.swipe_id] ?? m.message ?? m.mes ?? '';
       return readNarrativeStoryBody(String(selected)
         .replace(/```[\s\S]*?(?:```|$)/g,' ')
-        .replace(/<(UpdateVariable|weather_current|weather_lore|creature_ecology|injection|blockquote|thinking|reasoning|recorder_thinking|details|tp)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,' ')
+        .replace(/<(UpdateVariable|weather_current|weather_lore|creature_ecology|injection|blockquote|think|thinking|thought|cot|reasoning|recorder_thinking|details|tp)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,' ')
         .replace(/^\s*>.*$/gm,' ').replace(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”/g,' '))
         .split('\n').filter(line=>!/^\s*(?:\/ooc|[（(]\s*ooc|ooc\s*[:：])/i.test(line)).join('\n').trim();
     }

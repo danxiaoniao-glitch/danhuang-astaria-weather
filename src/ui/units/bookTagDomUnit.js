@@ -1,4 +1,31 @@
-const BOOK_TAG_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*>|&lt;(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
+const BOOK_TAG_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder[-_]thinking|analysis|reasoning|cot|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder[-_]thinking|analysis|reasoning|cot|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*>|&lt;(?:thinking|thought|think|recorder[-_]thinking|analysis|reasoning|cot|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder[-_]thinking|analysis|reasoning|cot|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
+const BOOK_TAG_REASONING_SCAN_RE = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<(\/?)(thinking|thought|think|recorder[-_]thinking|reasoning|cot)\b[^>]*>|&lt;(\/?)(thinking|thought|think|recorder[-_]thinking|reasoning|cot)\b[^&]*&gt;/gi;
+const BOOK_TAG_UNCLOSED_REASONING_RE = /<(?:thinking|thought|think|recorder[-_]thinking|reasoning|cot)\b[^>]*>[\s\S]*$|&lt;(?:thinking|thought|think|recorder[-_]thinking|reasoning|cot)\b[^&]*&gt;[\s\S]*$/i;
+
+function bookTagStripHiddenBlocks(rawText) {
+  let s = String(rawText || '');
+  if (!s) return '';
+  let depth = 0;
+  let lastOrphanCloseEnd = -1;
+  for (const m of s.matchAll(BOOK_TAG_REASONING_SCAN_RE)) {
+    const tag = (m[2] || m[4] || '').toLowerCase();
+    if (!tag) continue;
+    const isClose = (m[1] || m[3]) === '/';
+    const isSelfClose = m[0].endsWith('/>') || /\/&gt;$/i.test(m[0]);
+    if (isClose) {
+      if (depth === 0) lastOrphanCloseEnd = m.index + m[0].length;
+      else depth -= 1;
+    } else if (!isSelfClose) {
+      depth += 1;
+    }
+  }
+  if (lastOrphanCloseEnd > 0) {
+    s = ' ' + s.slice(lastOrphanCloseEnd);
+  }
+  return s
+    .replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ')
+    .replace(BOOK_TAG_UNCLOSED_REASONING_RE, ' ');
+}
 
 function bookTagCleanText(raw) {
   return String(raw || '')
@@ -496,7 +523,7 @@ function bookTagCleanResidualsInDom(mesText, tags, {
 }
 
 module.exports = {
-  BOOK_TAG_STRIP_HIDDEN_RE,
+  bookTagStripHiddenBlocks,
   bookTagCleanText,
   bookTagExtractAnchors,
   bookTagRemoveDomNode,

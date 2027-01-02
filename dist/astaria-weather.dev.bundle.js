@@ -1,7 +1,7 @@
-// @version v2.2.6
+// @version v2.2.7
 // @astaria-activation staged-v1
 // ============================================================
-// 阿斯塔利亚 · 世界 [开发版] (内核 v2.2.6)
+// 阿斯塔利亚 · 世界 [开发版] (内核 v2.2.7)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：开发版地图套索 · 地图天象预报 · 正文天象浮窗 · 图鉴百科与 XSM 系统 · 手账本与云端热更
@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.2.6-dev-a0538eb0';
+  const ASTARIA_BUILD_TOKEN = '2.2.7-dev-e0bfb168';
 
 // ---- catalog/releaseEndpointCatalog.js ----
 // Single Source of Truth for release repositories, jsDelivr mirrors, public asset endpoints,
@@ -18,11 +18,10 @@
 
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const DEFAULT_PUBLIC_ASSET_REPO = DEFAULT_CDN_REPO;
-const DEFAULT_FEEDBACK_REPO = DEFAULT_CDN_REPO;
 const LEGACY_OFFICIAL_REPOS = Object.freeze([
   'danxiaoniao-glitch/danhuang-astaria-weather'
 ]);
-const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
+const AUTHOR_DISCORD_URL = 'https://discord.com/channels/1417861565679669272/1574948327630315530';
 
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
 const JSDELIVR_HOSTS = Object.freeze(['cdn.jsdelivr.net', 'testingcf.jsdelivr.net']);
@@ -141,15 +140,22 @@ function resolvePublicAssetRepo(host) {
   return DEFAULT_PUBLIC_ASSET_REPO;
 }
 
-function resolveFeedbackRepoSlug(candidateRepo, fallbackRepo = DEFAULT_FEEDBACK_REPO) {
-  const safeFallback = isValidGithubRepoSlug(fallbackRepo)
-    ? normalizeCdnRepo(fallbackRepo)
-    : DEFAULT_FEEDBACK_REPO;
-  if (candidateRepo && !readLocalCdnUrl(candidateRepo) && isValidGithubRepoSlug(candidateRepo)) {
-    const normalized = normalizeCdnRepo(candidateRepo);
-    if (!isLegacyOfficialRepo(normalized, safeFallback)) return normalized;
+function isValidExternalHttpsUrl(raw) {
+  if (typeof raw !== 'string') return false;
+  const text = raw.trim();
+  if (!text || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(text)) return false;
+  if (/[\s\x00-\x1f\x7f\\<>"']|%(?:0[\da-f]|1[\da-f]|20|7f)/i.test(text)) return false;
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return false;
+    const host = parsed.hostname;
+    if (!/^[a-z0-9.-]+$/i.test(host) || host.startsWith('.') || host.endsWith('.') || host.includes('..') || !host.includes('.')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
-  return safeFallback;
 }
 
 function buildJsdelivrGhUrl(hostDomain, repoSlug, ref = 'main', relPath = '') {
@@ -223,7 +229,6 @@ function getReleaseEndpointSnapshot(host) {
   return Object.freeze({
     defaultCdnRepo: resolveDefaultCdnRepo(host),
     publicAssetRepo: resolvePublicAssetRepo(host),
-    feedbackRepo: DEFAULT_FEEDBACK_REPO,
     legacyOfficialRepos: LEGACY_OFFICIAL_REPOS,
     authorDiscordUrl: AUTHOR_DISCORD_URL,
     jsdelivrHosts: JSDELIVR_HOSTS,
@@ -6257,12 +6262,44 @@ function parseIndentedFields(text, options = {}) {
   return { roots, children, lineEntries, warnings, lineCount: lines.length, source };
 }
 
+const DOSSIER_OPAQUE_REASONING_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning)$/i;
 const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
+
+// Strip DeepSeek / prefill-mode leading reasoning prefix ending with an orphan closing
+// </think> (or &lt;/think&gt;) that has no prior matching opening tag, plus escaped reasoning pairs.
+function dossierPrecleanReasoning(raw) {
+  let s = String(raw ?? '');
+  if (!s) return '';
+  const scanRe = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<(\/?)(recorder[-_]thinking|thinking|thought|think|cot|reasoning)\b[^>]*>|&lt;(\/?)(recorder[-_]thinking|thinking|thought|think|cot|reasoning)\b[^&]*&gt;/gi;
+  let depth = 0;
+  let lastOrphanCloseEnd = -1;
+  for (const m of s.matchAll(scanRe)) {
+    const tag = (m[2] || m[4] || '').toLowerCase();
+    if (!tag) continue;
+    const isClose = (m[1] || m[3]) === '/';
+    const isSelfClose = m[0].endsWith('/>') || /\/&gt;$/i.test(m[0]);
+    if (isClose) {
+      if (depth === 0) lastOrphanCloseEnd = m.index + m[0].length;
+      else depth -= 1;
+    } else if (!isSelfClose) {
+      depth += 1;
+    }
+  }
+  if (lastOrphanCloseEnd > 0) {
+    s = ' ' + s.slice(lastOrphanCloseEnd);
+  }
+  if (s.includes('&lt;')) {
+    s = s
+      .replace(/&lt;(recorder[-_]thinking|thinking|thought|think|cot|reasoning)\b[^&]*&gt;[\s\S]*?&lt;\/\1\s*&gt;/gi, ' ')
+      .replace(/&lt;(?:recorder[-_]thinking|thinking|thought|think|cot|reasoning)\b[^&]*&gt;[\s\S]*$/gi, ' ');
+  }
+  return s;
+}
 
 // Scan boundaries before selecting gametxt. This deliberately prevents a gametxt
 // nested inside analysis/thinking from becoming visible to any caller.
 function readVisibleDossierText(text, preferGameText = true, { preserveDisclosureTags = false } = {}) {
-  const source = String(text ?? '');
+  const source = dossierPrecleanReasoning(text);
   if (!source) return '';
   const tokens = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<\/?([\w-]+)\b[^>]*(?:>|$)/g;
   const stack = [];
@@ -6274,14 +6311,25 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
     cursor = token.index + token[0].length;
     const tag = token[1]?.toLowerCase();
     if (!tag) continue;
-    if (DOSSIER_HIDDEN_TAG.test(tag.replace(/-/g, '_'))) {
-      if (token[0].startsWith('</')) {
-        if (stack[stack.length - 1] === tag) stack.pop();
-      } else if (!token[0].endsWith('/>')) stack.push(tag);
+    const normTag = tag.replace(/-/g, '_');
+    const isClose = token[0].startsWith('</');
+    const isSelfClose = token[0].endsWith('/>');
+    if (stack.length && DOSSIER_OPAQUE_REASONING_TAG.test(stack[0].replace(/-/g, '_'))) {
+      if (isClose && normTag === stack[0].replace(/-/g, '_')) {
+        stack.length = 0;
+        visible += ' ';
+      }
+      continue;
+    }
+    if (DOSSIER_HIDDEN_TAG.test(normTag)) {
+      if (isClose) {
+        const matchIdx = stack.lastIndexOf(tag);
+        if (matchIdx !== -1) stack.length = matchIdx;
+      } else if (!isSelfClose) stack.push(tag);
       if (!stack.length) visible += ' ';
     } else if (!stack.length) {
       if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info' || tag === 'world_book_shelf' || tag === 'world_book_read')) {
-        disclosure = token[0].startsWith('</') ? null : tag;
+        disclosure = isClose ? null : tag;
         visible += token[0];
       } else if (tag === 'gametxt') {
         disclosure = null;
@@ -6473,7 +6521,7 @@ function dossierParserExtractPatchItems(updateVarXml) {
 }
 
 function extractAcquiredItemsFromMessage(rawText) {
-  const source = String(rawText ?? '');
+  const source = dossierPrecleanReasoning(rawText);
   if (!source || (!source.includes('<') && !source.includes('&lt;'))) return [];
   const cleaned = source
     .replace(DOSSIER_ITEM_STRIP_NOISE_RE, ' ')
@@ -6490,6 +6538,13 @@ function extractAcquiredItemsFromMessage(rawText) {
     const normTag = tag.replace(/-/g, '_');
     const isClose = rawTag.startsWith('</');
     const isSelfClose = rawTag.endsWith('/>');
+    if (stack.length && DOSSIER_OPAQUE_REASONING_TAG.test(stack[0].replace(/-/g, '_'))) {
+      if (isClose && normTag === stack[0].replace(/-/g, '_')) {
+        stack.length = 0;
+      }
+      cursor = token.index + rawTag.length;
+      continue;
+    }
     if (normTag === 'updatevariable') {
       if (!stack.length) {
         visibleHtml += cleaned.slice(cursor, token.index);
@@ -6497,8 +6552,9 @@ function extractAcquiredItemsFromMessage(rawText) {
           stack.push(tag);
           updateStart = token.index + rawTag.length;
         }
-      } else if (isClose && stack[stack.length - 1] === tag) {
-        stack.pop();
+      } else if (isClose && stack.includes(tag)) {
+        const matchIdx = stack.lastIndexOf(tag);
+        stack.length = matchIdx;
         if (!stack.length && updateStart >= 0) {
           updateBlocks.push(cleaned.slice(updateStart, token.index));
           updateStart = -1;
@@ -6512,7 +6568,8 @@ function extractAcquiredItemsFromMessage(rawText) {
     if (isHidden) {
       if (!stack.length) visibleHtml += cleaned.slice(cursor, token.index);
       if (isClose) {
-        if (stack[stack.length - 1] === tag) stack.pop();
+        const matchIdx = stack.lastIndexOf(tag);
+        if (matchIdx !== -1) stack.length = matchIdx;
       } else if (!isSelfClose) {
         stack.push(tag);
       }
@@ -6756,11 +6813,21 @@ function expandWorldbookPackRows(rows) {
   for (const row of list) {
     if (!row || row._isPackedBlock) { expanded.push(row); continue; }
     const title = readWorldbookRowTitle(row);
+    const titleExpansion = parseWorldExpansionTitle(title);
     const text = String(row.content || '');
     const firstLineHeader = readWorldbookPackFirstLineHeader(text);
     const managedKey = worldbookHasManagedKey(row);
     const blocks = text.includes('===') ? [...text.matchAll(loreScannerPackDelimiter)].filter(m => loreScannerPackBlockTitle(m[1], managedKey)) : [];
-    const named = parseWorldExpansionTitle(title)?.isPack || loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
+    const isDisplayOnlyPack = Boolean(
+      blocks.length
+      && (titleExpansion?.isDisplayOnly || /^\s*<%#/u.test(text))
+      && blocks.every(m => parseWorldExpansionTitle(m[1])?.isDisplayOnly)
+    );
+    if (isDisplayOnlyPack && (row.enabled === false || row.disable === true || /^\s*<%#/u.test(text))) {
+      expanded.push(row);
+      continue;
+    }
+    const named = titleExpansion?.isPack || loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
     if (!named && !(blocks.length && (managedKey || !/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(worldbookDlcTitle(title))))) {
       expanded.push(row);
       continue;
@@ -6970,8 +7037,8 @@ function readWorldbookEnvironmentText(rows = []) {
 // Three-part Semantic Versioning (Major.Minor.Patch), Decoupled Worldbook Baseline & Remote Update Checker
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
-const SCRIPT_VERSION = '2.2.6';
-const WORLDBOOK_VERSION = '2.2.6';
+const SCRIPT_VERSION = '2.2.7';
+const WORLDBOOK_VERSION = '2.2.7';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
 const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -20018,7 +20085,7 @@ function createManifestDomain(manifest) {
       if (!Number.isSafeInteger(turnCtx?.msgId) || !Array.isArray(evalResult?.pickedIds)) return [];
       return evalResult.pickedIds.filter(id=>typeof id==='string'&&id).map(entryId=>({domain:m.id,entryId,slot:Number.isSafeInteger(turnCtx.slot)?turnCtx.slot:null,
         siteKey:typeof turnCtx.siteKey==='string'?turnCtx.siteKey:null,originFloor:turnCtx.msgId}));
-    }} : {}), worldbook:{parseEntries},
+    }} : {}), worldbook:{includeDisabled:isVirtualDisplay,parseEntries},
     evaluate({ envView, catalog, poolPolicy = {}, signalCtx, turnCtx }) {
       if (m.mode === 'codex_only') return { pickedIds: [], customSummary: '' };
       const items = [];
@@ -23573,7 +23640,7 @@ function createHostReaders(h) {
       const selected=m.swipes?.[m.swipe_id] ?? m.message ?? m.mes ?? '';
       return readNarrativeStoryBody(String(selected)
         .replace(/```[\s\S]*?(?:```|$)/g,' ')
-        .replace(/<(UpdateVariable|weather_current|weather_lore|creature_ecology|injection|blockquote|thinking|reasoning|recorder_thinking|details|tp)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,' ')
+        .replace(/<(UpdateVariable|weather_current|weather_lore|creature_ecology|injection|blockquote|think|thinking|thought|cot|reasoning|recorder_thinking|details|tp)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,' ')
         .replace(/^\s*>.*$/gm,' ').replace(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”/g,' '))
         .split('\n').filter(line=>!/^\s*(?:\/ooc|[（(]\s*ooc|ooc\s*[:：])/i.test(line)).join('\n').trim();
     }
@@ -51116,7 +51183,34 @@ function createPhenologyCodexPage(ctx) {
 }
 
 // ---- ui/units/bookTagDomUnit.js ----
-const BOOK_TAG_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*>|&lt;(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder_thinking|analysis|reasoning|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
+const BOOK_TAG_STRIP_HIDDEN_RE = /<(?:thinking|thought|think|recorder[-_]thinking|analysis|reasoning|cot|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|think|recorder[-_]thinking|analysis|reasoning|cot|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*>|&lt;(?:thinking|thought|think|recorder[-_]thinking|analysis|reasoning|cot|tp|world_book_shop|book_shop_prompt|world_books|script|style)\b[^&]*&gt;[\s\S]*?&lt;\/(?:thinking|thought|think|recorder[-_]thinking|analysis|reasoning|cot|tp|world_book_shop|book_shop_prompt|world_books|script|style)\s*&gt;/gi;
+const BOOK_TAG_REASONING_SCAN_RE = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<(\/?)(thinking|thought|think|recorder[-_]thinking|reasoning|cot)\b[^>]*>|&lt;(\/?)(thinking|thought|think|recorder[-_]thinking|reasoning|cot)\b[^&]*&gt;/gi;
+const BOOK_TAG_UNCLOSED_REASONING_RE = /<(?:thinking|thought|think|recorder[-_]thinking|reasoning|cot)\b[^>]*>[\s\S]*$|&lt;(?:thinking|thought|think|recorder[-_]thinking|reasoning|cot)\b[^&]*&gt;[\s\S]*$/i;
+
+function bookTagStripHiddenBlocks(rawText) {
+  let s = String(rawText || '');
+  if (!s) return '';
+  let depth = 0;
+  let lastOrphanCloseEnd = -1;
+  for (const m of s.matchAll(BOOK_TAG_REASONING_SCAN_RE)) {
+    const tag = (m[2] || m[4] || '').toLowerCase();
+    if (!tag) continue;
+    const isClose = (m[1] || m[3]) === '/';
+    const isSelfClose = m[0].endsWith('/>') || /\/&gt;$/i.test(m[0]);
+    if (isClose) {
+      if (depth === 0) lastOrphanCloseEnd = m.index + m[0].length;
+      else depth -= 1;
+    } else if (!isSelfClose) {
+      depth += 1;
+    }
+  }
+  if (lastOrphanCloseEnd > 0) {
+    s = ' ' + s.slice(lastOrphanCloseEnd);
+  }
+  return s
+    .replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ')
+    .replace(BOOK_TAG_UNCLOSED_REASONING_RE, ' ');
+}
 
 function bookTagCleanText(raw) {
   return String(raw || '')
@@ -51619,7 +51713,7 @@ const BOOK_SHELF_STANDALONE_RE = /^(?:<world_book_shelf\b[\s\S]*<\/world_book_sh
 
 function bookShelfCardParseTags(rawText) {
   if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ');
+  const cleanedSource = bookTagStripHiddenBlocks(rawText);
   const out = [];
   for (const m of cleanedSource.matchAll(BOOK_SHELF_TAG_RE)) {
     const rawBody = m[1] ?? m[2] ?? '';
@@ -52000,7 +52094,7 @@ function bookReadBannerNormalizeTitle(raw) {
 
 function bookReadBannerParseTags(rawText) {
   if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ');
+  const cleanedSource = bookTagStripHiddenBlocks(rawText);
   const out = [];
   for (const m of cleanedSource.matchAll(BOOK_READ_TAG_RE)) {
     const rawBody = m[1] ?? m[2] ?? '';
@@ -54598,10 +54692,9 @@ function createMasterControlCodexPage(ctx) {
           <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-dc="1">前往作者 Discord</button>
           ${FEEDBACK_ENDPOINT ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-send="1">直达投递</button>' : ''}
           <button type="button" class="aw-mod-toggle" data-aw-fb-copy="1">复制规范报告</button>
-          <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
         </div>
-        ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--aw-book-brass, #b8924a)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
-        <div class="aw-mod-desc" style="font-size:calc(10.5px * var(--aw-font-scale, 1));opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
+        ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" data-aw-fb-status="1" style="color:var(--aw-book-brass, #b8924a);user-select:text;-webkit-user-select:text;overflow-wrap:anywhere">${esc(UI.feedbackStatusMsg)}</div>` : ''}
+        <div class="aw-mod-desc" style="font-size:calc(10.5px * var(--aw-font-scale, 1));opacity:0.78">提示：复制报告后前往作者 Discord 反馈帖粘贴（可附上截图一并发送）；恶意辱骂将直接屏蔽。</div>
       </div>` : ''}
     </div>`;
 
@@ -55008,30 +55101,68 @@ function createMasterControlCodexPage(ctx) {
       if (fbDc) {
         fbDc.onclick = ev => {
           ev.stopPropagation();
-          try {
-            const Win = (ownerDoc && ownerDoc.defaultView) || host;
-            if (Win && typeof Win.open === 'function') Win.open(AUTHOR_DISCORD_URL, '_blank', 'noopener');
-            UI.feedbackStatusMsg = '已打开作者 Discord 页面（可点击「复制规范报告」粘贴发送）';
-          } catch (e) {
-            UI.feedbackStatusMsg = '请前往 Discord：' + AUTHOR_DISCORD_URL;
+          const targetUrl = String(AUTHOR_DISCORD_URL || '').trim();
+          if (!isValidExternalHttpsUrl(targetUrl)) {
+            UI.feedbackStatusMsg = '反馈链接配置异常，请稍后重试';
+            renderMaster(true);
+            return;
           }
-          renderMaster(true);
-        };
-      }
-      const fbGh = mp.querySelector('[data-aw-fb-gh]');
-      if (fbGh) {
-        fbGh.onclick = ev => {
-          ev.stopPropagation();
-          const repoSlug = resolveFeedbackRepoSlug(cdnCfg && cdnCfg.repo, opts.defaultFeedbackRepo || DEFAULT_FEEDBACK_REPO || defaultRepo);
-          const title = encodeURIComponent(`[${UI.feedbackCategory}] ${(UI.feedbackBody || '反馈').slice(0, 36)}`);
-          const body = encodeURIComponent(formatFeedbackMarkdown(curVer));
-          const issueUrl = `https://github.com/${repoSlug}/issues/new?title=${title}&body=${body}`;
+          const winCandidates = [];
           try {
-            const Win = (ownerDoc && ownerDoc.defaultView) || host;
-            if (Win && typeof Win.open === 'function') Win.open(issueUrl, '_blank', 'noopener');
-            UI.feedbackStatusMsg = '已打开反馈提交页（如有截图请在页面直接粘贴）✓';
-          } catch (e) {
-            UI.feedbackStatusMsg = '请访问：' + issueUrl;
+            if (host && host.top && typeof host.top.open === 'function') winCandidates.push(host.top);
+          } catch (e) { /* cross-origin top */ }
+          if (host && typeof host.open === 'function' && !winCandidates.includes(host)) winCandidates.push(host);
+          const docWin = ownerDoc && ownerDoc.defaultView;
+          if (docWin && typeof docWin.open === 'function' && !winCandidates.includes(docWin)) winCandidates.push(docWin);
+
+          let openedHandle = null;
+          let openThrew = false;
+          for (const w of winCandidates) {
+            try {
+              openedHandle = w.open(targetUrl, '_blank', 'noopener,noreferrer');
+              if (openedHandle) break;
+            } catch (e) {
+              openThrew = true;
+              openedHandle = null;
+            }
+          }
+
+          if (!openedHandle && ownerDoc && typeof ownerDoc.createElement === 'function') {
+            try {
+              const anchor = ownerDoc.createElement('a');
+              if (anchor && typeof anchor.setAttribute === 'function') {
+                anchor.setAttribute('href', targetUrl);
+                anchor.setAttribute('target', '_blank');
+                anchor.setAttribute('rel', 'noopener noreferrer');
+                anchor.style && (anchor.style.display = 'none');
+                const mountTarget = ownerDoc.body || ownerDoc.documentElement;
+                if (mountTarget && typeof mountTarget.appendChild === 'function') mountTarget.appendChild(anchor);
+                if (typeof anchor.click === 'function') anchor.click();
+                if (typeof anchor.remove === 'function') anchor.remove();
+                else if (anchor.parentNode && typeof anchor.parentNode.removeChild === 'function') anchor.parentNode.removeChild(anchor);
+              }
+            } catch (e) {
+              openThrew = true;
+            }
+          }
+
+          if (openedHandle && !openThrew) {
+            UI.feedbackStatusMsg = '已打开作者 Discord 反馈帖（复制报告后前往作者 Discord 反馈帖粘贴）';
+          } else {
+            let copied = false;
+            try {
+              const nav = (docWin && docWin.navigator)
+                || (host && host.navigator)
+                || (typeof navigator !== 'undefined' ? navigator : null);
+              if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+                const p = nav.clipboard.writeText(targetUrl);
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+                copied = true;
+              }
+            } catch (e) { /* clipboard unavailable */ }
+            UI.feedbackStatusMsg = copied
+              ? `若新窗口被当前环境拦截，已自动复制反馈帖直链，可直接粘贴或手动选中打开：${targetUrl}`
+              : `若新窗口被当前环境拦截，请手动选中复制下方反馈帖直链打开：${targetUrl}`;
           }
           renderMaster(true);
         };
@@ -55049,10 +55180,10 @@ function createMasterControlCodexPage(ctx) {
             const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
             const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
             if (!isActiveContinuation()) return;
-            UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
+            UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可复制报告后前往作者 Discord 反馈帖粘贴';
           } catch (e) {
             if (!isActiveContinuation()) return;
-            UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
+            UI.feedbackStatusMsg = '网络异常，可复制报告后前往作者 Discord 反馈帖粘贴';
           }
           if (isActiveContinuation()) renderMaster(true);
         };
@@ -62687,15 +62818,28 @@ const BUILT_IN_CHANGELOG_V155 = [
   '',
   '关闭视觉界面不会影响世界书同步、六大类生态推演、关键词联动与剧情运行。即便把前端界面全部关掉，后台也会照常运转一切核心内容。请根据设备性能与个人阅读习惯按需开启。',
   '',
-  '升级提示：脚本与《世界的世界书.json》同步升至 2.2.6。2.0.0 至 2.2.4 版世界书仍可正常使用。如需全卷文风纠正、材料修订和工坊委托整合，请先停用旧版同名世界书，再导入并绑定新版。',
+  '升级提示：脚本与《世界的世界书.json》同步升至 2.2.7。2.0.0 至 2.2.6 版世界书仍可正常使用。如需体验新增的北境八种生灵与新材料铁蜜，请先停用旧版同名世界书，再导入并绑定新版 2.2.7 世界书。',
   '',
   '---',
-  '# 欢迎来到《阿斯塔利亚 · 世界 2.2.6》',
+  '# 欢迎来到《阿斯塔利亚 · 世界 2.2.7》',
   '无额外 API 调用，日常 Token 稳居 1000 以内。单脚本日常静态底色实测约 300 至 400 Tokens，连同常驻世界天象总览日常合计约 580 至 680 Tokens；按需唤醒默认 800 Tokens 封顶护栏，最高支持开放至 4000 Tokens。',
   '',
   '从单一气象蜕变为六大类活世界底座（天象、现象、魔物、植物、材料、书籍；图鉴合编为五大内容分页外加总控）：主世界书总集已内置 6 条独立前端同步槽位并涵盖丰富生态与典籍条目，配合可选独立拓展条目，支持单条散装世界书与总集世界书双轨无缝运行，覆盖 13 大区、53 子区与 19 类标准地貌。',
   '',
   '四大独立前端模块：掌中星轨典籍（图鉴、XSM 系统与总控）、地图世界视图、正文随文浮窗、旅途手账本。',
+  '',
+  '---',
+  '## v2.2.7 世界包切换画廊、北境生灵扩充、Discord 反馈直链与推理思考块兼容',
+  '',
+  '一、多世界包无框切换画廊与三档扉页：挂载多套世界拓展包时，点击图鉴左上角包名即可打开深色虚化无边框画廊切换当前世界包；原生世界包配备暮蓝星典矢量徽标，第三方只读设定包与拓展包独立成卷且默认隔离五域条目，同时支持开屏与分域三档扉页展示。',
+  '',
+  '二、区域生态名录近楼去重与风闻概率提示：区域生态名录补齐近楼已出植物避重与客观背景防复读约束，修复远景植物抽签重骰哈希；仅进入风闻名录而不占野外随机池的植物，在图鉴 0% 概率旁直接标明原因。',
+  '',
+  '三、配套世界书 v2.2.7 北境生态扩充：新增 079 雪绒蛾、080 棉铃蝠、081 暖袋蝠、082 雪原铃鹿、083 啄铁鸟、084 铁木蜂、085 照夜乌鸦、086 雪原盲虫共 8 种魔物与生灵（魔物共 86 种），新增关联材料 044「铁蜜」（材料共 44 种），并继续保留内置工坊委托条目。需同步导入新版 2.2.7 世界书方可遇见上述新内容。',
+  '',
+  '四、总控反馈直达 Discord 反馈帖：问题反馈窗口移除 GitHub 提交按钮，统一引导复制规范报告后前往作者 Discord 反馈帖粘贴；在酒馆内嵌窗口、桌面客户端或手机浏览器拦截弹窗时，自动复制帖子直链并在原地回显可手动选中的完整网址。',
+  '',
+  '五、DeepSeek 等推理模型思考块兼容加固：全面兼容预填前缀产生无起始标签的闭合思考块、思考过程中提及未闭合系统标签或披露标签，以及未折叠原生思考节点等场景，避免思考草稿误点亮图鉴、误渲染正文卡片或阻塞随文高亮。',
   '',
   '---',
   '## v2.2.6 图鉴画廊、章节原文与工坊委托整合',
@@ -64596,7 +64740,6 @@ function publicTermLabel(row) {
 
 // ---- ui/units/textFloatStreamUnit.js ----
 'use strict';
-
 function textFloatRowStreaming(row) {
   return Boolean(row && (row.complete === false || row.is_streaming === true || row.streaming === true
     || row.extra?.is_streaming === true || row.extra?.streaming === true));
@@ -64604,7 +64747,7 @@ function textFloatRowStreaming(row) {
 
 function textFloatUnclosedDisclosureTag(text) {
   if (typeof text !== 'string') return false;
-  const source = text.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
+  const source = bookTagStripHiddenBlocks(text).replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
   for (const tag of ['world_appear', 'books_info', 'world_book_shelf', 'world_book_read']) {
     const opens = (source.match(new RegExp(`<${tag}\\b`, 'gi')) || []).length;
     const closes = (source.match(new RegExp(`<\\/${tag}\\s*>`, 'gi')) || []).length;
@@ -64879,7 +65022,7 @@ function createTextFloatDisclosureRenderer(deps) {
     const domHasLiteralTags = domLiteralEls.length > 0 || domLiteralTextNodes.length > 0;
 
     const rawSource = typeof rawLookup?.text === 'string'
-      ? rawLookup.text.replace(/<(?:think|thinking)\b[^>]*>[\s\S]*?<\/(?:think|thinking)>/gi, '')
+      ? bookTagStripHiddenBlocks(rawLookup.text)
       : null;
     const rawHasTags = rawSource != null
       && (LITERAL_TAG_TEST_RE.test(rawSource) || ESC_TAG_TEST_RE.test(rawSource));
@@ -67779,6 +67922,7 @@ const TF_DEBUG_SHADOW_LIMIT = 2000;
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const SKIP_TAGS = new Set([
   'CODE', 'PRE', 'DETAILS', 'SUMMARY', 'SCRIPT', 'STYLE', 'NOSCRIPT',
+  'THINK', 'THINKING', 'THOUGHT', 'REASONING', 'COT', 'RECORDER_THINKING', 'RECORDER-THINKING',
   'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'BUTTON', 'A', 'SVG', 'CANVAS', 'IMG', 'IFRAME'
 ]); const SKIP_CLASSES = new Set([
   'mes_reasoning', 'mes_reasoning_edit', 'reasoning', 'cot', 'cot-box',

@@ -1,7 +1,7 @@
 const { esc } = require('../host/domUtils');
 const { renderUiIcon } = require('../../icons');
 const {
-  BOOK_TAG_STRIP_HIDDEN_RE,
+  bookTagStripHiddenBlocks,
   bookTagCleanText,
   bookTagExtractAnchors,
   bookTagRemoveDomNode,
@@ -19,7 +19,7 @@ const BOOK_SHELF_STANDALONE_RE = /^(?:<world_book_shelf\b[\s\S]*<\/world_book_sh
 
 function bookShelfCardParseTags(rawText) {
   if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ');
+  const cleanedSource = bookTagStripHiddenBlocks(rawText);
   const out = [];
   for (const m of cleanedSource.matchAll(BOOK_SHELF_TAG_RE)) {
     const rawBody = m[1] ?? m[2] ?? '';

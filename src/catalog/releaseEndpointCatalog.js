@@ -3,11 +3,10 @@
 
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const DEFAULT_PUBLIC_ASSET_REPO = DEFAULT_CDN_REPO;
-const DEFAULT_FEEDBACK_REPO = DEFAULT_CDN_REPO;
 const LEGACY_OFFICIAL_REPOS = Object.freeze([
   'danxiaoniao-glitch/danhuang-astaria-weather'
 ]);
-const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
+const AUTHOR_DISCORD_URL = 'https://discord.com/channels/1417861565679669272/1574948327630315530';
 
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
 const JSDELIVR_HOSTS = Object.freeze(['cdn.jsdelivr.net', 'testingcf.jsdelivr.net']);
@@ -126,15 +125,22 @@ function resolvePublicAssetRepo(host) {
   return DEFAULT_PUBLIC_ASSET_REPO;
 }
 
-function resolveFeedbackRepoSlug(candidateRepo, fallbackRepo = DEFAULT_FEEDBACK_REPO) {
-  const safeFallback = isValidGithubRepoSlug(fallbackRepo)
-    ? normalizeCdnRepo(fallbackRepo)
-    : DEFAULT_FEEDBACK_REPO;
-  if (candidateRepo && !readLocalCdnUrl(candidateRepo) && isValidGithubRepoSlug(candidateRepo)) {
-    const normalized = normalizeCdnRepo(candidateRepo);
-    if (!isLegacyOfficialRepo(normalized, safeFallback)) return normalized;
+function isValidExternalHttpsUrl(raw) {
+  if (typeof raw !== 'string') return false;
+  const text = raw.trim();
+  if (!text || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(text)) return false;
+  if (/[\s\x00-\x1f\x7f\\<>"']|%(?:0[\da-f]|1[\da-f]|20|7f)/i.test(text)) return false;
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return false;
+    const host = parsed.hostname;
+    if (!/^[a-z0-9.-]+$/i.test(host) || host.startsWith('.') || host.endsWith('.') || host.includes('..') || !host.includes('.')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
-  return safeFallback;
 }
 
 function buildJsdelivrGhUrl(hostDomain, repoSlug, ref = 'main', relPath = '') {
@@ -208,7 +214,6 @@ function getReleaseEndpointSnapshot(host) {
   return Object.freeze({
     defaultCdnRepo: resolveDefaultCdnRepo(host),
     publicAssetRepo: resolvePublicAssetRepo(host),
-    feedbackRepo: DEFAULT_FEEDBACK_REPO,
     legacyOfficialRepos: LEGACY_OFFICIAL_REPOS,
     authorDiscordUrl: AUTHOR_DISCORD_URL,
     jsdelivrHosts: JSDELIVR_HOSTS,
@@ -226,7 +231,6 @@ function getReleaseEndpointSnapshot(host) {
 module.exports = {
   DEFAULT_CDN_REPO,
   DEFAULT_PUBLIC_ASSET_REPO,
-  DEFAULT_FEEDBACK_REPO,
   LEGACY_OFFICIAL_REPOS,
   AUTHOR_DISCORD_URL,
   CDN_CFG_KEY,
@@ -243,10 +247,10 @@ module.exports = {
   readLocalCdnUrl,
   normalizeCdnRepo,
   isValidGithubRepoSlug,
+  isValidExternalHttpsUrl,
   isLegacyOfficialRepo,
   resolveDefaultCdnRepo,
   resolvePublicAssetRepo,
-  resolveFeedbackRepoSlug,
   buildJsdelivrGhUrl,
   buildVersionManifestUrls,
   buildGithubTagsApiUrl,

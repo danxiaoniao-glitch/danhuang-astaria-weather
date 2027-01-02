@@ -51,6 +51,7 @@ const TF_DEBUG_SHADOW_LIMIT = 2000;
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const SKIP_TAGS = new Set([
   'CODE', 'PRE', 'DETAILS', 'SUMMARY', 'SCRIPT', 'STYLE', 'NOSCRIPT',
+  'THINK', 'THINKING', 'THOUGHT', 'REASONING', 'COT', 'RECORDER_THINKING', 'RECORDER-THINKING',
   'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'BUTTON', 'A', 'SVG', 'CANVAS', 'IMG', 'IFRAME'
 ]); const SKIP_CLASSES = new Set([
   'mes_reasoning', 'mes_reasoning_edit', 'reasoning', 'cot', 'cot-box',

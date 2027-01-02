@@ -18,8 +18,8 @@ const {
   buildJsdelivrPackageApiUrl
 } = require('./catalog/releaseEndpointCatalog');
 
-const SCRIPT_VERSION = '2.2.6';
-const WORLDBOOK_VERSION = '2.2.6';
+const SCRIPT_VERSION = '2.2.7';
+const WORLDBOOK_VERSION = '2.2.7';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
 const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;

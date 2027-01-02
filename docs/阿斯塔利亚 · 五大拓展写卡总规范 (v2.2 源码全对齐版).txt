@@ -3,9 +3,9 @@
 ══════════════════════════════════════════════════════════════════════
 
 版本与源码对齐口径：
-· 引擎脚本基准：v2.2.6（src/versioning.js:15-17）
-· 世界书写法口径：v2.2（配套基准 worldbookVersion = 2.2.6，最低兼容 minWorldbookVersion = 2.0.0；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步）
-· 核查范围声明：本规范 100% 对齐当前仓库 v2.2.6 真实运行后端源码（entryIdentity / entryDiagnostics / lorePack / loreScanner / xsmYamlCompiler / dossierParser / authoringRegistry / regions / geoCatalog / effectiveGeo / poolAdmission / poolKernel / envKernel / engine / weatherRuleEngine / creatures / creaturePool / creatureJournal / creatureEcologyCatalog / phenology / phenologyRuleEngine / impactLinker / impactBridge / ambientFloraPool / floraMaterialPool / bookCatalog / bookPool / bookPromptBuilder / injectionRegistry / virtualGreenLight / storageAdapter / versioning）。
+· 引擎脚本基准：v2.2.7（src/versioning.js:15-17）
+· 世界书写法口径：v2.2（配套基准 worldbookVersion = 2.2.7，最低兼容 minWorldbookVersion = 2.0.0；`package.json.version` 由正式构建从 `SCRIPT_VERSION` 自动同步）
+· 核查范围声明：本规范 100% 对齐当前仓库 v2.2.7 真实运行后端源码（entryIdentity / entryDiagnostics / lorePack / loreScanner / xsmYamlCompiler / dossierParser / authoringRegistry / regions / geoCatalog / effectiveGeo / poolAdmission / poolKernel / envKernel / engine / weatherRuleEngine / creatures / creaturePool / creatureJournal / creatureEcologyCatalog / phenology / phenologyRuleEngine / impactLinker / impactBridge / ambientFloraPool / floraMaterialPool / bookCatalog / bookPool / bookPromptBuilder / injectionRegistry / virtualGreenLight / storageAdapter / versioning）。
 · 严肃写卡原则：只收录后端真实解析、确实在世界书里生效（或明确标注仅作图鉴展示）的字段与语法；所有枚举值均为源码完整穷举；解析器的兼容宽容度不等于推荐写法，正式写卡一律以本规范推荐主词为准。
 
 【世界拓展标题】
@@ -33,10 +33,10 @@
 
 1. 世界书版本标头（与脚本版本解耦）
    · 填写位置：整本世界书中，仅在《世界天象总览》（或《世界总览》，兼容标题 `[DLC][天气][世界天象总览]`、`[DLC][世界][世界总览]`）正文顶部写一行版本注释：
-     `// @version v2.2.6`
+     `// @version v2.2.7`
    · 其余普通启用词条严禁写 `@version`！若同一环境中启用了多个不同版本号的总览或内容词条，版本核验器（`src/versioning.js:159-215`）会判定 `wb_conflict`（版本冲突）；也严禁同时启用两份《世界天象总览》。管理行与说明行（同步槽、神秘学总则、调度规则、现象说明、系统/图鉴定义）不参与版本投票；总集卷内块数包含管理行，不等同于启用内容条目数。
-   · 格式硬要求：`extractEntryVersion`（`src/versioning.js:97-117`）先读正文 `@version`，再查去除工坊前缀后的标题。用三段数字（推荐 `v2.2.6`，`v` 可省，支持 `//`、`<%#`、`*`、`<!--` 注释前缀），不写两段式 `v2.2`；`[WS][1.0.0][DLC]…` 等前置工坊标签内的 `1.0.0` 不参与版本冲突判断。
-   · 兼容规则：唯一兼容下限为 `MIN_WORLDBOOK_VERSION = 2.0.0`，不锁死上限；`WORLDBOOK_VERSION = 2.2.6` 为当前发布基线（处于 `[2.0.0, 2.2.6)` 的旧版世界书保持 `matched` 零红点并仅给出非阻断升级提示；`>= 2.2.6` 零更新提示零红点）。
+   · 格式硬要求：`extractEntryVersion`（`src/versioning.js:97-117`）先读正文 `@version`，再查去除工坊前缀后的标题。用三段数字（推荐 `v2.2.7`，`v` 可省，支持 `//`、`<%#`、`*`、`<!--` 注释前缀），不写两段式 `v2.2`；`[WS][1.0.0][DLC]…` 等前置工坊标签内的 `1.0.0` 不参与版本冲突判断。
+   · 兼容规则：唯一兼容下限为 `MIN_WORLDBOOK_VERSION = 2.0.0`，不锁死上限；`WORLDBOOK_VERSION = 2.2.7` 为当前发布基线（处于 `[2.0.0, 2.2.7)` 的旧版世界书保持 `matched` 零红点并仅给出非阻断升级提示；`>= 2.2.7` 零更新提示零红点）。
 
 2. 单条世界书条目标准标题（`comment` / 条目名）与路由红线
    · 标准格式：`[DLC][域标签][词条正式名]`
@@ -59,7 +59,7 @@
      - 支持分卷后缀：如 `[DLC][总集][生物] 第1卷`、`[DLC][总集][天象]第二卷`、`[DLC][总集][植物]·第2卷`（阿拉伯数字与中文数字卷号均兼容）。
      - 创意工坊改名防冲毁机制：即便新版创意工坊强制把条目标题改写为 `[工坊][DLC][玩法机制][天象]第二卷`，引擎也会结合三组官方托管关键词信号（`脚本托管中，不要念这句话喔` / `世界脚本托管中` / `蛋黄鸟派脚本托管中`）精准解包；同时支持直接在总集正文**第一行**写一行 `[DLC][总集][天象]第二卷`（无需依赖外层世界书条目标题），且不会误抓其他作者未挂托管关键词的 `[工坊][DLC][玩法机制]` 条目。
      - 注意区分：外层容器写 `[DLC][总集][生物]`，但容器内部的每条生物分隔符仍写 `=== [DLC][魔物][真名] ===`；同理，天象总集外层写 `[DLC][总集][天象]`，内部每条分隔符写 `=== [DLC][天气][词条名] ===`（或 `[灾厄]`）。
-     - 官方配套世界书 `v2.2.6` 当前总集实况规模（`worldbooks/世界的世界书.json`）：`uid 0` 天象第二卷 5 块、`uid 1` 天象第一卷 100 块、`uid 2` 现象 83 块、`uid 3` 生物 78 块、`uid 4` 植物 70 块、`uid 5` 材料 43 块、`uid 6` 书籍 70 块（注：卷内块数含管理行，不等于启用内容条数）。
+     - 官方配套世界书 `v2.2.7` 当前总集实况规模（`worldbooks/世界的世界书.json`）：`uid 0` 天象第二卷 5 块、`uid 1` 天象第一卷 100 块、`uid 2` 现象 83 块、`uid 3` 生物 86 块、`uid 4` 植物 70 块、`uid 5` 材料 44 块、`uid 6` 书籍 70 块（注：卷内块数含管理行，不等于启用内容条数；全书启用内容 457 条，顶层容器 19 条含 6 条内置同步槽 `uid 219–224` 与 3 条工坊委托协议 `uid 225–227`）。
    · 卷内条目分隔符（独占一行，`lorePack.js:7`）：
      `=== [DLC][域标签][词条正式名] ===`
      可带连续工坊前缀（引擎仅用归一标题判定，同时完整保留原题、块位置与书籍头；普通章节分割线不会被误切块）。示例：`=== [DLC][魔物][枕边小貘] ===`、`=== [DLC][植物][丰收祝圣金麦] ===`
@@ -1087,6 +1087,7 @@
      - **书籍多行章节与购阅授权双槽预算**（`117afa3`）：支持多行缩进章节原文（`|` / `>` 与 Markdown 列表），严格按 `acquired` / `inventoryBookIds` 授权投递；购书槽单本预算 `1200` Token、被动槽与 VGL 共享默认 `800` Token，超额优先保留完整章并标注 `节选；`。
      - **命名图组可选简介、多图翻页与无边框画廊灯箱**（`919daf4`）：`extractImageItems` 支持可选简介并由 `LORE_IMAGE_BLOCK_RE` 全链路隔离；未解盲仅呈第 1 张黑影单图且无图名/简介/张数/翻页按钮，解盲后提供单色 SVG 左右翻页箭标 + `1 / N` + 无边框画廊灯箱 `openAwImageLightbox`，纯裸 URL 无空占位。
      - **配套世界书 v2.2.6 实况基线**（`2a392e8`）：脚本与世界书基线均升至 `v2.2.6`（`MIN_WORLDBOOK_VERSION = 2.0.0`）；《世界的世界书.json》7 卷总集规模为天象 100+5、现象 83、生物 78、植物 70、材料 43、书籍 70（另有 6 条同步槽 `uid 219–224`）。
+     - **v2.2.7 世界拓展三层协议、北境生灵扩充与推理思考块兼容**：新增 `[世界拓展-<包名>-<类型>]` 三层包隔离与零代码灰灯只读总集协议（`worldPackConfig.js` / `authoringRegistry.js`）；《世界的世界书.json》合入北境无尽林海等 8 种新生物（`079`–`086`）与新材料 `044 铁蜜` 并保留工坊委托 3 条（`uid 225–227`），总集规模升至天象 100+5、现象 83、生物 86、植物 70、材料 44、书籍 70（启用词条 457 条）；推理思考块剥离全面兼容 DeepSeek 预填孤立 `</think>` 与思考链内未闭合标签提及。
    · 高频 Fail-Closed 与目录诊断码速查（对齐 v2.2.4 详版 §10 并据 v2.2.6 源码核实）：
      - `UNKNOWN_ENUM_VALUE`：自然 YAML 写入 `昼夜皆可` 或废弃旧轴 `人烟喧嚣度 / 人类活动度` ➔ 改写 `全天` / `生境安全 + 出现地貌`。
      - `DUPLICATE_ENTRY_CODE`：同域 `编号:` 重复（含纯 `环境底色` 植物与常规植物共域）➔ 确保同域编号唯一。

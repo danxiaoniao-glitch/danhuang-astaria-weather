@@ -7,6 +7,8 @@ const {
   DEFAULT_NATIVE_OPENING_HERO
 } = require('../src/catalog/worldbookTitleCatalog');
 const { inspectWorldbookCompatibility } = require('../src/versioning');
+const { expandWorldbookPackRows } = require('../src/lorePack');
+const { createDomainRegistry } = require('../src/domainRegistry');
 const { readDomainManifests, createManifestDomain } = require('../src/authoringRegistry');
 const { parseWorldPackHeroMap, readWorldPackRegistry } = require('../src/worldPackConfig');
 
@@ -253,4 +255,14 @@ fields:
   assert.equal(Boolean(geoEntries[0].defaultMasked), false);
   assert.equal(geoEntries[1].name, '禁断灰塔');
   assert.equal(geoEntries[1].defaultMasked, true);
+
+  // Regression: loreScanner pre-expands via expandWorldbookPackRows before syncManifests
+  const scannerExpanded = expandWorldbookPackRows(rows);
+  const postScanPack = readWorldPackRegistry(scannerExpanded, readDomainManifests(scannerExpanded, []));
+  assert.equal(postScanPack.virtualManifests.length, 1);
+  const domReg = createDomainRegistry();
+  domReg.ingest(scannerExpanded, {}, { upsert: [createManifestDomain(postScanPack.virtualManifests[0])] });
+  const postScanGeoEntries = domReg.getCatalog(postScanPack.virtualManifests[0].id).all;
+  assert.equal(postScanGeoEntries.length, 2);
+  assert.equal(postScanGeoEntries[1].defaultMasked, true);
 });

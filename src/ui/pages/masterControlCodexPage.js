@@ -10,7 +10,7 @@ const {
 // collapsible token disclosure, horizontal/vertical toolbar switch, custom HUD applets),
 // and view settings popover.
 
-const { DEFAULT_CDN_REPO, DEFAULT_FEEDBACK_REPO, AUTHOR_DISCORD_URL, resolveFeedbackRepoSlug } = require('../../catalog/releaseEndpointCatalog');
+const { DEFAULT_CDN_REPO, AUTHOR_DISCORD_URL, isValidExternalHttpsUrl } = require('../../catalog/releaseEndpointCatalog');
 const { esc, num, setClassFlag } = require('../host/domUtils');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
 const { renderMasterFrequency, captureMasterFrequencyState, bindMasterFrequency } = require('../units/masterFrequencyUnit');
@@ -575,10 +575,9 @@ function createMasterControlCodexPage(ctx) {
           <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-dc="1">前往作者 Discord</button>
           ${FEEDBACK_ENDPOINT ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-send="1">直达投递</button>' : ''}
           <button type="button" class="aw-mod-toggle" data-aw-fb-copy="1">复制规范报告</button>
-          <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
         </div>
-        ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--aw-book-brass, #b8924a)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
-        <div class="aw-mod-desc" style="font-size:calc(10.5px * var(--aw-font-scale, 1));opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
+        ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" data-aw-fb-status="1" style="color:var(--aw-book-brass, #b8924a);user-select:text;-webkit-user-select:text;overflow-wrap:anywhere">${esc(UI.feedbackStatusMsg)}</div>` : ''}
+        <div class="aw-mod-desc" style="font-size:calc(10.5px * var(--aw-font-scale, 1));opacity:0.78">提示：复制报告后前往作者 Discord 反馈帖粘贴（可附上截图一并发送）；恶意辱骂将直接屏蔽。</div>
       </div>` : ''}
     </div>`;
 
@@ -985,30 +984,68 @@ function createMasterControlCodexPage(ctx) {
       if (fbDc) {
         fbDc.onclick = ev => {
           ev.stopPropagation();
-          try {
-            const Win = (ownerDoc && ownerDoc.defaultView) || host;
-            if (Win && typeof Win.open === 'function') Win.open(AUTHOR_DISCORD_URL, '_blank', 'noopener');
-            UI.feedbackStatusMsg = '已打开作者 Discord 页面（可点击「复制规范报告」粘贴发送）';
-          } catch (e) {
-            UI.feedbackStatusMsg = '请前往 Discord：' + AUTHOR_DISCORD_URL;
+          const targetUrl = String(AUTHOR_DISCORD_URL || '').trim();
+          if (!isValidExternalHttpsUrl(targetUrl)) {
+            UI.feedbackStatusMsg = '反馈链接配置异常，请稍后重试';
+            renderMaster(true);
+            return;
           }
-          renderMaster(true);
-        };
-      }
-      const fbGh = mp.querySelector('[data-aw-fb-gh]');
-      if (fbGh) {
-        fbGh.onclick = ev => {
-          ev.stopPropagation();
-          const repoSlug = resolveFeedbackRepoSlug(cdnCfg && cdnCfg.repo, opts.defaultFeedbackRepo || DEFAULT_FEEDBACK_REPO || defaultRepo);
-          const title = encodeURIComponent(`[${UI.feedbackCategory}] ${(UI.feedbackBody || '反馈').slice(0, 36)}`);
-          const body = encodeURIComponent(formatFeedbackMarkdown(curVer));
-          const issueUrl = `https://github.com/${repoSlug}/issues/new?title=${title}&body=${body}`;
+          const winCandidates = [];
           try {
-            const Win = (ownerDoc && ownerDoc.defaultView) || host;
-            if (Win && typeof Win.open === 'function') Win.open(issueUrl, '_blank', 'noopener');
-            UI.feedbackStatusMsg = '已打开反馈提交页（如有截图请在页面直接粘贴）✓';
-          } catch (e) {
-            UI.feedbackStatusMsg = '请访问：' + issueUrl;
+            if (host && host.top && typeof host.top.open === 'function') winCandidates.push(host.top);
+          } catch (e) { /* cross-origin top */ }
+          if (host && typeof host.open === 'function' && !winCandidates.includes(host)) winCandidates.push(host);
+          const docWin = ownerDoc && ownerDoc.defaultView;
+          if (docWin && typeof docWin.open === 'function' && !winCandidates.includes(docWin)) winCandidates.push(docWin);
+
+          let openedHandle = null;
+          let openThrew = false;
+          for (const w of winCandidates) {
+            try {
+              openedHandle = w.open(targetUrl, '_blank', 'noopener,noreferrer');
+              if (openedHandle) break;
+            } catch (e) {
+              openThrew = true;
+              openedHandle = null;
+            }
+          }
+
+          if (!openedHandle && ownerDoc && typeof ownerDoc.createElement === 'function') {
+            try {
+              const anchor = ownerDoc.createElement('a');
+              if (anchor && typeof anchor.setAttribute === 'function') {
+                anchor.setAttribute('href', targetUrl);
+                anchor.setAttribute('target', '_blank');
+                anchor.setAttribute('rel', 'noopener noreferrer');
+                anchor.style && (anchor.style.display = 'none');
+                const mountTarget = ownerDoc.body || ownerDoc.documentElement;
+                if (mountTarget && typeof mountTarget.appendChild === 'function') mountTarget.appendChild(anchor);
+                if (typeof anchor.click === 'function') anchor.click();
+                if (typeof anchor.remove === 'function') anchor.remove();
+                else if (anchor.parentNode && typeof anchor.parentNode.removeChild === 'function') anchor.parentNode.removeChild(anchor);
+              }
+            } catch (e) {
+              openThrew = true;
+            }
+          }
+
+          if (openedHandle && !openThrew) {
+            UI.feedbackStatusMsg = '已打开作者 Discord 反馈帖（复制报告后前往作者 Discord 反馈帖粘贴）';
+          } else {
+            let copied = false;
+            try {
+              const nav = (docWin && docWin.navigator)
+                || (host && host.navigator)
+                || (typeof navigator !== 'undefined' ? navigator : null);
+              if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+                const p = nav.clipboard.writeText(targetUrl);
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+                copied = true;
+              }
+            } catch (e) { /* clipboard unavailable */ }
+            UI.feedbackStatusMsg = copied
+              ? `若新窗口被当前环境拦截，已自动复制反馈帖直链，可直接粘贴或手动选中打开：${targetUrl}`
+              : `若新窗口被当前环境拦截，请手动选中复制下方反馈帖直链打开：${targetUrl}`;
           }
           renderMaster(true);
         };
@@ -1026,10 +1063,10 @@ function createMasterControlCodexPage(ctx) {
             const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
             const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
             if (!isActiveContinuation()) return;
-            UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
+            UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可复制报告后前往作者 Discord 反馈帖粘贴';
           } catch (e) {
             if (!isActiveContinuation()) return;
-            UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
+            UI.feedbackStatusMsg = '网络异常，可复制报告后前往作者 Discord 反馈帖粘贴';
           }
           if (isActiveContinuation()) renderMaster(true);
         };

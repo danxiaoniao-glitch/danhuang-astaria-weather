@@ -1,6 +1,7 @@
 const {
   findPublicTermRows
 } = require('./textFloatTermIndexUnit');
+const { bookTagStripHiddenBlocks } = require('./bookTagDomUnit');
 const { esc } = require('../host/domUtils');
 const { renderUiIcon } = require('../../icons');
 
@@ -99,7 +100,7 @@ function createTextFloatDisclosureRenderer(deps) {
     const domHasLiteralTags = domLiteralEls.length > 0 || domLiteralTextNodes.length > 0;
 
     const rawSource = typeof rawLookup?.text === 'string'
-      ? rawLookup.text.replace(/<(?:think|thinking)\b[^>]*>[\s\S]*?<\/(?:think|thinking)>/gi, '')
+      ? bookTagStripHiddenBlocks(rawLookup.text)
       : null;
     const rawHasTags = rawSource != null
       && (LITERAL_TAG_TEST_RE.test(rawSource) || ESC_TAG_TEST_RE.test(rawSource));

@@ -434,9 +434,9 @@ test('All 5 codex pages render 当前地区 right next to 全览, share UI.codex
 
   const expectedTotals = {
     weather: { all: 104, here: 33 },
-    creature: { all: 148, here: 86 },
+    creature: { all: 156, here: 86 },
     phenology: { all: 83, here: 33 },
-    material: { all: 43, here: 4 },
+    material: { all: 44, here: 4 },
     book: { all: 70, here: 36 }
   };
 

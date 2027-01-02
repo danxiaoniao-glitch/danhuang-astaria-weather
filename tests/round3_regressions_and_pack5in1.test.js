@@ -429,3 +429,49 @@ test('official HTML converter: five domain DTOs, compatibility and byte-bounded 
     r === candidate ? r.content.replace(/景象: [^\n]+/u, '景象: 分块边界回归标记。') : r.content]));
   assert.deepEqual(expandWorldbookPackRows([{ comment: '[DLC][总集][天气]', disable: true, content: source.content }]), []);
 });
+
+test('DeepSeek reasoning compatibility: prefilled orphan </think>, unclosed inner tags inside <think>, raw <think> DOM skip, and streaming unclosed-tag resilience', () => {
+  const { readVisibleDossierText, extractNarrativeBodyForCodex, extractAcquiredItemsFromMessage } = require('../src/dossierParser');
+  const { isNodeSkipped } = require('../src/textFloat');
+  const { bookTagStripHiddenBlocks } = require('../src/ui/units/bookTagDomUnit');
+  const { textFloatUnclosedDisclosureTag } = require('../src/ui/units/textFloatStreamUnit');
+
+  // 1. DeepSeek prefilled reasoning (orphan closing </think> without opening <think>) never leaks CoT terms/tags/items
+  const prefilled = [
+    '先思考场景：不要写『流星雨』，不要输出 <world_appear>雪绒蛾</world_appear> 或 <item_info>铁蜜 × 1</item_info>。',
+    '</think>',
+    '<gametxt>雪夜提灯走过山谷，天际浮现『霞光』。<item_info>纯水 × 1</item_info></gametxt>',
+    '<world_appear>暖袋蝠</world_appear>'
+  ].join('\n');
+  assert.equal(extractNarrativeBodyForCodex(prefilled), '雪夜提灯走过山谷，天际浮现『霞光』。 纯水 × 1');
+  const prefilledVisible = readVisibleDossierText(prefilled, false, { preserveDisclosureTags: true }).replace(/\s+/g, ' ');
+  assert.equal(prefilledVisible, '雪夜提灯走过山谷，天际浮现『霞光』。 纯水 × 1 <world_appear>暖袋蝠</world_appear>');
+  assert.deepEqual(extractAcquiredItemsFromMessage(prefilled), ['纯水']);
+  assert.equal(bookTagStripHiddenBlocks(prefilled).includes('雪绒蛾'), false);
+  assert.equal(bookTagStripHiddenBlocks(prefilled).includes('暖袋蝠'), true);
+
+  // 2. Unclosed system/hidden tags rehearsed inside <think>...</think> (e.g. <tp>, <weather_current>, <UpdateVariable>) never swallow post-</think> narrative or JSONPatch
+  const unclosedInner = [
+    '<think>检查 <weather_current> 与 <tp> 和 <UpdateVariable> 标签，不要输出半截 <world_appear> 标签，也不要写『流星雨』。</think>',
+    '<gametxt>晨风拂过松林，『凝露』挂满枝头。</gametxt>',
+    '<world_appear>铁木蜂</world_appear>',
+    '<UpdateVariable><JSONPatch>[{"op":"add","path":"/主角/背包/铁蜜","value":1}]</JSONPatch></UpdateVariable>'
+  ].join('\n');
+  assert.equal(extractNarrativeBodyForCodex(unclosedInner), '晨风拂过松林，『凝露』挂满枝头。');
+  assert.ok(readVisibleDossierText(unclosedInner, false, { preserveDisclosureTags: true }).includes('<world_appear>铁木蜂</world_appear>'));
+  assert.deepEqual(extractAcquiredItemsFromMessage(unclosedInner), ['铁蜜']);
+  assert.equal(textFloatUnclosedDisclosureTag(unclosedInner), false, 'unclosed <world_appear> mention inside <think> must not permanently freeze floor streaming state');
+
+  // 3. Truncated unclosed <think> at end of message never leaks spoiler tags or triggers false unclosed disclosure tag freeze
+  const truncatedThink = '<think>正在构思是否让 <world_appear>雪原盲虫';
+  assert.equal(extractNarrativeBodyForCodex(truncatedThink), '');
+  assert.equal(textFloatUnclosedDisclosureTag(truncatedThink), false);
+
+  // 4. Raw <think> / <thinking> / <reasoning> custom HTML elements in .mes_text DOM are skipped by textFloat scanner
+  const root = { nodeType: 1, tagName: 'DIV' };
+  for (const tag of ['THINK', 'THINKING', 'THOUGHT', 'REASONING', 'COT', 'RECORDER_THINKING']) {
+    const thinkEl = { nodeType: 1, tagName: tag, parentNode: root, parentElement: root };
+    const textNode = { nodeType: 3, nodeValue: '『流星雨』', parentNode: thinkEl, parentElement: thinkEl };
+    assert.equal(isNodeSkipped(textNode, root), true, `raw <${tag.toLowerCase()}> DOM element must be skipped`);
+  }
+});

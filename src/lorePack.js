@@ -66,11 +66,21 @@ function expandWorldbookPackRows(rows) {
   for (const row of list) {
     if (!row || row._isPackedBlock) { expanded.push(row); continue; }
     const title = readWorldbookRowTitle(row);
+    const titleExpansion = parseWorldExpansionTitle(title);
     const text = String(row.content || '');
     const firstLineHeader = readWorldbookPackFirstLineHeader(text);
     const managedKey = worldbookHasManagedKey(row);
     const blocks = text.includes('===') ? [...text.matchAll(loreScannerPackDelimiter)].filter(m => loreScannerPackBlockTitle(m[1], managedKey)) : [];
-    const named = parseWorldExpansionTitle(title)?.isPack || loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
+    const isDisplayOnlyPack = Boolean(
+      blocks.length
+      && (titleExpansion?.isDisplayOnly || /^\s*<%#/u.test(text))
+      && blocks.every(m => parseWorldExpansionTitle(m[1])?.isDisplayOnly)
+    );
+    if (isDisplayOnlyPack && (row.enabled === false || row.disable === true || /^\s*<%#/u.test(text))) {
+      expanded.push(row);
+      continue;
+    }
+    const named = titleExpansion?.isPack || loreScannerPackTitle.test(worldbookDlcTitle(title)) || Boolean(firstLineHeader && blocks.length);
     if (!named && !(blocks.length && (managedKey || !/^\[DLC\]\[(?:玩法机制|扩展|拓展)\]/u.test(worldbookDlcTitle(title))))) {
       expanded.push(row);
       continue;

@@ -1,7 +1,7 @@
 const { esc } = require('../host/domUtils');
 const { bookShelfCardCoverHtml, bookShelfCardBindCovers } = require('./bookShelfCardUnit');
 const {
-  BOOK_TAG_STRIP_HIDDEN_RE,
+  bookTagStripHiddenBlocks,
   bookTagCleanText,
   bookTagExtractAnchors,
   bookTagRemoveDomNode,
@@ -30,7 +30,7 @@ function bookReadBannerNormalizeTitle(raw) {
 
 function bookReadBannerParseTags(rawText) {
   if (typeof rawText !== 'string' || !rawText) return [];
-  const cleanedSource = rawText.replace(BOOK_TAG_STRIP_HIDDEN_RE, ' ');
+  const cleanedSource = bookTagStripHiddenBlocks(rawText);
   const out = [];
   for (const m of cleanedSource.matchAll(BOOK_READ_TAG_RE)) {
     const rawBody = m[1] ?? m[2] ?? '';

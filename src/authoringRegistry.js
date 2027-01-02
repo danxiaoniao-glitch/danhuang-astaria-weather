@@ -332,7 +332,7 @@ function createManifestDomain(manifest) {
       if (!Number.isSafeInteger(turnCtx?.msgId) || !Array.isArray(evalResult?.pickedIds)) return [];
       return evalResult.pickedIds.filter(id=>typeof id==='string'&&id).map(entryId=>({domain:m.id,entryId,slot:Number.isSafeInteger(turnCtx.slot)?turnCtx.slot:null,
         siteKey:typeof turnCtx.siteKey==='string'?turnCtx.siteKey:null,originFloor:turnCtx.msgId}));
-    }} : {}), worldbook:{parseEntries},
+    }} : {}), worldbook:{includeDisabled:isVirtualDisplay,parseEntries},
     evaluate({ envView, catalog, poolPolicy = {}, signalCtx, turnCtx }) {
       if (m.mode === 'codex_only') return { pickedIds: [], customSummary: '' };
       const items = [];

@@ -206,12 +206,12 @@ test('B03: enabled occult rules, management slots and definitions do not vote on
   const rows = mainRows.map(row => row.uid === 38 ? { ...row, disable: false, enabled: true } : row);
   const result = inspectWorldbookCompatibility(rows);
   assert.equal(result.status, 'matched');
-  assert.equal(result.installedWorldbook, '2.2.6');
+  assert.equal(result.installedWorldbook, '2.2.7');
   const blocks = expandWorldbookPackRows(rows).filter(row => row._isPackedBlock);
-  assert.equal(blocks.length, 449);
+  assert.equal(blocks.length, 458);
   assert.deepEqual(blocks.filter(row => classifyWorldbookEntry(row)?.role !== 'entry').map(row => row.comment), ['[DLC][天气][交融天象论]']);
-  assert.equal(result.enabledLoreCount, 448);
-  assert.equal(result.loreCount, 448);
+  assert.equal(result.enabledLoreCount, 457);
+  assert.equal(result.loreCount, 457);
   assert.equal(inspectWorldbookCompatibility(mainRows).enabledLoreCount, result.enabledLoreCount);
   const content = { comment: '[DLC][植物][月灯花]' };
   for (const title of ['[灾厄][交融天象论]', '[灾厄][随机灾厄调度器]', '[天气][前端同步注入]', '[天气][前端天象同步注入]',
@@ -253,10 +253,10 @@ test('A02: Tavern strategy key arrays and key objects require exact official key
   assert.equal(worldbookHasManagedKey({ constant: true, strategy: { type: 'constant', keys: ['普通词', '世界脚本托管中说明'] } }), false);
 });
 
-test('A07: prefixed pack delimiters preserve all 449 entries, titles, book metadata and prose dividers', () => {
+test('A07: prefixed pack delimiters preserve all 458 entries, titles, book metadata and prose dividers', () => {
   const prefixed = mainRows.map(row => ({ ...row, content: row.content.replace(/^=== \[DLC\]/gm, '=== [WS][DLC]') }));
   const blocks = expandWorldbookPackRows(prefixed).filter(row => row._isPackedBlock);
-  assert.equal(blocks.length, 449);
+  assert.equal(blocks.length, 458);
   assert.ok(blocks.every(row => row.comment.startsWith('[WS][DLC]')));
   assert.match(blocks.find(row => row.comment.includes('[书籍]')).content, /^编号: 001/m);
   const titles = ['[工坊][世界拓展-植物][月灯花]', '[DLC][玩法机制][天气][夜雨]'];

@@ -55,12 +55,44 @@ function parseIndentedFields(text, options = {}) {
   return { roots, children, lineEntries, warnings, lineCount: lines.length, source };
 }
 
+const DOSSIER_OPAQUE_REASONING_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning)$/i;
 const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|world_books|world_book_shop|book_shop_prompt|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
+
+// Strip DeepSeek / prefill-mode leading reasoning prefix ending with an orphan closing
+// </think> (or &lt;/think&gt;) that has no prior matching opening tag, plus escaped reasoning pairs.
+function dossierPrecleanReasoning(raw) {
+  let s = String(raw ?? '');
+  if (!s) return '';
+  const scanRe = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<(\/?)(recorder[-_]thinking|thinking|thought|think|cot|reasoning)\b[^>]*>|&lt;(\/?)(recorder[-_]thinking|thinking|thought|think|cot|reasoning)\b[^&]*&gt;/gi;
+  let depth = 0;
+  let lastOrphanCloseEnd = -1;
+  for (const m of s.matchAll(scanRe)) {
+    const tag = (m[2] || m[4] || '').toLowerCase();
+    if (!tag) continue;
+    const isClose = (m[1] || m[3]) === '/';
+    const isSelfClose = m[0].endsWith('/>') || /\/&gt;$/i.test(m[0]);
+    if (isClose) {
+      if (depth === 0) lastOrphanCloseEnd = m.index + m[0].length;
+      else depth -= 1;
+    } else if (!isSelfClose) {
+      depth += 1;
+    }
+  }
+  if (lastOrphanCloseEnd > 0) {
+    s = ' ' + s.slice(lastOrphanCloseEnd);
+  }
+  if (s.includes('&lt;')) {
+    s = s
+      .replace(/&lt;(recorder[-_]thinking|thinking|thought|think|cot|reasoning)\b[^&]*&gt;[\s\S]*?&lt;\/\1\s*&gt;/gi, ' ')
+      .replace(/&lt;(?:recorder[-_]thinking|thinking|thought|think|cot|reasoning)\b[^&]*&gt;[\s\S]*$/gi, ' ');
+  }
+  return s;
+}
 
 // Scan boundaries before selecting gametxt. This deliberately prevents a gametxt
 // nested inside analysis/thinking from becoming visible to any caller.
 function readVisibleDossierText(text, preferGameText = true, { preserveDisclosureTags = false } = {}) {
-  const source = String(text ?? '');
+  const source = dossierPrecleanReasoning(text);
   if (!source) return '';
   const tokens = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<\/?([\w-]+)\b[^>]*(?:>|$)/g;
   const stack = [];
@@ -72,14 +104,25 @@ function readVisibleDossierText(text, preferGameText = true, { preserveDisclosur
     cursor = token.index + token[0].length;
     const tag = token[1]?.toLowerCase();
     if (!tag) continue;
-    if (DOSSIER_HIDDEN_TAG.test(tag.replace(/-/g, '_'))) {
-      if (token[0].startsWith('</')) {
-        if (stack[stack.length - 1] === tag) stack.pop();
-      } else if (!token[0].endsWith('/>')) stack.push(tag);
+    const normTag = tag.replace(/-/g, '_');
+    const isClose = token[0].startsWith('</');
+    const isSelfClose = token[0].endsWith('/>');
+    if (stack.length && DOSSIER_OPAQUE_REASONING_TAG.test(stack[0].replace(/-/g, '_'))) {
+      if (isClose && normTag === stack[0].replace(/-/g, '_')) {
+        stack.length = 0;
+        visible += ' ';
+      }
+      continue;
+    }
+    if (DOSSIER_HIDDEN_TAG.test(normTag)) {
+      if (isClose) {
+        const matchIdx = stack.lastIndexOf(tag);
+        if (matchIdx !== -1) stack.length = matchIdx;
+      } else if (!isSelfClose) stack.push(tag);
       if (!stack.length) visible += ' ';
     } else if (!stack.length) {
       if (preserveDisclosureTags && (tag === 'world_appear' || tag === 'books_info' || tag === 'world_book_shelf' || tag === 'world_book_read')) {
-        disclosure = token[0].startsWith('</') ? null : tag;
+        disclosure = isClose ? null : tag;
         visible += token[0];
       } else if (tag === 'gametxt') {
         disclosure = null;
@@ -271,7 +314,7 @@ function dossierParserExtractPatchItems(updateVarXml) {
 }
 
 function extractAcquiredItemsFromMessage(rawText) {
-  const source = String(rawText ?? '');
+  const source = dossierPrecleanReasoning(rawText);
   if (!source || (!source.includes('<') && !source.includes('&lt;'))) return [];
   const cleaned = source
     .replace(DOSSIER_ITEM_STRIP_NOISE_RE, ' ')
@@ -288,6 +331,13 @@ function extractAcquiredItemsFromMessage(rawText) {
     const normTag = tag.replace(/-/g, '_');
     const isClose = rawTag.startsWith('</');
     const isSelfClose = rawTag.endsWith('/>');
+    if (stack.length && DOSSIER_OPAQUE_REASONING_TAG.test(stack[0].replace(/-/g, '_'))) {
+      if (isClose && normTag === stack[0].replace(/-/g, '_')) {
+        stack.length = 0;
+      }
+      cursor = token.index + rawTag.length;
+      continue;
+    }
     if (normTag === 'updatevariable') {
       if (!stack.length) {
         visibleHtml += cleaned.slice(cursor, token.index);
@@ -295,8 +345,9 @@ function extractAcquiredItemsFromMessage(rawText) {
           stack.push(tag);
           updateStart = token.index + rawTag.length;
         }
-      } else if (isClose && stack[stack.length - 1] === tag) {
-        stack.pop();
+      } else if (isClose && stack.includes(tag)) {
+        const matchIdx = stack.lastIndexOf(tag);
+        stack.length = matchIdx;
         if (!stack.length && updateStart >= 0) {
           updateBlocks.push(cleaned.slice(updateStart, token.index));
           updateStart = -1;
@@ -310,7 +361,8 @@ function extractAcquiredItemsFromMessage(rawText) {
     if (isHidden) {
       if (!stack.length) visibleHtml += cleaned.slice(cursor, token.index);
       if (isClose) {
-        if (stack[stack.length - 1] === tag) stack.pop();
+        const matchIdx = stack.lastIndexOf(tag);
+        if (matchIdx !== -1) stack.length = matchIdx;
       } else if (!isSelfClose) {
         stack.push(tag);
       }
