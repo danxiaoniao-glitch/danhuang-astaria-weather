@@ -12,7 +12,7 @@
   - `build.js`：将 `ORDER_PLAYER`（133 模块）/ `ORDER_DEV`（136 模块）平铺拼装进单文件 IIFE 并执行 `assertNoTopLevelCollisions` 顶层符号冲突检查（根目录仅自动镜像 3 件玩家正式产物并自动清理开发版/云端加载器残留）。模块只允许解构 `require` 与末尾单一 `module.exports = { ... };`，顶层私有符号必须带模块前缀。
   - `tests/`：116 个单测、浏览器验收脚本与夹具文件（含 110 个 `*.test.js`）。
   - `roming/`：临时分析脚本、测试夹具、截图与草稿唯一存放区（已被 `.gitignore` 忽略），严禁在仓库其他位置留存临时文件，严禁在 `roming/` 下建影子代码目录再搬回 `src/`。
-  - `docs/`：**严格洁净区，仅保留 4 个文件**：`ENGINE_REFERENCE.md`、`FRONTEND_ARCHITECTURE.md`、`阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt`、`命定拓展-魔兽拓展_已配图.json`。
+  - `docs/`：**严格洁净区，仅保留 5 个文件**：`ENGINE_REFERENCE.md`、`FRONTEND_ARCHITECTURE.md`、`阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt`、`世界书扉页写法指南.md`、`命定拓展-魔兽拓展_已配图.json`。
 - **构建产物映射（6 件 `dist/` + 3 件根目录镜像）**：
   - `dist/` 保留全部 6 件：`astaria-weather.bundle.js`、`astaria-weather.dev.bundle.js`、`阿斯塔利亚 · 世界.json`、`阿斯塔利亚 · 世界 [开发版].json`、`阿斯塔利亚 · 世界 [云端热更加载器].json`、`version.json`。
   - 仓库根目录仅保留 3 件正式镜像：`astaria-weather.bundle.js`、`阿斯塔利亚 · 世界.json`、`version.json`（删除根目录多余的开发版/云端加载器副本），且与 `dist/` 同名文件逐字节一致。
@@ -61,7 +61,7 @@
   1. `docs/ENGINE_REFERENCE.md`（后端引擎参考手册）
   2. `docs/FRONTEND_ARCHITECTURE.md`（前端设计架构工程书）
   3. `docs/阿斯塔利亚 · 五大拓展写卡总规范 (v2.2 源码全对齐版).txt`（拓展写卡总规范）
-- **保持 `docs/` 洁净**：严禁在 `docs/` 中新建临时设计稿、审计报告或过程文档；临时文档一律放入 `roming/<任务目录>/`。
+- **保持 `docs/` 洁净**：除上述核心文档与已收录的专题作者速查（如 `docs/世界书扉页写法指南.md`）外，严禁在 `docs/` 中新建临时设计稿、审计报告或过程文档；临时文档一律放入 `roming/<任务目录>/`。若后续新增多份作者指南，再按需统一归入子目录并同步本表。
 
 ---
 
