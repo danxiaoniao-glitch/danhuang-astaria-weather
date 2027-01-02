@@ -429,4 +429,4 @@ node tests/creature-fragment-prompts.js
   - `readWorldPackRegistry` 按 `manifest.packId` → `关联世界书` 前缀归并 → 三层 `packLabel` → 原生 `'world'` 构建世界包注册表，并为无 Manifest 的三层纯展示类（如地理、势力画册）自动合成 `mode: 'codex_only'` 虚拟 Manifest 描述符（默认全公开免解锁，支持条目级或字段级 `默认遮罩: 是` 及 `暗层:` 可选遮罩）。
   - `src/authoringRegistry.js` 校验三层 `entryPrefix` 的 `packLabel` 一致性，透传经过净化的 `packId / packLabel / packSummary / packAuthor / packCover`，并为所有 `slot === 'illustration'` 字段保留完整 `imageMap` 多图与图注数组。
 - **只读冻结查询出口与前端切包画廊衔接**：
-  - `src/turnExtensionService.js` `syncManifests` 合并显式 Manifest 与虚拟只读展示域，并通过 `astariaApi.codex.getWorldPacks()` 暴露深度冻结的只读世界包、三档扉页 FNV-1a 哈希与主题白名单声明（零触碰推演抽选内核与存档账本）；前端由 `codexPackSwitcherUnit` 复用 `#__aw_lightbox__` 无框画廊灯箱渲染圆角方徽标矩阵（无自定义 `coverUrl` 时自动回退 `codexPackEmblemsUnit` 内置矢量徽标，识别《命定之诗》相关包自动采用官方 `v1.svg` 徽标）。
+  - `src/turnExtensionService.js` `syncManifests` 合并显式 Manifest 与虚拟只读展示域，并通过 `astariaApi.codex.getWorldPacks()` 暴露深度冻结的只读世界包、三档扉页 FNV-1a 哈希与主题白名单声明（零触碰推演抽选内核与存档账本）；前端由 `codexPackSwitcherUnit` 复用 `#__aw_lightbox__` 无框画廊灯箱渲染无外层卡片框的圆角方徽标矩阵（无自定义 `coverUrl` 时原生《阿斯塔利亚 · 世界》采用专属暮蓝星典 `v1.svg` 徽标，所有非原生拓展包统一回退 `codexPackEmblemsUnit` 中性矢量徽标）。

@@ -38,7 +38,7 @@ const LIGHTBOX_SYNC_VARS = [
   '--aw-chat-font'
 ];
 
-const LIGHTBOX_STYLE_VER = 'frameless-gallery-v3';
+const LIGHTBOX_STYLE_VER = 'frameless-gallery-v4';
 
 const ZOOM_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10 2 14 2 14 6"></polyline><polyline points="6 14 2 14 2 10"></polyline><line x1="14" y1="2" x2="9.5" y2="6.5"></line><line x1="2" y1="14" x2="6.5" y2="9.5"></line></svg>';
 const GALLERY_PREV_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10.2 3.2 5.4 8 10.2 12.8"></polyline></svg>';
@@ -258,6 +258,7 @@ function ensureLightboxStyles(doc) {
       display: inline-block;
       max-width: min(94vw, 880px);
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      text-wrap: balance;
       font: 500 calc(12px * var(--aw-font-scale, 1))/1.45 "Noto Serif SC", "Noto Sans SC", "Microsoft YaHei", serif;
       color: rgba(244, 235, 220, 0.88);
       letter-spacing: 0.03em;
@@ -273,36 +274,37 @@ function ensureLightboxStyles(doc) {
     }
     #__aw_lightbox__ .aw-lb-pack-grid {
       margin: auto;
-      display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch;
-      gap: 24px 22px;
+      display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start;
+      gap: 28px 28px;
       width: min(92vw, 960px); max-width: 100%;
       padding: 8px 4px;
     }
     #__aw_lightbox__ .aw-lb-pack-card {
       appearance: none; -webkit-appearance: none;
-      flex: 0 0 208px; width: 208px; max-width: calc((100% - 22px) / 2);
+      flex: 0 0 228px; width: 228px; max-width: calc((100% - 28px) / 2);
       min-width: 164px;
-      margin: 0; padding: 16px 14px 14px;
-      border-radius: 18px;
-      border: 1px solid rgba(255, 244, 224, 0.12);
-      background: rgba(20, 17, 14, 0.44);
+      margin: 0; padding: 8px 6px;
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
       color: #f7eedc; font: inherit;
-      cursor: pointer; text-align: center;
+      cursor: default; text-align: center;
       display: flex; flex-direction: column; align-items: center; gap: 10px;
-      transition: transform 0.2s cubic-bezier(.22, 1, .36, 1), border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.2s ease;
-    }
-    #__aw_lightbox__ .aw-lb-pack-card:hover,
-    #__aw_lightbox__ .aw-lb-pack-card:focus-visible {
-      transform: translateY(-2px);
-      border-color: rgba(235, 202, 140, 0.78);
-      background: rgba(30, 24, 19, 0.70);
-      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.54);
       outline: none;
     }
+    #__aw_lightbox__ .aw-lb-pack-card:hover,
+    #__aw_lightbox__ .aw-lb-pack-card:focus-visible,
     #__aw_lightbox__ .aw-lb-pack-card.is-active {
-      border-color: rgba(224, 186, 118, 0.76);
-      background: rgba(34, 27, 20, 0.68);
-      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.50), inset 0 0 0 1px rgba(235, 202, 140, 0.24);
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      outline: none;
+    }
+    #__aw_lightbox__ .aw-lb-pack-badge-wrap,
+    #__aw_lightbox__ .aw-lb-pack-title-row,
+    #__aw_lightbox__ .aw-lb-pack-desc {
+      cursor: pointer;
     }
     #__aw_lightbox__ .aw-lb-pack-badge-wrap {
       position: relative;
@@ -314,15 +316,34 @@ function ensureLightboxStyles(doc) {
       border-radius: 23px;
       object-fit: cover; display: block; user-select: none;
       box-shadow: 0 14px 34px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 244, 224, 0.14);
+      transition: transform 0.2s cubic-bezier(.22, 1, .36, 1), box-shadow 0.2s ease;
+    }
+    #__aw_lightbox__ .aw-lb-pack-card:focus-visible .aw-lb-pack-badge,
+    #__aw_lightbox__ .aw-lb-pack-badge-wrap:hover .aw-lb-pack-badge,
+    #__aw_lightbox__ .aw-lb-pack-card:has(.aw-lb-pack-title-row:hover, .aw-lb-pack-desc:hover) .aw-lb-pack-badge {
+      transform: translateY(-3px) scale(1.03);
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.70), 0 0 0 1.5px rgba(235, 202, 140, 0.72);
     }
     #__aw_lightbox__ .aw-lb-pack-card.is-active .aw-lb-pack-badge {
       box-shadow: 0 16px 38px rgba(0, 0, 0, 0.68), 0 0 0 2px rgba(232, 195, 126, 0.88);
+    }
+    #__aw_lightbox__ .aw-lb-pack-card.is-active:focus-visible .aw-lb-pack-badge,
+    #__aw_lightbox__ .aw-lb-pack-card.is-active .aw-lb-pack-badge-wrap:hover .aw-lb-pack-badge,
+    #__aw_lightbox__ .aw-lb-pack-card.is-active:has(.aw-lb-pack-title-row:hover, .aw-lb-pack-desc:hover) .aw-lb-pack-badge {
+      transform: translateY(-3px) scale(1.03);
+      box-shadow: 0 22px 46px rgba(0, 0, 0, 0.74), 0 0 0 2px rgba(238, 205, 140, 0.96);
     }
     #__aw_lightbox__ .aw-lb-pack-dot {
       position: absolute; top: -2px; right: -2px;
       width: 10px; height: 10px; border-radius: 50%;
       background: #e5b968;
       box-shadow: 0 0 0 2px rgba(15, 13, 12, 0.92), 0 0 10px rgba(229, 185, 104, 0.65);
+      transition: transform 0.2s cubic-bezier(.22, 1, .36, 1);
+    }
+    #__aw_lightbox__ .aw-lb-pack-card:focus-visible .aw-lb-pack-dot,
+    #__aw_lightbox__ .aw-lb-pack-badge-wrap:hover .aw-lb-pack-dot,
+    #__aw_lightbox__ .aw-lb-pack-card:has(.aw-lb-pack-title-row:hover, .aw-lb-pack-desc:hover) .aw-lb-pack-dot {
+      transform: translate(1px, -4px);
     }
     #__aw_lightbox__ .aw-lb-pack-title-row {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -333,13 +354,14 @@ function ensureLightboxStyles(doc) {
       height: 18px; padding: 0 7px; border-radius: 999px;
       font: 600 calc(10.5px * var(--aw-font-scale, 1))/1.2 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
       color: #f8ecd4;
-      background: rgba(198, 156, 84, 0.28);
-      border: 1px solid rgba(226, 188, 120, 0.58);
+      background: rgba(198, 156, 84, 0.24);
+      border: 1px solid rgba(226, 188, 120, 0.52);
     }
     #__aw_lightbox__ .aw-lb-pack-desc {
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
       overflow: hidden;
-      font: 400 calc(11.5px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+      text-wrap: balance;
+      font: 400 calc(11.5px * var(--aw-font-scale, 1))/1.5 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
       color: rgba(236, 225, 206, 0.78);
       max-width: 100%;
     }
@@ -386,18 +408,19 @@ function ensureLightboxStyles(doc) {
       #__aw_lightbox__ .aw-lb-meta-line {
         font-size: calc(11.5px * var(--aw-font-scale, 1));
         white-space: normal;
+        text-wrap: balance;
         overflow-wrap: anywhere;
       }
       #__aw_lightbox__ .aw-lb-pack-grid {
-        width: 100%; gap: 12px 10px; padding: 4px 2px;
+        width: 100%; gap: 16px 12px; padding: 4px 2px;
       }
       #__aw_lightbox__ .aw-lb-pack-card {
-        flex: 0 0 calc((100% - 10px) / 2);
-        width: calc((100% - 10px) / 2);
-        max-width: calc((100% - 10px) / 2);
+        flex: 0 0 calc((100% - 12px) / 2);
+        width: calc((100% - 12px) / 2);
+        max-width: calc((100% - 12px) / 2);
         min-width: 0;
-        padding: 12px 10px 11px;
-        border-radius: 14px;
+        padding: 8px 6px;
+        border-radius: 0;
         gap: 8px;
       }
       #__aw_lightbox__ .aw-lb-pack-badge-wrap,
@@ -529,13 +552,16 @@ function mountAwFramelessLightbox(doc, spec) {
   if (typeof s.render === 'function') {
     s.render(lb, close, doc);
   } else {
+    const hideCloseBtn = Boolean(s.hideCloseBtn);
     const closeAria = s.closeAriaLabel || '关闭';
-    const topBarHtml = `<div class="aw-lb-topbar">
+    const topBarHtml = hideCloseBtn
+      ? (s.topExtraHtml ? `<div class="aw-lb-topbar">${s.topExtraHtml}</div>` : '')
+      : `<div class="aw-lb-topbar">
       ${s.topExtraHtml || ''}
       <button type="button" class="aw-lb-ctrl-btn aw-lb-close" data-aw-lb-close="1" aria-label="${esc(closeAria)}">关闭 ×</button>
     </div>`;
     lb.innerHTML = `${topBarHtml}<div class="aw-lb-scroll" data-aw-lb-scroll="1">${s.bodyHtml || ''}</div>${s.footerHtml || ''}`;
-    const closeBtn = typeof lb.querySelector === 'function' ? lb.querySelector('[data-aw-lb-close="1"]') : null;
+    const closeBtn = !hideCloseBtn && typeof lb.querySelector === 'function' ? lb.querySelector('[data-aw-lb-close="1"]') : null;
     if (closeBtn) {
       closeBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -578,7 +604,7 @@ function mountAwFramelessLightbox(doc, spec) {
   };
 
   const protectedSel = s.protectedSelector
-    || '.aw-lb-img, .aw-lb-cell-media, .aw-lb-item-meta, .aw-lb-hero-meta, .aw-lb-err, .aw-lb-ctrl-btn, .aw-lb-nav, .aw-lb-pack-card';
+    || '.aw-lb-img, .aw-lb-cell-media, .aw-lb-item-meta, .aw-lb-hero-meta, .aw-lb-err, .aw-lb-ctrl-btn, .aw-lb-nav, .aw-lb-pack-badge-wrap, .aw-lb-pack-title-row, .aw-lb-pack-desc';
   lb.onclick = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
     const tgt = ev && ev.target;

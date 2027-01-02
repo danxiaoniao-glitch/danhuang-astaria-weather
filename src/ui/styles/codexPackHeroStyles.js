@@ -20,24 +20,6 @@ function getAwCodexPackHeroCss() {
         animation: awHeroBackdropIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       .aw-codex-hero--exit { pointer-events: none !important; user-select: none; animation: awHeroCurtainExit 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-      .aw-hero-close-btn {
-        position: absolute; top: 12px; right: 14px; z-index: 4;
-        height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer;
-        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-        font: inherit; font-size: calc(12px * var(--aw-font-scale, 1)); font-weight: 600; line-height: 1;
-        letter-spacing: 0.04em;
-        border: 1px solid color-mix(in srgb, var(--aw-hero-accent) 52%, transparent);
-        background: color-mix(in srgb, var(--theme-surface-muted, #dccdb2) 46%, var(--theme-card-bg, #f6efe0));
-        color: var(--theme-text-secondary, #564838);
-        transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, transform 160ms ease;
-      }
-      .aw-hero-close-btn:hover,
-      .aw-hero-close-btn:focus-visible {
-        border-color: var(--aw-hero-accent);
-        background: color-mix(in srgb, var(--theme-surface-muted, #dccdb2) 78%, var(--theme-card-bg, #f6efe0));
-        color: var(--theme-text-primary, #2f261c);
-        outline: none;
-      }
       .aw-hero-stage-wrap { position: relative; width: min(460px, 100%); display: grid; place-items: center; }
       .aw-hero-stage { grid-area: 1 / 1; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 18px; }
       .aw-hero-stage--initial .aw-hero-eyebrow { animation: awHeroItemRise 340ms cubic-bezier(0.16, 1, 0.3, 1) 0ms both; }
@@ -221,15 +203,13 @@ function getAwCodexPackHeroCss() {
 
       @media (max-width: 759px) {
         .aw-codex-hero { padding: 42px 18px 24px; }
-        .aw-hero-close-btn { top: 10px; right: 10px; }
         .aw-hero-medium-card { width: calc(100% - 28px); max-height: 68dvh; padding: 16px 16px; }
       }
       #__aw_codex_modal__[data-aw-narrow="1"] .aw-codex-hero { padding: 42px 18px 24px; }
-      #__aw_codex_modal__[data-aw-narrow="1"] .aw-hero-close-btn { top: 10px; right: 10px; }
       #__aw_codex_modal__[data-aw-narrow="1"] .aw-hero-medium-card { width: calc(100% - 28px); max-height: 68dvh; padding: 16px 16px; }
 
       @media (prefers-reduced-motion: reduce) {
-        .aw-codex-hero, .aw-codex-hero--exit, .aw-hero-close-btn, .aw-hero-stage--initial .aw-hero-eyebrow,
+        .aw-codex-hero, .aw-codex-hero--exit, .aw-hero-stage--initial .aw-hero-eyebrow,
         .aw-hero-stage--initial .aw-hero-title, .aw-hero-stage--initial .aw-hero-rule,
         .aw-hero-stage--initial .aw-hero-detail, .aw-hero-stage--in, .aw-hero-stage--out,
         .aw-hero-footer, .aw-hero-dot, .aw-hero-btn,

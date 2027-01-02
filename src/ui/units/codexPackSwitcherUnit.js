@@ -228,17 +228,17 @@ function openCodexWorldPackLightbox(ctx, opts = {}) {
   UI.codexPackMenuOpen = true;
   syncHeaderBtnExpanded(true);
 
-  const footerHtml = `<div class="aw-lb-footer"><span class="aw-lb-meta-line"><span class="aw-lb-title">阿斯塔利亚 · 世界包画廊</span> · <span class="aw-lb-sub">当前：${esc(activePack.label)}</span> · <span class="aw-lb-idx">共 ${navPacks.length} 卷 · 点击卡片直接切换</span></span></div>`;
+  const footerHtml = `<div class="aw-lb-footer"><span class="aw-lb-meta-line"><span class="aw-lb-title">阿斯塔利亚 · 世界包</span> · <span class="aw-lb-sub">当前：${esc(activePack.label)}</span> · <span class="aw-lb-idx">共 ${navPacks.length} 卷</span></span></div>`;
 
   return mountAwFramelessLightbox(doc, {
     themeSourceEl: opts.themeSourceEl || UI.codexModal || null,
-    closeAriaLabel: '关闭世界包画廊',
+    hideCloseBtn: true,
     attrs: {
       'data-aw-pack-lightbox': '1',
       'data-aw-lb-mode': 'packs',
       'aria-label': '选择世界包'
     },
-    protectedSelector: '.aw-lb-pack-card, .aw-lb-ctrl-btn',
+    protectedSelector: '.aw-lb-pack-badge-wrap, .aw-lb-pack-title-row, .aw-lb-pack-desc',
     bodyHtml: `<div class="aw-lb-pack-grid" data-aw-lb-pack-grid="1">${cardsHtml}</div>`,
     footerHtml,
     onClose: () => {
@@ -259,6 +259,16 @@ function openCodexWorldPackLightbox(ctx, opts = {}) {
       });
       qa('[data-aw-pack-pick]').forEach(card => {
         card.onclick = ev => {
+          const tgt = ev && ev.target;
+          if (tgt === card && Number(ev.detail) > 0 && typeof card.querySelector === 'function') {
+            const badgeWrap = card.querySelector('.aw-lb-pack-badge-wrap');
+            const br = badgeWrap && typeof badgeWrap.getBoundingClientRect === 'function'
+              ? badgeWrap.getBoundingClientRect()
+              : null;
+            if (br && br.width > 0 && (ev.clientX < br.left || ev.clientX > br.right)) {
+              return;
+            }
+          }
           if (ev && ev.stopPropagation) ev.stopPropagation();
           const nextPackId = card.getAttribute?.('data-aw-pack-pick');
           closeAwImageLightbox(resolvedDoc);

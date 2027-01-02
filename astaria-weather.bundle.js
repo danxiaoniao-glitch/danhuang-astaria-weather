@@ -10,7 +10,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.6-player-29526d84';
+  const ASTARIA_BUILD_TOKEN = '2.2.6-player-3949e468';
 
 // ---- catalog/releaseEndpointCatalog.js ----
 const DEFAULT_CDN_REPO= 'danxiaoniao-glitch/danhuang-astaria-weather';
@@ -29322,7 +29322,7 @@ const LIGHTBOX_SYNC_VARS= [
 '--aw-font-scale',
 '--aw-chat-font'
 ];
-const LIGHTBOX_STYLE_VER= 'frameless-gallery-v3';
+const LIGHTBOX_STYLE_VER= 'frameless-gallery-v4';
 const ZOOM_ICON_SVG= '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10 2 14 2 14 6"></polyline><polyline points="6 14 2 14 2 10"></polyline><line x1="14" y1="2" x2="9.5" y2="6.5"></line><line x1="2" y1="14" x2="6.5" y2="9.5"></line></svg>';
 const GALLERY_PREV_SVG= '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10.2 3.2 5.4 8 10.2 12.8"></polyline></svg>';
 const GALLERY_NEXT_SVG= '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="5.8 3.2 10.6 8 5.8 12.8"></polyline></svg>';
@@ -29539,6 +29539,7 @@ st.textContent= `
       display: inline-block;
       max-width: min(94vw, 880px);
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      text-wrap: balance;
       font: 500 calc(12px * var(--aw-font-scale, 1))/1.45 "Noto Serif SC", "Noto Sans SC", "Microsoft YaHei", serif;
       color: rgba(244, 235, 220, 0.88);
       letter-spacing: 0.03em;
@@ -29554,36 +29555,37 @@ st.textContent= `
     }
     #__aw_lightbox__ .aw-lb-pack-grid {
       margin: auto;
-      display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch;
-      gap: 24px 22px;
+      display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start;
+      gap: 28px 28px;
       width: min(92vw, 960px); max-width: 100%;
       padding: 8px 4px;
     }
     #__aw_lightbox__ .aw-lb-pack-card {
       appearance: none; -webkit-appearance: none;
-      flex: 0 0 208px; width: 208px; max-width: calc((100% - 22px) / 2);
+      flex: 0 0 228px; width: 228px; max-width: calc((100% - 28px) / 2);
       min-width: 164px;
-      margin: 0; padding: 16px 14px 14px;
-      border-radius: 18px;
-      border: 1px solid rgba(255, 244, 224, 0.12);
-      background: rgba(20, 17, 14, 0.44);
+      margin: 0; padding: 8px 6px;
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
       color: #f7eedc; font: inherit;
-      cursor: pointer; text-align: center;
+      cursor: default; text-align: center;
       display: flex; flex-direction: column; align-items: center; gap: 10px;
-      transition: transform 0.2s cubic-bezier(.22, 1, .36, 1), border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.2s ease;
-    }
-    #__aw_lightbox__ .aw-lb-pack-card:hover,
-    #__aw_lightbox__ .aw-lb-pack-card:focus-visible {
-      transform: translateY(-2px);
-      border-color: rgba(235, 202, 140, 0.78);
-      background: rgba(30, 24, 19, 0.70);
-      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.54);
       outline: none;
     }
+    #__aw_lightbox__ .aw-lb-pack-card:hover,
+    #__aw_lightbox__ .aw-lb-pack-card:focus-visible,
     #__aw_lightbox__ .aw-lb-pack-card.is-active {
-      border-color: rgba(224, 186, 118, 0.76);
-      background: rgba(34, 27, 20, 0.68);
-      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.50), inset 0 0 0 1px rgba(235, 202, 140, 0.24);
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      outline: none;
+    }
+    #__aw_lightbox__ .aw-lb-pack-badge-wrap,
+    #__aw_lightbox__ .aw-lb-pack-title-row,
+    #__aw_lightbox__ .aw-lb-pack-desc {
+      cursor: pointer;
     }
     #__aw_lightbox__ .aw-lb-pack-badge-wrap {
       position: relative;
@@ -29595,15 +29597,34 @@ st.textContent= `
       border-radius: 23px;
       object-fit: cover; display: block; user-select: none;
       box-shadow: 0 14px 34px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 244, 224, 0.14);
+      transition: transform 0.2s cubic-bezier(.22, 1, .36, 1), box-shadow 0.2s ease;
+    }
+    #__aw_lightbox__ .aw-lb-pack-card:focus-visible .aw-lb-pack-badge,
+    #__aw_lightbox__ .aw-lb-pack-badge-wrap:hover .aw-lb-pack-badge,
+    #__aw_lightbox__ .aw-lb-pack-card:has(.aw-lb-pack-title-row:hover, .aw-lb-pack-desc:hover) .aw-lb-pack-badge {
+      transform: translateY(-3px) scale(1.03);
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.70), 0 0 0 1.5px rgba(235, 202, 140, 0.72);
     }
     #__aw_lightbox__ .aw-lb-pack-card.is-active .aw-lb-pack-badge {
       box-shadow: 0 16px 38px rgba(0, 0, 0, 0.68), 0 0 0 2px rgba(232, 195, 126, 0.88);
+    }
+    #__aw_lightbox__ .aw-lb-pack-card.is-active:focus-visible .aw-lb-pack-badge,
+    #__aw_lightbox__ .aw-lb-pack-card.is-active .aw-lb-pack-badge-wrap:hover .aw-lb-pack-badge,
+    #__aw_lightbox__ .aw-lb-pack-card.is-active:has(.aw-lb-pack-title-row:hover, .aw-lb-pack-desc:hover) .aw-lb-pack-badge {
+      transform: translateY(-3px) scale(1.03);
+      box-shadow: 0 22px 46px rgba(0, 0, 0, 0.74), 0 0 0 2px rgba(238, 205, 140, 0.96);
     }
     #__aw_lightbox__ .aw-lb-pack-dot {
       position: absolute; top: -2px; right: -2px;
       width: 10px; height: 10px; border-radius: 50%;
       background: #e5b968;
       box-shadow: 0 0 0 2px rgba(15, 13, 12, 0.92), 0 0 10px rgba(229, 185, 104, 0.65);
+      transition: transform 0.2s cubic-bezier(.22, 1, .36, 1);
+    }
+    #__aw_lightbox__ .aw-lb-pack-card:focus-visible .aw-lb-pack-dot,
+    #__aw_lightbox__ .aw-lb-pack-badge-wrap:hover .aw-lb-pack-dot,
+    #__aw_lightbox__ .aw-lb-pack-card:has(.aw-lb-pack-title-row:hover, .aw-lb-pack-desc:hover) .aw-lb-pack-dot {
+      transform: translate(1px, -4px);
     }
     #__aw_lightbox__ .aw-lb-pack-title-row {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -29614,13 +29635,14 @@ st.textContent= `
       height: 18px; padding: 0 7px; border-radius: 999px;
       font: 600 calc(10.5px * var(--aw-font-scale, 1))/1.2 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
       color: #f8ecd4;
-      background: rgba(198, 156, 84, 0.28);
-      border: 1px solid rgba(226, 188, 120, 0.58);
+      background: rgba(198, 156, 84, 0.24);
+      border: 1px solid rgba(226, 188, 120, 0.52);
     }
     #__aw_lightbox__ .aw-lb-pack-desc {
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
       overflow: hidden;
-      font: 400 calc(11.5px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+      text-wrap: balance;
+      font: 400 calc(11.5px * var(--aw-font-scale, 1))/1.5 "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
       color: rgba(236, 225, 206, 0.78);
       max-width: 100%;
     }
@@ -29667,18 +29689,19 @@ st.textContent= `
       #__aw_lightbox__ .aw-lb-meta-line {
         font-size: calc(11.5px * var(--aw-font-scale, 1));
         white-space: normal;
+        text-wrap: balance;
         overflow-wrap: anywhere;
       }
       #__aw_lightbox__ .aw-lb-pack-grid {
-        width: 100%; gap: 12px 10px; padding: 4px 2px;
+        width: 100%; gap: 16px 12px; padding: 4px 2px;
       }
       #__aw_lightbox__ .aw-lb-pack-card {
-        flex: 0 0 calc((100% - 10px) / 2);
-        width: calc((100% - 10px) / 2);
-        max-width: calc((100% - 10px) / 2);
+        flex: 0 0 calc((100% - 12px) / 2);
+        width: calc((100% - 12px) / 2);
+        max-width: calc((100% - 12px) / 2);
         min-width: 0;
-        padding: 12px 10px 11px;
-        border-radius: 14px;
+        padding: 8px 6px;
+        border-radius: 0;
         gap: 8px;
       }
       #__aw_lightbox__ .aw-lb-pack-badge-wrap,
@@ -29801,13 +29824,16 @@ const close=()=> closeAwImageLightbox(doc);
 if (typeof s.render=== 'function'){
 s.render(lb,close,doc);
 } else{
+const hideCloseBtn= Boolean(s.hideCloseBtn);
 const closeAria= s.closeAriaLabel|| '关闭';
-const topBarHtml= `<div class="aw-lb-topbar">
+const topBarHtml= hideCloseBtn
+?(s.topExtraHtml? `<div class="aw-lb-topbar">${s.topExtraHtml}</div>`:'')
+:`<div class="aw-lb-topbar">
       ${s.topExtraHtml|| ''}
       <button type="button" class="aw-lb-ctrl-btn aw-lb-close" data-aw-lb-close="1" aria-label="${esc(closeAria)}">关闭 ×</button>
     </div>`;
 lb.innerHTML= `${topBarHtml}<div class="aw-lb-scroll" data-aw-lb-scroll="1">${s.bodyHtml|| ''}</div>${s.footerHtml|| ''}`;
-const closeBtn= typeof lb.querySelector=== 'function'? lb.querySelector('[data-aw-lb-close="1"]'):null;
+const closeBtn= !hideCloseBtn&& typeof lb.querySelector=== 'function'? lb.querySelector('[data-aw-lb-close="1"]'):null;
 if (closeBtn){
 closeBtn.onclick= ev=>{
 if (ev&& ev.stopPropagation) ev.stopPropagation();
@@ -29848,7 +29874,7 @@ win.removeEventListener('keydown',onKeyDown,true);
 }
 };
 const protectedSel= s.protectedSelector
-|| '.aw-lb-img, .aw-lb-cell-media, .aw-lb-item-meta, .aw-lb-hero-meta, .aw-lb-err, .aw-lb-ctrl-btn, .aw-lb-nav, .aw-lb-pack-card';
+|| '.aw-lb-img, .aw-lb-cell-media, .aw-lb-item-meta, .aw-lb-hero-meta, .aw-lb-err, .aw-lb-ctrl-btn, .aw-lb-nav, .aw-lb-pack-badge-wrap, .aw-lb-pack-title-row, .aw-lb-pack-desc';
 lb.onclick= ev=>{
 if (ev&& ev.stopPropagation) ev.stopPropagation();
 const tgt= ev&& ev.target;
@@ -33602,24 +33628,6 @@ box-shadow: inset 0 0 0 1px var(--aw-hero-line), inset 0 0 0 5px color-mix(in sr
 animation: awHeroBackdropIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .aw-codex-hero--exit { pointer-events: none !important; user-select: none; animation: awHeroCurtainExit 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-.aw-hero-close-btn {
-position: absolute; top: 12px; right: 14px; z-index: 4;
-height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer;
-display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-font: inherit; font-size: calc(12px * var(--aw-font-scale, 1)); font-weight: 600; line-height: 1;
-letter-spacing: 0.04em;
-border: 1px solid color-mix(in srgb, var(--aw-hero-accent) 52%, transparent);
-background: color-mix(in srgb, var(--theme-surface-muted, #dccdb2) 46%, var(--theme-card-bg, #f6efe0));
-color: var(--theme-text-secondary, #564838);
-transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, transform 160ms ease;
-}
-.aw-hero-close-btn:hover,
-.aw-hero-close-btn:focus-visible {
-border-color: var(--aw-hero-accent);
-background: color-mix(in srgb, var(--theme-surface-muted, #dccdb2) 78%, var(--theme-card-bg, #f6efe0));
-color: var(--theme-text-primary, #2f261c);
-outline: none;
-}
 .aw-hero-stage-wrap { position: relative; width: min(460px, 100%); display: grid; place-items: center; }
 .aw-hero-stage { grid-area: 1 / 1; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .aw-hero-stage--initial .aw-hero-eyebrow { animation: awHeroItemRise 340ms cubic-bezier(0.16, 1, 0.3, 1) 0ms both; }
@@ -33789,14 +33797,12 @@ border-radius: calc(6px * var(--aw-book-radius-scale, 1));
 }
 @media (max-width: 759px) {
 .aw-codex-hero { padding: 42px 18px 24px; }
-.aw-hero-close-btn { top: 10px; right: 10px; }
 .aw-hero-medium-card { width: calc(100% - 28px); max-height: 68dvh; padding: 16px 16px; }
 }
 #__aw_codex_modal__[data-aw-narrow="1"] .aw-codex-hero { padding: 42px 18px 24px; }
-#__aw_codex_modal__[data-aw-narrow="1"] .aw-hero-close-btn { top: 10px; right: 10px; }
 #__aw_codex_modal__[data-aw-narrow="1"] .aw-hero-medium-card { width: calc(100% - 28px); max-height: 68dvh; padding: 16px 16px; }
 @media (prefers-reduced-motion: reduce) {
-.aw-codex-hero, .aw-codex-hero--exit, .aw-hero-close-btn, .aw-hero-stage--initial .aw-hero-eyebrow,
+.aw-codex-hero, .aw-codex-hero--exit, .aw-hero-stage--initial .aw-hero-eyebrow,
 .aw-hero-stage--initial .aw-hero-title, .aw-hero-stage--initial .aw-hero-rule,
 .aw-hero-stage--initial .aw-hero-detail, .aw-hero-stage--in, .aw-hero-stage--out,
 .aw-hero-footer, .aw-hero-dot, .aw-hero-btn,
@@ -34906,21 +34912,7 @@ function applyCodexViewportPosition(codexModal,UI,sizeOverride){
 return applyCodexModalTransform(codexModal,UI,sizeOverride);
 }
 // ---- ui/units/codexPackEmblemsUnit.js ----
-const CODEX_PACK_DESTINED_POEM_V1_SVG= "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <defs>\n    <clipPath id=\"dp1_clip\">\n      <rect x=\"0\" y=\"0\" width=\"256\" height=\"256\" rx=\"56\" ry=\"56\"/>\n    </clipPath>\n    <linearGradient id=\"dp1_bg\" x1=\"20%\" y1=\"0%\" x2=\"80%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#233F5E\"/>\n      <stop offset=\"48%\" stop-color=\"#122236\"/>\n      <stop offset=\"100%\" stop-color=\"#070E1A\"/>\n    </linearGradient>\n    <radialGradient id=\"dp1_nebula\" cx=\"50%\" cy=\"35%\" r=\"58%\">\n      <stop offset=\"0%\" stop-color=\"#FFE29A\" stop-opacity=\"0.36\"/>\n      <stop offset=\"44%\" stop-color=\"#4F8FB8\" stop-opacity=\"0.22\"/>\n      <stop offset=\"100%\" stop-color=\"#08101C\" stop-opacity=\"0\"/>\n    </radialGradient>\n    <linearGradient id=\"dp1_rim\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#C8E6FF\" stop-opacity=\"0.48\"/>\n      <stop offset=\"38%\" stop-color=\"#F6D58E\" stop-opacity=\"0.24\"/>\n      <stop offset=\"100%\" stop-color=\"#03070D\" stop-opacity=\"0.65\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_gold\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#FFF4C8\"/>\n      <stop offset=\"46%\" stop-color=\"#E7B65A\"/>\n      <stop offset=\"100%\" stop-color=\"#9A6620\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_goldLight\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#FFF7D6\"/>\n      <stop offset=\"100%\" stop-color=\"#DDA64B\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_goldDark\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#C88E35\"/>\n      <stop offset=\"100%\" stop-color=\"#7B4E14\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_starSun\" x1=\"15%\" y1=\"10%\" x2=\"85%\" y2=\"90%\">\n      <stop offset=\"0%\" stop-color=\"#FFFFFF\"/>\n      <stop offset=\"38%\" stop-color=\"#FFF2BE\"/>\n      <stop offset=\"100%\" stop-color=\"#E9B858\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_starShade\" x1=\"10%\" y1=\"10%\" x2=\"90%\" y2=\"90%\">\n      <stop offset=\"0%\" stop-color=\"#E2AE52\"/>\n      <stop offset=\"100%\" stop-color=\"#8F5B18\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_pageL\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"6%\">\n      <stop offset=\"0%\" stop-color=\"#DEC8A0\"/>\n      <stop offset=\"36%\" stop-color=\"#FFFDF5\"/>\n      <stop offset=\"78%\" stop-color=\"#F6E8CA\"/>\n      <stop offset=\"94%\" stop-color=\"#CFAF7E\"/>\n      <stop offset=\"100%\" stop-color=\"#9A7647\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_pageR\" x1=\"0%\" y1=\"6%\" x2=\"100%\" y2=\"0%\">\n      <stop offset=\"0%\" stop-color=\"#936F41\"/>\n      <stop offset=\"8%\" stop-color=\"#CAA977\"/>\n      <stop offset=\"34%\" stop-color=\"#FBF1DC\"/>\n      <stop offset=\"68%\" stop-color=\"#FFF9EC\"/>\n      <stop offset=\"100%\" stop-color=\"#D7BE93\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_leather\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#5E3B30\"/>\n      <stop offset=\"100%\" stop-color=\"#26140F\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_ribbon\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#F25C56\"/>\n      <stop offset=\"55%\" stop-color=\"#BD282A\"/>\n      <stop offset=\"100%\" stop-color=\"#6B0F14\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_plumeL\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#FFFFFF\"/>\n      <stop offset=\"58%\" stop-color=\"#F6ECD5\"/>\n      <stop offset=\"100%\" stop-color=\"#D5B889\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_plumeR\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#EFE0C0\"/>\n      <stop offset=\"100%\" stop-color=\"#B38E58\"/>\n    </linearGradient>\n    <filter id=\"dp1_glow\" x=\"-35%\" y=\"-35%\" width=\"170%\" height=\"170%\">\n      <feGaussianBlur stdDeviation=\"4\" result=\"b\"/>\n      <feMerge>\n        <feMergeNode in=\"b\"/>\n        <feMergeNode in=\"SourceGraphic\"/>\n      </feMerge>\n    </filter>\n    <filter id=\"dp1_shadow\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"145%\">\n      <feDropShadow dx=\"0\" dy=\"8\" stdDeviation=\"6\" flood-color=\"#040810\" flood-opacity=\"0.68\"/>\n    </filter>\n  </defs>\n\n  <g clip-path=\"url(#dp1_clip)\">\n    <rect width=\"256\" height=\"256\" fill=\"url(#dp1_bg)\"/>\n    <rect width=\"256\" height=\"256\" fill=\"url(#dp1_nebula)\"/>\n\n    <rect x=\"11\" y=\"11\" width=\"234\" height=\"234\" rx=\"45\" ry=\"45\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-opacity=\"0.32\" stroke-width=\"1.6\"/>\n\n    <!-- Astrolabe rings & degree ticks -->\n    <circle cx=\"128\" cy=\"96\" r=\"82\" fill=\"none\" stroke=\"#E5C47E\" stroke-opacity=\"0.16\" stroke-width=\"1.3\"/>\n    <circle cx=\"128\" cy=\"96\" r=\"61\" fill=\"none\" stroke=\"#F0D394\" stroke-opacity=\"0.25\" stroke-width=\"1.4\" stroke-dasharray=\"2.5 5.5\"/>\n    <g><line x1=\"42.52\" y1=\"73.09\" x2=\"37.2\" y2=\"71.67\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"51.36\" y1=\"51.75\" x2=\"46.59\" y2=\"49\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"67.9\" y1=\"35.9\" x2=\"61.53\" y2=\"29.53\" stroke=\"#F3D48B\" stroke-width=\"1.8\" stroke-opacity=\"0.5\" stroke-linecap=\"round\"/><line x1=\"83.75\" y1=\"19.36\" x2=\"81\" y2=\"14.59\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"105.09\" y1=\"10.52\" x2=\"103.67\" y2=\"5.2\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"128\" y1=\"11\" x2=\"128\" y2=\"2\" stroke=\"#F3D48B\" stroke-width=\"1.8\" stroke-opacity=\"0.5\" stroke-linecap=\"round\"/><line x1=\"150.91\" y1=\"10.52\" x2=\"152.33\" y2=\"5.2\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"172.25\" y1=\"19.36\" x2=\"175\" y2=\"14.59\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"188.1\" y1=\"35.9\" x2=\"194.47\" y2=\"29.53\" stroke=\"#F3D48B\" stroke-width=\"1.8\" stroke-opacity=\"0.5\" stroke-linecap=\"round\"/><line x1=\"204.64\" y1=\"51.75\" x2=\"209.41\" y2=\"49\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"213.48\" y1=\"73.09\" x2=\"218.8\" y2=\"71.67\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/></g>\n\n    <!-- Back half of 3D tilted celestial orbit -->\n    <g transform=\"translate(128, 92) rotate(-20)\">\n      <path d=\"M -82 0 A 82 25 0 0 1 82 0\" fill=\"none\" stroke=\"#E8C67A\" stroke-opacity=\"0.26\" stroke-width=\"1.8\"/>\n    </g>\n    <g transform=\"translate(128, 92) rotate(22)\">\n      <ellipse cx=\"0\" cy=\"0\" rx=\"70\" ry=\"19\" fill=\"none\" stroke=\"#8CC8F0\" stroke-opacity=\"0.18\" stroke-width=\"1.3\" stroke-dasharray=\"4 5\"/>\n    </g>\n\n    <!-- Ambient starfield -->\n    <g fill=\"#FFF3C8\">\n      <path d=\"M 54 68 L 56.8 75.2 L 64 78 L 56.8 80.8 L 54 88 L 51.2 80.8 L 44 78 L 51.2 75.2 Z\" opacity=\"0.92\"/>\n      <path d=\"M 206 108 L 208 113.2 L 213.2 115.2 L 208 117.2 L 206 122.4 L 204 117.2 L 198.8 115.2 L 204 113.2 Z\" opacity=\"0.82\"/>\n      <circle cx=\"74\" cy=\"46\" r=\"2.2\" opacity=\"0.68\"/>\n      <circle cx=\"44\" cy=\"118\" r=\"2\" opacity=\"0.55\"/>\n      <circle cx=\"175\" cy=\"40\" r=\"2.2\" opacity=\"0.72\"/>\n    </g>\n\n    <!-- 3D Faceted Eight-Point Destiny Star -->\n    <g filter=\"url(#dp1_glow)\">\n      <circle cx=\"128\" cy=\"84\" r=\"24\" fill=\"#FFE699\" opacity=\"0.24\"/>\n    </g>\n    <g filter=\"url(#dp1_shadow)\">\n      <path d=\"M 128 84 L 128 76.2 L 147.09 64.91 Z M 128 84 L 135.8 84 L 147.09 103.09 Z M 128 84 L 108.91 103.09 L 120.2 84 Z M 128 84 L 108.91 64.91 L 128 76.2 Z\" fill=\"url(#dp1_goldLight)\"/>\n      <path d=\"M 128 84 L 147.09 64.91 L 135.8 84 Z M 128 84 L 147.09 103.09 L 128 91.8 Z M 128 84 L 128 91.8 L 108.91 103.09 Z M 128 84 L 120.2 84 L 108.91 64.91 Z\" fill=\"url(#dp1_goldDark)\"/>\n      <path d=\"M 128 84 L 120.22 76.22 L 128 37 Z M 128 84 L 135.78 76.22 L 169 84 Z M 128 84 L 128 131 L 120.22 91.78 Z M 128 84 L 87 84 L 120.22 76.22 Z\" fill=\"url(#dp1_starSun)\"/>\n      <path d=\"M 128 84 L 128 37 L 135.78 76.22 Z M 128 84 L 169 84 L 135.78 91.78 Z M 128 84 L 135.78 91.78 L 128 131 Z M 128 84 L 120.22 91.78 L 87 84 Z\" fill=\"url(#dp1_starShade)\"/>\n      <polygon points=\"128,76.5 135.5,84 128,91.5 120.5,84\" fill=\"#FFFFFF\" opacity=\"0.96\"/>\n      <circle cx=\"128\" cy=\"84\" r=\"3.2\" fill=\"#FFFDF5\"/>\n    </g>\n\n    <!-- Front half of 3D tilted celestial orbit -->\n    <g transform=\"translate(128, 92) rotate(-20)\">\n      <path d=\"M -82 0 A 82 25 0 0 0 82 0\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-opacity=\"0.76\" stroke-width=\"2.3\" stroke-linecap=\"round\"/>\n      <circle cx=\"-64\" cy=\"15.5\" r=\"3.5\" fill=\"#FFF6D6\"/>\n    </g>\n\n    <!-- Open Illuminated Codex / Tome -->\n    <g filter=\"url(#dp1_shadow)\">\n      <path d=\"M 30 162 C 64 150, 100 158, 128 176 C 156 158, 192 150, 226 162 L 232 204 C 194 191, 158 198, 128 218 C 98 198, 62 191, 24 204 Z\" fill=\"url(#dp1_leather)\"/>\n      <path d=\"M 24 204 C 62 191, 98 198, 128 218 C 158 198, 194 191, 232 204\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n      <path d=\"M 30 162 L 24 204 M 226 162 L 232 204\" stroke=\"url(#dp1_gold)\" stroke-width=\"2.6\" stroke-linecap=\"round\"/>\n\n      <path d=\"M 35 155 C 68 142, 102 150, 128 170 L 128 210 C 100 191, 66 184, 31 196 Z\" fill=\"#C4A372\"/>\n      <path d=\"M 221 155 C 188 142, 154 150, 128 170 L 128 210 C 156 191, 190 184, 225 196 Z\" fill=\"#B3915F\"/>\n      <path d=\"M 33 190 C 66 178, 100 185, 128 204 M 223 190 C 190 178, 156 185, 128 204\" fill=\"none\" stroke=\"#8C6B3F\" stroke-width=\"1.2\" opacity=\"0.65\"/>\n\n      <path d=\"M 38 146 C 70 131, 103 139, 128 162 L 128 203 C 102 181, 69 173, 34 186 Z\" fill=\"url(#dp1_pageL)\"/>\n      <path d=\"M 218 146 C 186 131, 153 139, 128 162 L 128 203 C 154 181, 187 173, 222 186 Z\" fill=\"url(#dp1_pageR)\"/>\n\n      <g stroke=\"#9D7A4C\" stroke-opacity=\"0.46\" stroke-width=\"2.2\" stroke-linecap=\"round\" fill=\"none\">\n        <path d=\"M 54 153 C 76 145, 98 149, 114 160\"/>\n        <path d=\"M 52 164 C 75 156, 98 160, 114 171\"/>\n        <path d=\"M 51 175 C 72 168, 92 171, 106 179\"/>\n        <path d=\"M 142 160 C 158 149, 180 145, 202 153\"/>\n        <path d=\"M 142 171 C 158 160, 181 156, 204 164\"/>\n        <path d=\"M 150 179 C 164 171, 184 168, 205 175\"/>\n      </g>\n\n      <line x1=\"128\" y1=\"161\" x2=\"128\" y2=\"205\" stroke=\"#6E4E2A\" stroke-width=\"2.2\"/>\n      <path d=\"M 122 205 Q 128 212 134 205\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-width=\"2.4\" stroke-linecap=\"round\"/>\n\n      <path d=\"M 134 196 L 149 192 L 154 233 L 144 223 L 135 234 Z\" fill=\"url(#dp1_ribbon)\"/>\n      <path d=\"M 135.5 197 L 136.5 230\" stroke=\"#FF9E99\" stroke-width=\"1.2\" stroke-opacity=\"0.55\" stroke-linecap=\"round\"/>\n    </g>\n\n    <!-- Luminous Destiny Plume Quill -->\n    <g filter=\"url(#dp1_shadow)\">\n      <ellipse cx=\"150\" cy=\"155\" rx=\"8.5\" ry=\"3.4\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-width=\"1.6\" opacity=\"0.78\"/>\n      <path d=\"M 206 50 C 183 54, 165 75, 157 103 L 163 101 L 154 112 C 152 121, 152 131, 153 141 C 162 114, 183 78, 206 50 Z\" fill=\"url(#dp1_plumeL)\"/>\n      <path d=\"M 206 50 C 208 77, 197 103, 177 121 L 183 114 L 171 125 C 164 132, 158 138, 153 141 C 162 114, 183 78, 206 50 Z\" fill=\"url(#dp1_plumeR)\"/>\n      <path d=\"M 206 50 C 183 78, 162 114, 150 154\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-width=\"2.8\" stroke-linecap=\"round\"/>\n      <polygon points=\"154,136 158,142 150,155 148,140\" fill=\"url(#dp1_gold)\"/>\n    </g>\n\n    <rect x=\"1\" y=\"1\" width=\"254\" height=\"254\" rx=\"55\" ry=\"55\" fill=\"none\" stroke=\"url(#dp1_rim)\" stroke-width=\"2\"/>\n  </g>\n</svg>\n";
-const CODEX_PACK_NATIVE_WORLD_SVG= [
-'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">',
-'<rect width="256" height="256" rx="56" fill="#231B14"/>',
-'<rect x="10" y="10" width="236" height="236" rx="46" fill="#2D231A" stroke="#C9A461" stroke-opacity="0.42" stroke-width="2"/>',
-'<circle cx="128" cy="116" r="70" fill="none" stroke="#D8B574" stroke-opacity="0.24" stroke-width="1.6"/>',
-'<circle cx="128" cy="116" r="52" fill="none" stroke="#E5C687" stroke-opacity="0.38" stroke-width="1.5" stroke-dasharray="3 5"/>',
-'<ellipse cx="128" cy="116" rx="68" ry="24" transform="rotate(-24 128 116)" fill="none" stroke="#DFBC7A" stroke-opacity="0.48" stroke-width="1.8"/>',
-'<path d="M128 44 L137 107 L200 116 L137 125 L128 188 L119 125 L56 116 L119 107 Z" fill="#E9C987" fill-opacity="0.92"/>',
-'<path d="M128 68 L134 110 L176 116 L134 122 L128 164 L122 122 L80 116 L122 110 Z" fill="#FFF5DC"/>',
-'<circle cx="128" cy="116" r="6" fill="#2D231A" stroke="#FFF5DC" stroke-width="2"/>',
-'<path d="M56 196 C82 186 108 190 128 204 C148 190 174 186 200 196 L204 214 C176 205 150 209 128 222 C106 209 80 205 52 214 Z" fill="#C9A461" fill-opacity="0.86"/>',
-'<rect x="1" y="1" width="254" height="254" rx="55" fill="none" stroke="#F3DEC0" stroke-opacity="0.22" stroke-width="2"/>',
-'</svg>'
-].join('');
+const CODEX_PACK_NATIVE_WORLD_V1_SVG= "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <defs>\n    <clipPath id=\"dp1_clip\">\n      <rect x=\"0\" y=\"0\" width=\"256\" height=\"256\" rx=\"56\" ry=\"56\"/>\n    </clipPath>\n    <linearGradient id=\"dp1_bg\" x1=\"20%\" y1=\"0%\" x2=\"80%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#233F5E\"/>\n      <stop offset=\"48%\" stop-color=\"#122236\"/>\n      <stop offset=\"100%\" stop-color=\"#070E1A\"/>\n    </linearGradient>\n    <radialGradient id=\"dp1_nebula\" cx=\"50%\" cy=\"35%\" r=\"58%\">\n      <stop offset=\"0%\" stop-color=\"#FFE29A\" stop-opacity=\"0.36\"/>\n      <stop offset=\"44%\" stop-color=\"#4F8FB8\" stop-opacity=\"0.22\"/>\n      <stop offset=\"100%\" stop-color=\"#08101C\" stop-opacity=\"0\"/>\n    </radialGradient>\n    <linearGradient id=\"dp1_rim\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#C8E6FF\" stop-opacity=\"0.48\"/>\n      <stop offset=\"38%\" stop-color=\"#F6D58E\" stop-opacity=\"0.24\"/>\n      <stop offset=\"100%\" stop-color=\"#03070D\" stop-opacity=\"0.65\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_gold\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#FFF4C8\"/>\n      <stop offset=\"46%\" stop-color=\"#E7B65A\"/>\n      <stop offset=\"100%\" stop-color=\"#9A6620\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_goldLight\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#FFF7D6\"/>\n      <stop offset=\"100%\" stop-color=\"#DDA64B\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_goldDark\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#C88E35\"/>\n      <stop offset=\"100%\" stop-color=\"#7B4E14\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_starSun\" x1=\"15%\" y1=\"10%\" x2=\"85%\" y2=\"90%\">\n      <stop offset=\"0%\" stop-color=\"#FFFFFF\"/>\n      <stop offset=\"38%\" stop-color=\"#FFF2BE\"/>\n      <stop offset=\"100%\" stop-color=\"#E9B858\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_starShade\" x1=\"10%\" y1=\"10%\" x2=\"90%\" y2=\"90%\">\n      <stop offset=\"0%\" stop-color=\"#E2AE52\"/>\n      <stop offset=\"100%\" stop-color=\"#8F5B18\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_pageL\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"6%\">\n      <stop offset=\"0%\" stop-color=\"#DEC8A0\"/>\n      <stop offset=\"36%\" stop-color=\"#FFFDF5\"/>\n      <stop offset=\"78%\" stop-color=\"#F6E8CA\"/>\n      <stop offset=\"94%\" stop-color=\"#CFAF7E\"/>\n      <stop offset=\"100%\" stop-color=\"#9A7647\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_pageR\" x1=\"0%\" y1=\"6%\" x2=\"100%\" y2=\"0%\">\n      <stop offset=\"0%\" stop-color=\"#936F41\"/>\n      <stop offset=\"8%\" stop-color=\"#CAA977\"/>\n      <stop offset=\"34%\" stop-color=\"#FBF1DC\"/>\n      <stop offset=\"68%\" stop-color=\"#FFF9EC\"/>\n      <stop offset=\"100%\" stop-color=\"#D7BE93\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_leather\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#5E3B30\"/>\n      <stop offset=\"100%\" stop-color=\"#26140F\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_ribbon\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#F25C56\"/>\n      <stop offset=\"55%\" stop-color=\"#BD282A\"/>\n      <stop offset=\"100%\" stop-color=\"#6B0F14\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_plumeL\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#FFFFFF\"/>\n      <stop offset=\"58%\" stop-color=\"#F6ECD5\"/>\n      <stop offset=\"100%\" stop-color=\"#D5B889\"/>\n    </linearGradient>\n    <linearGradient id=\"dp1_plumeR\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">\n      <stop offset=\"0%\" stop-color=\"#EFE0C0\"/>\n      <stop offset=\"100%\" stop-color=\"#B38E58\"/>\n    </linearGradient>\n    <filter id=\"dp1_glow\" x=\"-35%\" y=\"-35%\" width=\"170%\" height=\"170%\">\n      <feGaussianBlur stdDeviation=\"4\" result=\"b\"/>\n      <feMerge>\n        <feMergeNode in=\"b\"/>\n        <feMergeNode in=\"SourceGraphic\"/>\n      </feMerge>\n    </filter>\n    <filter id=\"dp1_shadow\" x=\"-20%\" y=\"-20%\" width=\"140%\" height=\"145%\">\n      <feDropShadow dx=\"0\" dy=\"8\" stdDeviation=\"6\" flood-color=\"#040810\" flood-opacity=\"0.68\"/>\n    </filter>\n  </defs>\n\n  <g clip-path=\"url(#dp1_clip)\">\n    <rect width=\"256\" height=\"256\" fill=\"url(#dp1_bg)\"/>\n    <rect width=\"256\" height=\"256\" fill=\"url(#dp1_nebula)\"/>\n\n    <rect x=\"11\" y=\"11\" width=\"234\" height=\"234\" rx=\"45\" ry=\"45\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-opacity=\"0.32\" stroke-width=\"1.6\"/>\n\n    <!-- Astrolabe rings & degree ticks -->\n    <circle cx=\"128\" cy=\"96\" r=\"82\" fill=\"none\" stroke=\"#E5C47E\" stroke-opacity=\"0.16\" stroke-width=\"1.3\"/>\n    <circle cx=\"128\" cy=\"96\" r=\"61\" fill=\"none\" stroke=\"#F0D394\" stroke-opacity=\"0.25\" stroke-width=\"1.4\" stroke-dasharray=\"2.5 5.5\"/>\n    <g><line x1=\"42.52\" y1=\"73.09\" x2=\"37.2\" y2=\"71.67\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"51.36\" y1=\"51.75\" x2=\"46.59\" y2=\"49\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"67.9\" y1=\"35.9\" x2=\"61.53\" y2=\"29.53\" stroke=\"#F3D48B\" stroke-width=\"1.8\" stroke-opacity=\"0.5\" stroke-linecap=\"round\"/><line x1=\"83.75\" y1=\"19.36\" x2=\"81\" y2=\"14.59\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"105.09\" y1=\"10.52\" x2=\"103.67\" y2=\"5.2\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"128\" y1=\"11\" x2=\"128\" y2=\"2\" stroke=\"#F3D48B\" stroke-width=\"1.8\" stroke-opacity=\"0.5\" stroke-linecap=\"round\"/><line x1=\"150.91\" y1=\"10.52\" x2=\"152.33\" y2=\"5.2\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"172.25\" y1=\"19.36\" x2=\"175\" y2=\"14.59\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"188.1\" y1=\"35.9\" x2=\"194.47\" y2=\"29.53\" stroke=\"#F3D48B\" stroke-width=\"1.8\" stroke-opacity=\"0.5\" stroke-linecap=\"round\"/><line x1=\"204.64\" y1=\"51.75\" x2=\"209.41\" y2=\"49\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/><line x1=\"213.48\" y1=\"73.09\" x2=\"218.8\" y2=\"71.67\" stroke=\"#F3D48B\" stroke-width=\"1.1\" stroke-opacity=\"0.24\" stroke-linecap=\"round\"/></g>\n\n    <!-- Back half of 3D tilted celestial orbit -->\n    <g transform=\"translate(128, 92) rotate(-20)\">\n      <path d=\"M -82 0 A 82 25 0 0 1 82 0\" fill=\"none\" stroke=\"#E8C67A\" stroke-opacity=\"0.26\" stroke-width=\"1.8\"/>\n    </g>\n    <g transform=\"translate(128, 92) rotate(22)\">\n      <ellipse cx=\"0\" cy=\"0\" rx=\"70\" ry=\"19\" fill=\"none\" stroke=\"#8CC8F0\" stroke-opacity=\"0.18\" stroke-width=\"1.3\" stroke-dasharray=\"4 5\"/>\n    </g>\n\n    <!-- Ambient starfield -->\n    <g fill=\"#FFF3C8\">\n      <path d=\"M 54 68 L 56.8 75.2 L 64 78 L 56.8 80.8 L 54 88 L 51.2 80.8 L 44 78 L 51.2 75.2 Z\" opacity=\"0.92\"/>\n      <path d=\"M 206 108 L 208 113.2 L 213.2 115.2 L 208 117.2 L 206 122.4 L 204 117.2 L 198.8 115.2 L 204 113.2 Z\" opacity=\"0.82\"/>\n      <circle cx=\"74\" cy=\"46\" r=\"2.2\" opacity=\"0.68\"/>\n      <circle cx=\"44\" cy=\"118\" r=\"2\" opacity=\"0.55\"/>\n      <circle cx=\"175\" cy=\"40\" r=\"2.2\" opacity=\"0.72\"/>\n    </g>\n\n    <!-- 3D Faceted Eight-Point Destiny Star -->\n    <g filter=\"url(#dp1_glow)\">\n      <circle cx=\"128\" cy=\"84\" r=\"24\" fill=\"#FFE699\" opacity=\"0.24\"/>\n    </g>\n    <g filter=\"url(#dp1_shadow)\">\n      <path d=\"M 128 84 L 128 76.2 L 147.09 64.91 Z M 128 84 L 135.8 84 L 147.09 103.09 Z M 128 84 L 108.91 103.09 L 120.2 84 Z M 128 84 L 108.91 64.91 L 128 76.2 Z\" fill=\"url(#dp1_goldLight)\"/>\n      <path d=\"M 128 84 L 147.09 64.91 L 135.8 84 Z M 128 84 L 147.09 103.09 L 128 91.8 Z M 128 84 L 128 91.8 L 108.91 103.09 Z M 128 84 L 120.2 84 L 108.91 64.91 Z\" fill=\"url(#dp1_goldDark)\"/>\n      <path d=\"M 128 84 L 120.22 76.22 L 128 37 Z M 128 84 L 135.78 76.22 L 169 84 Z M 128 84 L 128 131 L 120.22 91.78 Z M 128 84 L 87 84 L 120.22 76.22 Z\" fill=\"url(#dp1_starSun)\"/>\n      <path d=\"M 128 84 L 128 37 L 135.78 76.22 Z M 128 84 L 169 84 L 135.78 91.78 Z M 128 84 L 135.78 91.78 L 128 131 Z M 128 84 L 120.22 91.78 L 87 84 Z\" fill=\"url(#dp1_starShade)\"/>\n      <polygon points=\"128,76.5 135.5,84 128,91.5 120.5,84\" fill=\"#FFFFFF\" opacity=\"0.96\"/>\n      <circle cx=\"128\" cy=\"84\" r=\"3.2\" fill=\"#FFFDF5\"/>\n    </g>\n\n    <!-- Front half of 3D tilted celestial orbit -->\n    <g transform=\"translate(128, 92) rotate(-20)\">\n      <path d=\"M -82 0 A 82 25 0 0 0 82 0\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-opacity=\"0.76\" stroke-width=\"2.3\" stroke-linecap=\"round\"/>\n      <circle cx=\"-64\" cy=\"15.5\" r=\"3.5\" fill=\"#FFF6D6\"/>\n    </g>\n\n    <!-- Open Illuminated Codex / Tome -->\n    <g filter=\"url(#dp1_shadow)\">\n      <path d=\"M 30 162 C 64 150, 100 158, 128 176 C 156 158, 192 150, 226 162 L 232 204 C 194 191, 158 198, 128 218 C 98 198, 62 191, 24 204 Z\" fill=\"url(#dp1_leather)\"/>\n      <path d=\"M 24 204 C 62 191, 98 198, 128 218 C 158 198, 194 191, 232 204\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n      <path d=\"M 30 162 L 24 204 M 226 162 L 232 204\" stroke=\"url(#dp1_gold)\" stroke-width=\"2.6\" stroke-linecap=\"round\"/>\n\n      <path d=\"M 35 155 C 68 142, 102 150, 128 170 L 128 210 C 100 191, 66 184, 31 196 Z\" fill=\"#C4A372\"/>\n      <path d=\"M 221 155 C 188 142, 154 150, 128 170 L 128 210 C 156 191, 190 184, 225 196 Z\" fill=\"#B3915F\"/>\n      <path d=\"M 33 190 C 66 178, 100 185, 128 204 M 223 190 C 190 178, 156 185, 128 204\" fill=\"none\" stroke=\"#8C6B3F\" stroke-width=\"1.2\" opacity=\"0.65\"/>\n\n      <path d=\"M 38 146 C 70 131, 103 139, 128 162 L 128 203 C 102 181, 69 173, 34 186 Z\" fill=\"url(#dp1_pageL)\"/>\n      <path d=\"M 218 146 C 186 131, 153 139, 128 162 L 128 203 C 154 181, 187 173, 222 186 Z\" fill=\"url(#dp1_pageR)\"/>\n\n      <g stroke=\"#9D7A4C\" stroke-opacity=\"0.46\" stroke-width=\"2.2\" stroke-linecap=\"round\" fill=\"none\">\n        <path d=\"M 54 153 C 76 145, 98 149, 114 160\"/>\n        <path d=\"M 52 164 C 75 156, 98 160, 114 171\"/>\n        <path d=\"M 51 175 C 72 168, 92 171, 106 179\"/>\n        <path d=\"M 142 160 C 158 149, 180 145, 202 153\"/>\n        <path d=\"M 142 171 C 158 160, 181 156, 204 164\"/>\n        <path d=\"M 150 179 C 164 171, 184 168, 205 175\"/>\n      </g>\n\n      <line x1=\"128\" y1=\"161\" x2=\"128\" y2=\"205\" stroke=\"#6E4E2A\" stroke-width=\"2.2\"/>\n      <path d=\"M 122 205 Q 128 212 134 205\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-width=\"2.4\" stroke-linecap=\"round\"/>\n\n      <path d=\"M 134 196 L 149 192 L 154 233 L 144 223 L 135 234 Z\" fill=\"url(#dp1_ribbon)\"/>\n      <path d=\"M 135.5 197 L 136.5 230\" stroke=\"#FF9E99\" stroke-width=\"1.2\" stroke-opacity=\"0.55\" stroke-linecap=\"round\"/>\n    </g>\n\n    <!-- Luminous Destiny Plume Quill -->\n    <g filter=\"url(#dp1_shadow)\">\n      <ellipse cx=\"150\" cy=\"155\" rx=\"8.5\" ry=\"3.4\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-width=\"1.6\" opacity=\"0.78\"/>\n      <path d=\"M 206 50 C 183 54, 165 75, 157 103 L 163 101 L 154 112 C 152 121, 152 131, 153 141 C 162 114, 183 78, 206 50 Z\" fill=\"url(#dp1_plumeL)\"/>\n      <path d=\"M 206 50 C 208 77, 197 103, 177 121 L 183 114 L 171 125 C 164 132, 158 138, 153 141 C 162 114, 183 78, 206 50 Z\" fill=\"url(#dp1_plumeR)\"/>\n      <path d=\"M 206 50 C 183 78, 162 114, 150 154\" fill=\"none\" stroke=\"url(#dp1_gold)\" stroke-width=\"2.8\" stroke-linecap=\"round\"/>\n      <polygon points=\"154,136 158,142 150,155 148,140\" fill=\"url(#dp1_gold)\"/>\n    </g>\n\n    <rect x=\"1\" y=\"1\" width=\"254\" height=\"254\" rx=\"55\" ry=\"55\" fill=\"none\" stroke=\"url(#dp1_rim)\" stroke-width=\"2\"/>\n  </g>\n</svg>\n";
 const CODEX_PACK_DEFAULT_EXT_SVG= [
 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">',
 '<rect width="256" height="256" rx="56" fill="#171C24"/>',
@@ -34936,23 +34928,10 @@ const CODEX_PACK_DEFAULT_EXT_SVG= [
 function codexPackEmblemToDataUri(svgText){
 return `data:image/svg+xml;utf8,${encodeURIComponent(String(svgText|| '').trim())}`;
 }
-const CODEX_PACK_DESTINED_POEM_DATA_URI= codexPackEmblemToDataUri(CODEX_PACK_DESTINED_POEM_V1_SVG);
-const CODEX_PACK_NATIVE_WORLD_DATA_URI= codexPackEmblemToDataUri(CODEX_PACK_NATIVE_WORLD_SVG);
+const CODEX_PACK_NATIVE_WORLD_DATA_URI= codexPackEmblemToDataUri(CODEX_PACK_NATIVE_WORLD_V1_SVG);
 const CODEX_PACK_DEFAULT_EXT_DATA_URI= codexPackEmblemToDataUri(CODEX_PACK_DEFAULT_EXT_SVG);
-const CODEX_PACK_DESTINED_POEM_RE= /命定之诗|destined[\s_-]*poem|\bdestined\b/iu;
-function isDestinedPoemWorldPack(pack){
-if (!pack|| typeof pack !== 'object'|| pack.isNative) return false;
-const candidates= [
-pack.id,
-pack.label,
-...(Array.isArray(pack.books)? pack.books:[]),
-...(Array.isArray(pack.relatedBooks)? pack.relatedBooks:[])
-];
-return candidates.some(val=> typeof val=== 'string'&& CODEX_PACK_DESTINED_POEM_RE.test(val));
-}
 function resolveWorldPackFallbackEmblemSrc(pack){
 if (pack?.isNative|| pack?.id=== 'world') return CODEX_PACK_NATIVE_WORLD_DATA_URI;
-if (isDestinedPoemWorldPack(pack)) return CODEX_PACK_DESTINED_POEM_DATA_URI;
 return CODEX_PACK_DEFAULT_EXT_DATA_URI;
 }
 function resolveWorldPackCoverOrEmblemSrc(pack){
@@ -35154,16 +35133,16 @@ btn.setAttribute('aria-expanded',expanded? 'true':'false');
 };
 UI.codexPackMenuOpen= true;
 syncHeaderBtnExpanded(true);
-const footerHtml= `<div class="aw-lb-footer"><span class="aw-lb-meta-line"><span class="aw-lb-title">阿斯塔利亚 · 世界包画廊</span> · <span class="aw-lb-sub">当前：${esc(activePack.label)}</span> · <span class="aw-lb-idx">共 ${navPacks.length} 卷 · 点击卡片直接切换</span></span></div>`;
+const footerHtml= `<div class="aw-lb-footer"><span class="aw-lb-meta-line"><span class="aw-lb-title">阿斯塔利亚 · 世界包</span> · <span class="aw-lb-sub">当前：${esc(activePack.label)}</span> · <span class="aw-lb-idx">共 ${navPacks.length} 卷</span></span></div>`;
 return mountAwFramelessLightbox(doc,{
 themeSourceEl:opts.themeSourceEl|| UI.codexModal|| null,
-closeAriaLabel:'关闭世界包画廊',
+hideCloseBtn:true,
 attrs:{
 'data-aw-pack-lightbox':'1',
 'data-aw-lb-mode':'packs',
 'aria-label':'选择世界包'
 },
-protectedSelector:'.aw-lb-pack-card, .aw-lb-ctrl-btn',
+protectedSelector:'.aw-lb-pack-badge-wrap, .aw-lb-pack-title-row, .aw-lb-pack-desc',
 bodyHtml:`<div class="aw-lb-pack-grid" data-aw-lb-pack-grid="1">${cardsHtml}</div>`,
 footerHtml,
 onClose:()=>{
@@ -35184,6 +35163,16 @@ img.src= fb;
 });
 qa('[data-aw-pack-pick]').forEach(card=>{
 card.onclick= ev=>{
+const tgt= ev&& ev.target;
+if (tgt=== card&& Number(ev.detail) > 0&& typeof card.querySelector=== 'function'){
+const badgeWrap= card.querySelector('.aw-lb-pack-badge-wrap');
+const br= badgeWrap&& typeof badgeWrap.getBoundingClientRect=== 'function'
+? badgeWrap.getBoundingClientRect()
+:null;
+if (br&& br.width > 0&&(ev.clientX < br.left|| ev.clientX > br.right)){
+return;
+}
+}
 if (ev&& ev.stopPropagation) ev.stopPropagation();
 const nextPackId= card.getAttribute?.('data-aw-pack-pick');
 closeAwImageLightbox(resolvedDoc);
@@ -35568,9 +35557,6 @@ const eyebrow= heroSpec?.isDefaultNative
 const title= curStage.title|| defaultTitle;
 const detailHtml= codexHeroFormatDetailHtml(curStage.detail,curStage.note,stageIdx=== 0? heroSpec?.highlights:null);
 const btnText= curStage.cta||(isLast? '步入图鉴':'继续');
-const isSkipAction= !isLast&& stages.length > 1;
-const closeLabel= isSkipAction? '跳过 ×':'关闭 ×';
-const closeAria= isSkipAction? '跳过扉页':'关闭扉页';
 const old= codexModal.querySelector('[data-aw-codex-hero]');
 const heroEl= old|| doc.createElement('div');
 if (typeof heroEl._awCleanupEsc=== 'function'){
@@ -35600,7 +35586,6 @@ const dotsHtml= stages.length > 1
 const replayOpeningBtn= task.kind=== 'domain'&& task.isReplay
 ? '<button type="button" class="aw-hero-sub-link" data-aw-hero-replay-opening="1">重温开屏致谢</button>'
 :'';
-const closeBtnHtml= `<button type="button" class="aw-hero-close-btn" data-aw-codex-hero-close="1" aria-label="${closeAria}">${closeLabel}</button>`;
 const stageHtml= `<div class="aw-hero-stage ${stageClass}">
     <div class="aw-hero-eyebrow">${esc(eyebrow)}</div>
     <div class="aw-hero-title">${esc(title)}</div>
@@ -35609,9 +35594,9 @@ const stageHtml= `<div class="aw-hero-stage ${stageClass}">
     <div class="aw-hero-footer">${dotsHtml}<button type="button" class="aw-hero-btn" data-aw-codex-hero-next="1">${esc(btnText)}</button>${replayOpeningBtn}</div>
   </div>`;
 if (stageIdx > 0&& previousStage&& old){
-heroEl.innerHTML= `${closeBtnHtml}<div class="aw-hero-stage-wrap">${previousStage.outerHTML}${stageHtml}</div>`;
+heroEl.innerHTML= `<div class="aw-hero-stage-wrap">${previousStage.outerHTML}${stageHtml}</div>`;
 } else{
-heroEl.innerHTML= `${closeBtnHtml}<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
+heroEl.innerHTML= `<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
 }
 if (!old) codexModal.appendChild(heroEl);
 const finishHero= animateExit=>{
@@ -35653,13 +35638,6 @@ ev.stopPropagation?.();
 finishHero(false);
 }
 };
-const closeBtn= heroEl.querySelector?.('[data-aw-codex-hero-close]');
-if (closeBtn){
-closeBtn.onclick= ev=>{
-ev?.stopPropagation?.();
-finishHero(false);
-};
-}
 if (!codexModal._awCleanupBookKeydown&& typeof doc.addEventListener=== 'function'){
 const onStandaloneEsc= ev=>{
 if (!ev|| ev.key !== 'Escape'|| UI._activeHeroTask !== task) return;

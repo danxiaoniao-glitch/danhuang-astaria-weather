@@ -8,8 +8,8 @@ const { readWorldPackRegistry } = require('../src/worldPackConfig');
 const { getAwCodexPackHeroCss } = require('../src/ui/styles/codexPackHeroStyles');
 const { closeAwImageLightbox } = require('../src/ui/host/overlayManager');
 const {
-  CODEX_PACK_DESTINED_POEM_V1_SVG,
-  isDestinedPoemWorldPack,
+  CODEX_PACK_NATIVE_WORLD_V1_SVG,
+  CODEX_PACK_DEFAULT_EXT_SVG,
   resolveWorldPackFallbackEmblemSrc,
   resolveWorldPackCoverOrEmblemSrc
 } = require('../src/ui/units/codexPackEmblemsUnit');
@@ -139,7 +139,6 @@ function createTinyElement(tag, ownerDoc) {
       const stubMap = (this._stubs ||= new Map());
       for (const key of [
         '[data-aw-codex-hero-next]',
-        '[data-aw-codex-hero-close]',
         '[data-aw-hero-medium-ack]',
         '[data-aw-hero-medium-close]',
         '[data-aw-hero-small-close]',
@@ -222,11 +221,12 @@ function createMemoryStorage() {
   };
 }
 
-test('low-intrusive pack switcher reuses frameless #__aw_lightbox__, embeds canonical Destined Poem v1.svg, and links 3rd-level titles', () => {
-  // Verify canonical v1.svg SHA-256 and viewBox
-  assert.equal(Buffer.byteLength(CODEX_PACK_DESTINED_POEM_V1_SVG, 'utf8'), 11288);
-  const sha = crypto.createHash('sha256').update(Buffer.from(CODEX_PACK_DESTINED_POEM_V1_SVG, 'utf8')).digest('hex');
+test('low-intrusive pack switcher reuses frameless #__aw_lightbox__ without outer card box or close button, assigns v1.svg exclusively to native World, and links 3rd-level titles', () => {
+  // Verify canonical native World v1.svg SHA-256 and neutral extension fallback SVG
+  assert.equal(Buffer.byteLength(CODEX_PACK_NATIVE_WORLD_V1_SVG, 'utf8'), 11288);
+  const sha = crypto.createHash('sha256').update(Buffer.from(CODEX_PACK_NATIVE_WORLD_V1_SVG, 'utf8')).digest('hex');
   assert.equal(sha, '26619a652efe4680b23769dd5799671d0c5d92cf26139aaa2fe7915395f5064d');
+  assert.match(CODEX_PACK_DEFAULT_EXT_SVG, /#171C24/);
 
   // Verify 3rd-level section title suffix deduplication
   assert.equal(formatCodexSectionTitle('地理'), '地理图鉴');
@@ -246,10 +246,18 @@ test('low-intrusive pack switcher reuses frameless #__aw_lightbox__, embeds cano
   ], new Map());
 
   assert.equal(resolveEntryPackId({ name: '红雾魔狼', packLabel: '白砂教区' }, registry), 'white_sand');
+  const nativeWorldPack = registry.packs.find(p => p.isNative);
+  assert.ok(nativeWorldPack);
+  const nativeWorldEmblem = resolveWorldPackCoverOrEmblemSrc(nativeWorldPack);
+  assert.ok(nativeWorldEmblem.startsWith('data:image/svg+xml;utf8,') && nativeWorldEmblem.includes('dp1_starSun'), 'native World pack exclusively uses v1.svg');
+
   const destinedPack = registry.packs.find(p => p.label === '命定之诗');
-  assert.ok(destinedPack && isDestinedPoemWorldPack(destinedPack));
+  const whiteSandPack = registry.packs.find(p => p.id === 'white_sand');
+  assert.ok(destinedPack && whiteSandPack);
   const destinedEmblem = resolveWorldPackCoverOrEmblemSrc(destinedPack);
-  assert.ok(destinedEmblem.startsWith('data:image/svg+xml;utf8,') && destinedEmblem.includes('dp1_starSun'));
+  assert.ok(destinedEmblem.startsWith('data:image/svg+xml;utf8,') && !destinedEmblem.includes('dp1_starSun'), 'Destined Poem must NOT use native v1.svg');
+  assert.ok(destinedEmblem.includes('%231F2631'), 'Destined Poem uses neutral extension fallback emblem');
+  assert.equal(destinedEmblem, resolveWorldPackFallbackEmblemSrc(whiteSandPack));
   assert.equal(
     resolveWorldPackCoverOrEmblemSrc({ ...destinedPack, coverUrl: 'https://img.example.com/custom.webp' }),
     'https://img.example.com/custom.webp'
@@ -284,12 +292,31 @@ test('low-intrusive pack switcher reuses frameless #__aw_lightbox__, embeds cano
   assert.equal(ctx.UI.codexPackMenuOpen, true);
   assert.match(lb.innerHTML, /aw-lb-pack-grid/);
   assert.match(lb.innerHTML, /命定之诗/);
-  assert.match(lb.innerHTML, /dp1_starSun/, 'Destined Poem pack card embeds v1.svg data URI emblem');
-  assert.match(lb.innerHTML, /关闭 ×/);
+  assert.match(lb.innerHTML, /dp1_starSun/, 'native World pack card embeds v1.svg data URI emblem');
+  assert.doesNotMatch(lb.innerHTML, /data-aw-lb-close|aw-lb-topbar|关闭 ×/, 'pack gallery omits top-right close button');
+  assert.match(lb.innerHTML, /阿斯塔利亚 · 世界包[\s\S]*当前：世界[\s\S]*共 3 卷/);
+  assert.doesNotMatch(lb.innerHTML, /点击卡片直接切换/);
+
+  const lbStyle = doc.getElementById('__aw_lightbox_css__');
+  assert.ok(lbStyle);
+  assert.equal(lbStyle.getAttribute('data-aw-lb-style-ver'), 'frameless-gallery-v4');
+  const packCardCss = lbStyle.textContent.slice(
+    lbStyle.textContent.indexOf('#__aw_lightbox__ .aw-lb-pack-card {'),
+    lbStyle.textContent.indexOf('#__aw_lightbox__ .aw-lb-pack-badge-wrap,')
+  );
+  assert.match(packCardCss, /background:\s*transparent/);
+  assert.match(packCardCss, /border:\s*none/);
+  assert.match(packCardCss, /box-shadow:\s*none/);
 
   // Escape closes pack lightbox immediately
   doc.dispatchKey('Escape');
   assert.equal(lb.style.display, 'none');
+  assert.equal(ctx.UI.codexPackMenuOpen, false);
+
+  // Backdrop click closes pack lightbox immediately
+  const lbBackdrop = openCodexWorldPackLightbox(ctx, { doc, themeSourceEl: modal });
+  lbBackdrop.onclick({ target: lbBackdrop, stopPropagation() {} });
+  assert.equal(lbBackdrop.style.display, 'none');
   assert.equal(ctx.UI.codexPackMenuOpen, false);
 
   // Reopen and click Destined Poem pack card -> switches active pack and closes #__aw_lightbox__
@@ -305,7 +332,7 @@ test('low-intrusive pack switcher reuses frameless #__aw_lightbox__, embeds cano
   closeAwImageLightbox(doc);
 
   const packCss = getAwCodexPackHeroCss();
-  assert.doesNotMatch(packCss, /\.aw-pack-popover|\.aw-cx-merge-pill/);
+  assert.doesNotMatch(packCss, /\.aw-pack-popover|\.aw-cx-merge-pill|\.aw-hero-close-btn/);
   const btnRule = packCss.slice(packCss.indexOf('.aw-pack-switch-btn'), packCss.indexOf('.aw-pack-switch-dot'));
   assert.match(btnRule, /background:\s*transparent/);
   assert.doesNotMatch(btnRule, /#00|#1d4ed8|#2563eb|#3b82f6|rgb\(0,\s*1|blue/i);
@@ -363,7 +390,7 @@ test('5-domain pack isolation, retired merge UI capsule, ear-tab filtering, and 
   assert.match(renderMasterSkinRowHtml(ctx), /跟随世界包/);
 });
 
-test('3-tier heroes: large hero persistent skip/close + Esc dismiss, legacy seen compat, and small/medium/large tiers', () => {
+test('3-tier heroes: large hero clean CTA without top-right skip/close + backdrop/Esc dismiss, legacy seen compat, and small/medium/large tiers', () => {
   const storage = createMemoryStorage();
   assert.equal(CODEX_PACK_HERO_SEEN_KEY, 'aw_codex_pack_hero_seen_v1');
   assert.equal(CODEX_DOMAIN_HERO_SEEN_KEY, 'aw_codex_domain_hero_seen_v1');
@@ -418,13 +445,14 @@ test('3-tier heroes: large hero persistent skip/close + Esc dismiss, legacy seen
     renderCodexModal: () => renderCodexHero(modal, ctx)
   };
 
-  // 1. Native 2-stage large opening hero renders top-right 跳过 × and skips all stages in one click
+  // 1. Native 2-stage large opening hero has NO top-right skip/close button; progresses via CTA or dismisses via backdrop/Esc
   renderCodexHero(modal, ctx);
   const nativeOpening = modal.querySelector('[data-aw-codex-hero]');
   assert.ok(nativeOpening);
-  assert.match(nativeOpening.innerHTML, /data-aw-codex-hero-close="1"[^>]*>跳过 ×</);
-  nativeOpening.querySelector('[data-aw-codex-hero-close]').onclick({});
-  assert.equal(modal.querySelector('[data-aw-codex-hero]'), null, 'skipping native opening removes large hero immediately');
+  assert.doesNotMatch(nativeOpening.innerHTML, /data-aw-codex-hero-close|aw-hero-close-btn|跳过 ×|关闭 ×/);
+  assert.match(nativeOpening.innerHTML, /data-aw-codex-hero-next="1"[^>]*>继续</);
+  nativeOpening.onclick({ target: nativeOpening, stopPropagation() {} });
+  assert.equal(modal.querySelector('[data-aw-codex-hero]'), null, 'clicking empty backdrop removes large hero immediately');
   assert.equal(ctx.UI.codexHeroSeen, true);
   assert.equal(storage.getItem('aw_codex_hero_seen_v2_0_0'), '1');
 
@@ -444,26 +472,26 @@ test('3-tier heroes: large hero persistent skip/close + Esc dismiss, legacy seen
   assert.match(smallBar.innerHTML, /苍穹三月的季风导读/);
   smallBar.querySelector('[data-aw-hero-small-close]').onclick({});
 
-  // 2. Domain large hero renders top-right 关闭 × and supports Escape instant dismiss + seen persistence
+  // 2. Domain large hero omits top-right close button and supports Escape instant dismiss + seen persistence
   ctx.UI.codexDomain = 'creature';
   renderCodexHero(modal, ctx);
   const largeDomainHero = modal.querySelector('[data-aw-codex-hero]');
   assert.ok(largeDomainHero);
   assert.match(largeDomainHero.innerHTML, /万物争渡的大型篇章揭幕/);
-  assert.match(largeDomainHero.innerHTML, /data-aw-codex-hero-close="1"[^>]*>关闭 ×</);
+  assert.doesNotMatch(largeDomainHero.innerHTML, /data-aw-codex-hero-close|aw-hero-close-btn|跳过 ×|关闭 ×/);
   doc.dispatchKey('Escape');
   assert.equal(modal.querySelector('[data-aw-codex-hero]'), null, 'Escape dismisses large domain hero immediately');
   renderCodexHero(modal, ctx);
   assert.equal(modal.querySelector('[data-aw-codex-hero]'), null, 'dismissed large domain hero persists seen hash');
 
-  // 3. Third-party large opening hero renders top-right 关闭 × and dismisses cleanly without recurring
+  // 3. Third-party large opening hero omits top-right close button and dismisses cleanly without recurring
   switchActiveWorldPack(ctx, 'white_sand', { fromTopSwitcher: true, render: false });
   ctx.UI.codexDomain = 'creature';
   renderCodexHero(modal, ctx);
   const wsOpening = modal.querySelector('[data-aw-codex-hero]');
   assert.ok(wsOpening);
   assert.match(wsOpening.innerHTML, /白砂飞地的晚钟再度敲响/);
-  assert.match(wsOpening.innerHTML, /data-aw-codex-hero-close="1"[^>]*>关闭 ×</);
+  assert.doesNotMatch(wsOpening.innerHTML, /data-aw-codex-hero-close|aw-hero-close-btn|跳过 ×|关闭 ×/);
   assert.ok(dismissActiveCodexHero(modal, ctx));
   assert.equal(modal.querySelector('[data-aw-codex-hero]'), null);
 

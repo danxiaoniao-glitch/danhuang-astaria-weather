@@ -183,9 +183,6 @@ function renderLargeHeroModal(codexModal, ctx, task, activePack, stores) {
   const title = curStage.title || defaultTitle;
   const detailHtml = codexHeroFormatDetailHtml(curStage.detail, curStage.note, stageIdx === 0 ? heroSpec?.highlights : null);
   const btnText = curStage.cta || (isLast ? '步入图鉴' : '继续');
-  const isSkipAction = !isLast && stages.length > 1;
-  const closeLabel = isSkipAction ? '跳过 ×' : '关闭 ×';
-  const closeAria = isSkipAction ? '跳过扉页' : '关闭扉页';
 
   const old = codexModal.querySelector('[data-aw-codex-hero]');
   const heroEl = old || doc.createElement('div');
@@ -218,7 +215,6 @@ function renderLargeHeroModal(codexModal, ctx, task, activePack, stores) {
   const replayOpeningBtn = task.kind === 'domain' && task.isReplay
     ? '<button type="button" class="aw-hero-sub-link" data-aw-hero-replay-opening="1">重温开屏致谢</button>'
     : '';
-  const closeBtnHtml = `<button type="button" class="aw-hero-close-btn" data-aw-codex-hero-close="1" aria-label="${closeAria}">${closeLabel}</button>`;
   const stageHtml = `<div class="aw-hero-stage ${stageClass}">
     <div class="aw-hero-eyebrow">${esc(eyebrow)}</div>
     <div class="aw-hero-title">${esc(title)}</div>
@@ -228,9 +224,9 @@ function renderLargeHeroModal(codexModal, ctx, task, activePack, stores) {
   </div>`;
 
   if (stageIdx > 0 && previousStage && old) {
-    heroEl.innerHTML = `${closeBtnHtml}<div class="aw-hero-stage-wrap">${previousStage.outerHTML}${stageHtml}</div>`;
+    heroEl.innerHTML = `<div class="aw-hero-stage-wrap">${previousStage.outerHTML}${stageHtml}</div>`;
   } else {
-    heroEl.innerHTML = `${closeBtnHtml}<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
+    heroEl.innerHTML = `<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
   }
   if (!old) codexModal.appendChild(heroEl);
 
@@ -274,14 +270,6 @@ function renderLargeHeroModal(codexModal, ctx, task, activePack, stores) {
       finishHero(false);
     }
   };
-
-  const closeBtn = heroEl.querySelector?.('[data-aw-codex-hero-close]');
-  if (closeBtn) {
-    closeBtn.onclick = ev => {
-      ev?.stopPropagation?.();
-      finishHero(false);
-    };
-  }
 
   if (!codexModal._awCleanupBookKeydown && typeof doc.addEventListener === 'function') {
     const onStandaloneEsc = ev => {

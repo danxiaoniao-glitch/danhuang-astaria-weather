@@ -362,6 +362,7 @@ test('gallery: inline prev/next pager preserves selection across refresh and ope
   // Shared frameless shell mountAwFramelessLightbox coexists cleanly on the same #__aw_lightbox__ singleton
   let customClosed = 0;
   const customLb = mountAwFramelessLightbox(doc, {
+    hideCloseBtn: true,
     attrs: { 'data-aw-pack-lightbox': '1', 'data-aw-lb-mode': 'packs' },
     bodyHtml: '<div class="aw-lb-pack-grid">pack-cards</div>',
     onClose: () => { customClosed++; }
@@ -369,7 +370,15 @@ test('gallery: inline prev/next pager preserves selection across refresh and ope
   assert.equal(customLb, silLb, 'reuses the exact #__aw_lightbox__ singleton');
   assert.equal(customLb.getAttribute('data-aw-pack-lightbox'), '1');
   assert.equal(customLb.getAttribute('data-aw-lightbox-silhouette'), null);
+  assert.doesNotMatch(customLb.innerHTML, /data-aw-lb-close|aw-lb-topbar/, 'hideCloseBtn omits top-right close button for pack gallery');
   doc.dispatchKey('Escape');
   assert.equal(customLb.style.display, 'none');
   assert.equal(customClosed, 1);
+
+  // Default mountAwFramelessLightbox (without hideCloseBtn) still renders top-right close button
+  const defaultShellLb = mountAwFramelessLightbox(doc, {
+    bodyHtml: '<div>default-shell</div>'
+  });
+  assert.match(defaultShellLb.innerHTML, /data-aw-lb-close="1"/);
+  closeAwImageLightbox(doc);
 });
