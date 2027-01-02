@@ -303,11 +303,11 @@
      - 兼容 Markdown 图片 `![说明](URL)` 与 HTML `<img src="URL">`（只提取地址，不把 `alt` 当图名）。
    · 仅收可解析、有主机名且无用户名或密码的 `http://`、`https://` 地址，不限图床。可去掉外层引号或尖括号；拒绝 `data:`、`blob:`、相对路径及含空白、控制字符、引号或尖括号的 URL。链接内的分隔符须百分号编码，如空格 `%20`、逗号 `%2C`、竖线 `%7C`，否则可能被拆开。
    · 逐个跳过非法 token，不连带作废同一行的有效地址。六类内置实体产出 `images: [{title, url, description?}]`，按 URL 首次出现顺序去重并保留首个图名与可选简介；兼容 `imageUrls`，首张有效图为默认主图（`imageUrl`），无图时为空字符串。（`custom_*` 声明式域仅取首张有效 URL，见〇、4。）
-   · 官方仓库 CDN 图床标准路径模板（强烈推荐透明底或精裁 `.webp`，兼顾高画质与秒加载；`.png` 完全兼容；脚本层由 `src/catalog/releaseEndpointCatalog.js` 统一托管公开资源仓端点并在未来双仓切换时对历史官方 `assets/` 链接自动透明映射）：
-     - 生物：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/001.webp`
-     - 植物：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/001.webp`
-     - 材料：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/materials/001.webp`
-     - 书籍：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/books/001.webp`
+   · 官方仓库 CDN 图床标准路径模板（强烈推荐透明底或精裁 `.webp`，兼顾高画质与秒加载；`.png` 完全兼容；脚本层由 `src/catalog/releaseEndpointCatalog.js` 统一托管公开资源仓端点并对历史旧官方仓 `assets/` 链接自动透明映射）：
+     - 生物：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/creatures/001.webp`
+     - 植物：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/plants/001.webp`
+     - 材料：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/materials/001.webp`
+     - 书籍：`https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/books/001.webp`
    · 裁切、多图翻页、无边框画廊灯箱与防剧透黑影规则（`src/ui/host/overlayManager.js`）：
      - 生物与植物立绘采用 `object-fit: contain`（透明底 PNG/WebP 在未解盲态呈物种轮廓黑剪影）；天象、现象、材料采用 `object-fit: cover`（构图主体居中留安全边距）。
      - **未解盲剪影态**（`imageUnmasked === false`）：图鉴仅输出**第 1 张**纯黑剪影图（`brightness(0)`、`alt=""`、`aria-hidden="true"`），无图名、简介、总张数、翻页按钮或第 2+ 张 URL；点击剪影放大仅展示第 1 张防剧透黑影单图与遮罩元数据；正文浮窗与 `<world_appear>` 同样保持黑影防剧透。
@@ -714,7 +714,7 @@
   材料价值:
     苍白剑齿: 质地坚硬胜铁且常年流转寒地杀意的成对巨型犬齿，是打造破甲短匕与矛尖的上乘材料。
     寻狩虎皮: 兼具卓越抗寒性能与雪原隐匿效果的珍贵厚毛皮。
-  图鉴配图: https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/012.webp
+  图鉴配图: https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/creatures/012.webp
 
 【全字段源码逐项核查（含 `生态族`、四门控、伴生轨、双线披露全真相）】：
 
@@ -841,7 +841,7 @@
   特性与用途:
     祝圣主食烘焙: 磨粉烤制的面包松软甘甜，食用后能迅速驱散旅途疲惫并温和恢复体力。
     酿造与炼金谷基: 发酵蒸馏出的金麦原浆是调配温和增益药剂与庆典佳酿的优质基底。
-  图鉴配图: https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/plants/001.webp
+  图鉴配图: https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/plants/001.webp
 
 【全字段源码逐项核查（v2.2 植物池与多维门控重大机制）】：
 1. **植物独立 34% 野外远景抽选机制**（`src/floraMaterialPool.js:18, 421-457, 480`）：
@@ -906,7 +906,7 @@
   特性与用途:
     炼金与防腐辅料: 将壳缘致密的盐晶连壳磨成细粉，是调配炼金净盐以及制作船木抗水腐涂料的实用材料。
     海滨饰品: 外形精致讨喜，常被海边工匠打磨成风铃、胸针与孩童玩具。
-  图鉴配图: https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/materials/001.webp
+  图鉴配图: https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/materials/001.webp
 
 【全字段源码逐项核查】：
 1. **材料静态百科定位（`impact_only`）**（`src/poolAdmission.js:150`, `floraMaterialPool.js:431-437`）：

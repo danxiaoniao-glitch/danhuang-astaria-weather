@@ -39,8 +39,8 @@ function makeMemoryStorage(initial = {}) {
 }
 
 test('SSOT release endpoint catalog preserves live default repo and eliminates scattered hardcoded repo literals', () => {
-  assert.equal(release.DEFAULT_CDN_REPO, 'danxiaoniao-glitch/danhuang-astaria-weather');
-  assert.equal(release.DEFAULT_PUBLIC_ASSET_REPO, 'danxiaoniao-glitch/danhuang-astaria-weather');
+  assert.equal(release.DEFAULT_CDN_REPO, 'danxiaoniao-glitch/danhuang-astaria-world-assets');
+  assert.equal(release.DEFAULT_PUBLIC_ASSET_REPO, 'danxiaoniao-glitch/danhuang-astaria-world-assets');
   assert.equal(release.AUTHOR_DISCORD_URL, 'https://discord.com/channels/1417861565679669272/1574948327630315530');
   assert.equal(release.isValidExternalHttpsUrl(release.AUTHOR_DISCORD_URL), true);
   assert.equal(release.isValidExternalHttpsUrl('http://discord.com/channels/1/2'), false);
@@ -59,6 +59,7 @@ test('SSOT release endpoint catalog preserves live default repo and eliminates s
     if (path.resolve(file) === path.resolve(catalogPath)) continue;
     const src = fs.readFileSync(file, 'utf8');
     if (src.includes('danxiaoniao-glitch/danhuang-astaria-weather')
+      || src.includes('danxiaoniao-glitch/danhuang-astaria-world-assets')
       || src.includes('discord.com/channels/@danhuangniaopai')
       || src.includes('1417861565679669272/1574948327630315530')
       || src.includes('issues/new')
@@ -351,10 +352,10 @@ test('loreScanner image parser keeps official asset URLs byte-identical by defau
     '    链接: https://i.ibb.co/abc123/sample.png'
   ].join('\n');
 
-  // 1. Default live behavior: 100% unchanged
+  // 1. Default live behavior after cutover: legacy official repo transparently rewrites to public assets repo, external untouched
   assert.deepEqual(extractImageUrls(sampleText), [
-    'https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/001.webp',
-    'https://raw.githubusercontent.com/danxiaoniao-glitch/danhuang-astaria-weather/main/assets/books/070.webp',
+    'https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/creatures/001.webp',
+    'https://raw.githubusercontent.com/danxiaoniao-glitch/danhuang-astaria-world-assets/main/assets/books/070.webp',
     'https://i.ibb.co/abc123/sample.png'
   ]);
 
@@ -411,9 +412,12 @@ test('public asset manifests, worldbook official asset links, and root release m
     }
   }
 
-  // 3. Every official assets/ URL in worldbooks/世界的世界书.json must exist on disk with exact case match
-  const wbObj = JSON.parse(fs.readFileSync(path.join(ROOT, 'worldbooks', '世界的世界书.json'), 'utf8'));
-  const assetUrlRe = /https:\/\/cdn\.jsdelivr\.net\/gh\/danxiaoniao-glitch\/danhuang-astaria-weather@[^/\s"'|｜,，、;；<>]+\/assets\/([^/\s"'|｜,，、;；<>]+)\/([^/\s"'|｜,，、;；<>]+)/g;
+  // 3. Every official assets/ URL in worldbooks/世界的世界书.json must target DEFAULT_PUBLIC_ASSET_REPO and exist on disk with exact case match
+  const wbRaw = fs.readFileSync(path.join(ROOT, 'worldbooks', '世界的世界书.json'), 'utf8');
+  assert.equal(wbRaw.includes('danxiaoniao-glitch/danhuang-astaria-weather'), false, 'Main worldbook must have 0 legacy private-repo asset links');
+  const wbObj = JSON.parse(wbRaw);
+  const escapedRepo = release.DEFAULT_PUBLIC_ASSET_REPO.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const assetUrlRe = new RegExp(`https:\\/\\/cdn\\.jsdelivr\\.net\\/gh\\/${escapedRepo}@[^/\\s"'|｜,，、;；<>]+\\/assets\\/([^/\\s"'|｜,，、;；<>]+)\\/([^/\\s"'|｜,，、;；<>]+)`, 'g');
   let count = 0;
   for (const row of Object.values(wbObj.entries || {})) {
     const content = String(row && row.content || '');

@@ -1,7 +1,7 @@
 // Single Source of Truth for release repositories, jsDelivr mirrors, public asset endpoints,
 // and dual-repository cutover helpers (private dev repo vs anonymous public asset/release repo).
 
-const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
+const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-world-assets';
 const DEFAULT_PUBLIC_ASSET_REPO = DEFAULT_CDN_REPO;
 const LEGACY_OFFICIAL_REPOS = Object.freeze([
   'danxiaoniao-glitch/danhuang-astaria-weather'

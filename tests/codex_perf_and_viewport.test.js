@@ -568,7 +568,7 @@ test('v2.1.5 tt-tavern fixes: codex font-scale injection, text-rendering: auto, 
     '    https://images.example.test/003.webp'
   ].join('\n');
   assert.deepEqual(extractImageUrls(mdAndHtmlContent), [
-    'https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-weather@main/assets/creatures/001.webp',
+    'https://cdn.jsdelivr.net/gh/danxiaoniao-glitch/danhuang-astaria-world-assets@main/assets/creatures/001.webp',
     'https://i.ibb.co/demo/002.png',
     'https://images.example.test/003.webp'
   ]);

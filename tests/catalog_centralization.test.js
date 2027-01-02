@@ -38,7 +38,7 @@ test('all catalog modules load and expose central static values', () => {
   assert.deepEqual(authoring.listCatalogFieldSlots('celestial'), []);
   assert.equal(signals.PHENO_SLOT_LABELS.heat, '炽暖');
   assert.equal(environment.SANCTUARY_TEXT_DEFAULTS.securityCue, '结界内平静');
-  assert.equal(release.DEFAULT_CDN_REPO, 'danxiaoniao-glitch/danhuang-astaria-weather');
+  assert.equal(release.DEFAULT_CDN_REPO, 'danxiaoniao-glitch/danhuang-astaria-world-assets');
   assert.equal(release.DEFAULT_PUBLIC_ASSET_REPO, release.DEFAULT_CDN_REPO);
   assert.ok(Object.isFrozen(release.JSDELIVR_HOSTS) && release.JSDELIVR_HOSTS.length >= 2);
   assert.ok(Object.isFrozen(release.LEGACY_OFFICIAL_REPOS) && release.LEGACY_OFFICIAL_REPOS.includes('danxiaoniao-glitch/danhuang-astaria-weather'));

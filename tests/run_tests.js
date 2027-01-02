@@ -3009,14 +3009,19 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
       setItem: () => {}
     }
   };
-  assert.strictEqual(loadCdnConfig(legacyHost).repo, 'danxiaoniao-glitch/danhuang-astaria-weather', 'Legacy localStorage without customRepo automatically heals back to official repo');
+  assert.strictEqual(loadCdnConfig(legacyHost).repo, 'danxiaoniao-glitch/danhuang-astaria-world-assets', 'Legacy localStorage without customRepo automatically heals back to official repo');
 
   const defaultCfg = loadCdnConfig(host);
-  assert.strictEqual(defaultCfg.repo, 'danxiaoniao-glitch/danhuang-astaria-weather', 'Built-in CDN config pre-binds official author GitHub repo without user typing');
+  assert.strictEqual(defaultCfg.repo, 'danxiaoniao-glitch/danhuang-astaria-world-assets', 'Built-in CDN config pre-binds official author GitHub repo without user typing');
+  assert.strictEqual(
+    saveCdnConfig(host, { repo: 'danxiaoniao-glitch/danhuang-astaria-world-assets/blob/main/%E9%98%BF...json' }).repo,
+    'danxiaoniao-glitch/danhuang-astaria-world-assets',
+    'Strips /blob/main/... file suffix cleanly down to owner/repo'
+  );
   assert.strictEqual(
     saveCdnConfig(host, { repo: 'danxiaoniao-glitch/danhuang-astaria-weather/blob/main/%E9%98%BF...json' }).repo,
-    'danxiaoniao-glitch/danhuang-astaria-weather',
-    'Strips /blob/main/... file suffix cleanly down to owner/repo'
+    'danxiaoniao-glitch/danhuang-astaria-world-assets',
+    'Heals legacy official repo slug to active public release repo'
   );
   const saved = saveCdnConfig(host, { enabled: true, repo: 'https://github.com/eggpie/astaria-weather/', targetVersion: '1.4.0' });
   assert.strictEqual(saved.repo, 'eggpie/astaria-weather', 'Normalizes full GitHub URL into owner/repo');
@@ -3142,7 +3147,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   const fakeHost = Object.assign({ document: fakeDoc }, host);
   const uiCtrl = createMapUiController(fakeHost, {
     scriptVersion: '1.3.3',
-    defaultCdnRepo: 'danxiaoniao-glitch/danhuang-astaria-weather',
+    defaultCdnRepo: 'danxiaoniao-glitch/danhuang-astaria-world-assets',
     getCdnConfig: () => loadCdnConfig(host),
     applyCdnUpdate: async (p) => { appliedPatch = saveCdnConfig(host, p); return { ok: true, message: '已切换至 v1.5.0' }; },
     disableCdnUpdate: () => { disabledCalled++; saveCdnConfig(host, { enabled: false }); },
@@ -3811,7 +3816,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
     scriptVersion: SCRIPT_VERSION,
     worldbookVersion: WORLDBOOK_VERSION,
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: SCRIPT_VERSION }),
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-world-assets', targetVersion: SCRIPT_VERSION }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),

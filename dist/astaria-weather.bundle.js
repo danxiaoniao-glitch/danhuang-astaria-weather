@@ -10,10 +10,10 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.2.7-player-6b26976a';
+  const ASTARIA_BUILD_TOKEN = '2.2.7-player-b3bab0e0';
 
 // ---- catalog/releaseEndpointCatalog.js ----
-const DEFAULT_CDN_REPO= 'danxiaoniao-glitch/danhuang-astaria-weather';
+const DEFAULT_CDN_REPO= 'danxiaoniao-glitch/danhuang-astaria-world-assets';
 const DEFAULT_PUBLIC_ASSET_REPO= DEFAULT_CDN_REPO;
 const LEGACY_OFFICIAL_REPOS= Object.freeze([
 'danxiaoniao-glitch/danhuang-astaria-weather'
